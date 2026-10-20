@@ -1,10 +1,10 @@
-# Second Brain — workspace global (2026-10-09T18:30:38Z)
+# Second Brain — workspace global (2026-10-20T13:30:18Z)
 # Start here: `brain brief` | `brain start --agent <you> --files ...` | `brain recall "..."`
 
 ## Recent context
-- [unknown] jarvis.indicator fixed + verified live (icon now tracks idle/speaking via socket probe).… (global)
-- [h00939] commit afc1a87: base [files: pkg/keep.py ] (global)
-- [h00939] commit af528c0: no bypass [files: a.txt ] (global)
+- [unknown] Second Brain code audit 2026-10-14 (full AST import-graph + live runtime checks). Scale… (global)
+- [unknown] voice-assistant master DIVERGED and cannot be pushed. Local is 29 ahead / 19 behind… (global)
+- [unknown] SECURITY: live Groww API JWT is committed in /mnt/shared/projects/TRADE/trading_system… (global)
 
 ## Knowledge — global (25)
 - Plan-debate pipeline: nemotron-3-ultra + minimax-m3 planners debate, gemini final review, deepseek builds via plan_debate.py… [[20260806-113234]]
@@ -17,5 +17,4 @@
 - Telegram delivery targets: horoscope→-1004366479436; trade reports (08:00/EOD 01:35 IST)→-1004335891979. Hermes CLI user chat id 8555799588. [[20260810-34764d]]
 - OmniRoute unused-but-valuable features (2026-08-10 audit): combos+routing (14 strategies, empty), fallback chains (empty), evals (empty)… [[20260810-e555db]]
 - OpenRouter connection 'main' keyed+synced but ZERO inference use as of 2026-08-10 (only model-sync calls); free-tier models work via… [[20260810-d1e811]]
-- OmniRoute gateway: dashboard password is default CHANGEME; auth via curl POST /api/auth/login (auth_token in Set-Cookie) — no CDP needed.… [[20260810-63919f]]
-- … and 14 more — run `brain recall "<question>"`
+- … and 15 more — run `brain recall "<question>"`

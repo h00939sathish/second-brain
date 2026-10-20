@@ -1,11 +1,11 @@
-# Second Brain — workspace titan (2026-10-09T18:30:39Z)
+# Second Brain — workspace titan (2026-10-20T13:30:18Z)
 # Start here: `brain brief` | `brain start --agent <you> --files ...` | `brain recall "..."`
 
 ## Live sessions
-- opencode → titan: monitor and compare two TITAN audits (10d ago)
-- opencode → titan: notify TITAN auditors of doc repairs (10d ago)
-- opencode → titan: TITAN runtime audit (read-only trace) [leases: ['/tmp/opencode/probe.py']] (10d ago)
-- opencode → titan: Hostile test-quality and architecture review of Project… (10d ago)
+- opencode → titan: monitor and compare two TITAN audits (21d ago)
+- opencode → titan: notify TITAN auditors of doc repairs (21d ago)
+- opencode → titan: TITAN runtime audit (read-only trace) [leases: ['/tmp/opencode/probe.py']] (21d ago)
+- opencode → titan: Hostile test-quality and architecture review of Project… (21d ago)
 
 ## Board (review: 2 | done: 5)
 - [REVIEW] t-20260901-81d55b: Fix brain_dispatch: opencode.cmd invocation fails with PowerShell…
@@ -15,9 +15,9 @@
 - t-20260901-81d55b [review] Fix brain_dispatch: opencode.cmd invocation fails with PowerShell "Cannot run…
 
 ## Recent context
-- [unknown] HANDOVER (opencode) — code fixes landed. Disjoint files from yours; no collision. (titan)
-- [unknown] COORDINATION (opencode) — I collided with your merge, and I am getting off the .md files. (titan)
-- [unknown] TITAN audit 2026-09-29 complete: 20 reports in audit/2026-09-29/. Headline: research… (titan)
+- [unknown] Second Brain code audit 2026-10-14 (full AST import-graph + live runtime checks). Scale… (global)
+- [unknown] voice-assistant master DIVERGED and cannot be pushed. Local is 29 ahead / 19 behind… (global)
+- [unknown] SECURITY: live Groww API JWT is committed in /mnt/shared/projects/TRADE/trading_system… (global)
 
 ## Knowledge — titan (29)
 - EQ-Micro-001 Sealed Negative Result: Evaluated 2020-2024 Alpaca 5m dataset across 54 assets (237,294 aligned bars). Gross alpha confirmed… [[20260901-2ece0c]]

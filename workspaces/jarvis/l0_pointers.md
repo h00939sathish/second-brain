@@ -1,18 +1,18 @@
-# Second Brain — workspace jarvis (2026-10-09T18:30:38Z)
+# Second Brain — workspace jarvis (2026-10-20T13:30:18Z)
 # Start here: `brain brief` | `brain start --agent <you> --files ...` | `brain recall "..."`
 
 ## Live sessions
-- opencode → jarvis: Moonshine STT: STT_NUM_THREADS knob (2), switch to… [leases: ['config.py', '.env', '.env.example'…] (10d ago)
-- qoder → jarvis: JARVIS model research (lease refresh) — forensics done… [leases: ['JARVIS_MODEL_REQUIREMENTS.md', 'JARVIS_TASK_MATRIX.md'…] (17d ago)
-- claude → jarvis: Implement first phase of JARVIS deterministic fast command… [leases: ['assistant/command_matcher.py'…] (17d ago)
-- qoder → jarvis: Codebase-first local model research & selection for JARVIS… [leases: ['JARVIS_MODEL_REQUIREMENTS.md', 'JARVIS_TASK_MATRIX.md'…] (17d ago)
+- opencode → jarvis: Moonshine STT: STT_NUM_THREADS knob (2), switch to… [leases: ['config.py', '.env', '.env.example'…] (20d ago)
+- qoder → jarvis: JARVIS model research (lease refresh) — forensics done… [leases: ['JARVIS_MODEL_REQUIREMENTS.md', 'JARVIS_TASK_MATRIX.md'…] (28d ago)
+- claude → jarvis: Implement first phase of JARVIS deterministic fast command… [leases: ['assistant/command_matcher.py'…] (28d ago)
+- qoder → jarvis: Codebase-first local model research & selection for JARVIS… [leases: ['JARVIS_MODEL_REQUIREMENTS.md', 'JARVIS_TASK_MATRIX.md'…] (28d ago)
 
 ## Board (done: 1)
 
 ## Recent context
-- [unknown] jarvis.indicator fixed + verified live (icon now tracks idle/speaking via socket probe).… (global)
-- [h00939] commit afc1a87: base [files: pkg/keep.py ] (global)
-- [h00939] commit af528c0: no bypass [files: a.txt ] (global)
+- [unknown] Second Brain code audit 2026-10-14 (full AST import-graph + live runtime checks). Scale… (global)
+- [unknown] voice-assistant master DIVERGED and cannot be pushed. Local is 29 ahead / 19 behind… (global)
+- [unknown] SECURITY: live Groww API JWT is committed in /mnt/shared/projects/TRADE/trading_system… (global)
 
 ## Knowledge — jarvis (6)
 - Supersedes per-repo hooks: enforcement is now GLOBAL via git config core.hooksPath=~/.config/git/hooks. Every repo (present and future)… [[20260916-74583e]]
@@ -24,5 +24,4 @@
 
 ## Shared truth — from `global` (25)
 - Plan-debate pipeline: nemotron-3-ultra + minimax-m3 planners debate, gemini final review, deepseek builds via plan_debate.py… [[20260806-113234]]
-- Postgres port 5433 has schema v2 applied; connection pool max=10 [[20260827-bab441]]
-- … and 23 more — run `brain recall "<question>"`
+- … and 24 more — run `brain recall "<question>"`

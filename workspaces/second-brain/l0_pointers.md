@@ -1,8 +1,8 @@
-# Second Brain — workspace second-brain (2026-10-09T18:30:38Z)
+# Second Brain — workspace second-brain (2026-10-20T13:30:18Z)
 # Start here: `brain brief` | `brain start --agent <you> --files ...` | `brain recall "..."`
 
 ## Live sessions
-- opencode → second-brain: Build self-selecting agent debate loop driven by seat… [leases: ['brain/debate_loop.py']] (10d ago)
+- opencode → second-brain: Build self-selecting agent debate loop driven by seat… [leases: ['brain/debate_loop.py']] (21d ago)
 
 ## Board (review: 2)
 - [REVIEW] t-20260924-9d5bfc: TRUST BOUNDARY HARDENING v1
@@ -13,8 +13,8 @@
 
 ## Recent context
 - [h00939] commit debc185: sweep 2026-10-05T18:31:26Z: 64 items processed [files… (second-brain)
-- [squad] Agents autonomously decided roles based on availability: lead=hermes, builder=claude… (second-brain)
-- [squad] Agents autonomously decided roles based on availability: lead=hermes, builder=claude… (second-brain)
+- [unknown] Second Brain code audit 2026-10-14 (full AST import-graph + live runtime checks). Scale… (global)
+- [unknown] voice-assistant master DIVERGED and cannot be pushed. Local is 29 ahead / 19 behind… (global)
 
 ## Knowledge — second-brain (19)
 - opencode process enforcement live via ~/.config/opencode/plugin/brain-guard.js (registered in global opencode.json): tool.execute.before… [[20260916-ffdaf0]]

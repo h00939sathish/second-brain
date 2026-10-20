@@ -1,11 +1,11 @@
-# Second Brain — all workspaces (2026-10-09T18:30:39Z)
+# Second Brain — all workspaces (2026-10-20T13:30:18Z)
 # Start here: `brain brief` | `brain start --agent <you> --files ...` | `brain recall "..."`
 
 ## Live sessions
-- opencode → jarvis: Moonshine STT: STT_NUM_THREADS knob (2), switch to… [leases: ['config.py', '.env', '.env.example'…] (10d ago)
-- opencode → second-brain: Build self-selecting agent debate loop driven by seat… [leases: ['brain/debate_loop.py']] (10d ago)
-- opencode → titan: monitor and compare two TITAN audits (10d ago)
-- opencode → titan: notify TITAN auditors of doc repairs (10d ago)
+- opencode → jarvis: Moonshine STT: STT_NUM_THREADS knob (2), switch to… [leases: ['config.py', '.env', '.env.example'…] (20d ago)
+- opencode → second-brain: Build self-selecting agent debate loop driven by seat… [leases: ['brain/debate_loop.py']] (21d ago)
+- opencode → titan: monitor and compare two TITAN audits (21d ago)
+- opencode → titan: notify TITAN auditors of doc repairs (21d ago)
 
 ## Board (review: 4 | done: 6)
 - [REVIEW] t-20260901-81d55b: Fix brain_dispatch: opencode.cmd invocation fails with PowerShell…
@@ -15,8 +15,8 @@
 
 ## Recent context
 - [h00939] commit debc185: sweep 2026-10-05T18:31:26Z: 64 items processed [files… (second-brain)
-- [squad] Agents autonomously decided roles based on availability: lead=hermes, builder=claude… (second-brain)
-- [squad] Agents autonomously decided roles based on availability: lead=hermes, builder=claude… (second-brain)
+- [unknown] Second Brain code audit 2026-10-14 (full AST import-graph + live runtime checks). Scale… (global)
+- [unknown] voice-assistant master DIVERGED and cannot be pushed. Local is 29 ahead / 19 behind… (global)
 
 ## Knowledge (79 active claims across 4 workspaces)
 - Plan-debate pipeline: nemotron-3-ultra + minimax-m3 planners debate, gemini final review, deepseek builds via plan_debate.py… [[20260806-113234]]
