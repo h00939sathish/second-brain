@@ -1,27 +1,26 @@
-# Second Brain — all workspaces (2026-10-20T18:30:03Z)
+# Second Brain — all workspaces (2026-11-03T07:46:52Z)
 # Start here: `brain brief` | `brain start --agent <you> --files ...` | `brain recall "..."`
 
 ## Live sessions
-- opencode → jarvis: Moonshine STT: STT_NUM_THREADS knob (2), switch to… [leases: ['config.py', '.env', '.env.example'…] (21d ago)
-- opencode → second-brain: Build self-selecting agent debate loop driven by seat… [leases: ['brain/debate_loop.py']] (21d ago)
-- opencode → titan: monitor and compare two TITAN audits (21d ago)
-- opencode → titan: notify TITAN auditors of doc repairs (21d ago)
+- qoder → titan: Derive incremental fill price from broker cumulative… [leases: ['src/titan/execution/engine.py'…] (1m ago)
+- qoder → titan: Finish timestamp regression test verification; new-test… [leases: ['tests/research/test_pull_dukascopy_1m.py']] (4d ago)
+- qoder → titan: Download missing 2022-08-01 through 2025-07-31 Dukascopy… [leases: ['research/fred/fx_DEXAUS.csv'…] (6d ago)
 
-## Board (review: 4 | done: 6)
+## Board (backlog: 2 | review: 4 | done: 6)
 - [REVIEW] t-20260901-81d55b: Fix brain_dispatch: opencode.cmd invocation fails with PowerShell…
 - [REVIEW] t-20260924-9d5bfc: TRUST BOUNDARY HARDENING v1
 - [REVIEW] t-20260924-79a98b: Wire the two orphaned CLI handlers (deliberate, who-working) and…
 - [REVIEW] t-20260929-2d18c4: Council debate: post-fix re-run procedure (which experiments, virgin…
 
 ## Recent context
-- [h00939] commit debc185: sweep 2026-10-05T18:31:26Z: 64 items processed [files… (second-brain)
-- [unknown] Second Brain code audit 2026-10-14 (full AST import-graph + live runtime checks). Scale… (global)
-- [unknown] voice-assistant master DIVERGED and cannot be pushed. Local is 29 ahead / 19 behind… (global)
+- [qoder] ALERT for owner: 03:00 Dukascopy pull attempt failed - feed still throttled (probe HTTP… (titan)
+- [qoder] nightly WF-v2 queue exit=0: queue: 0 queued, running 0 (no hypotheses queued; nothing ran) (titan)
+- [qoder] FINDING (qoder): wf_v2.positions() maps BUY->+1, SELL->short/flat statelessly.… (titan)
 
-## Knowledge (80 active claims across 4 workspaces)
+## Knowledge (81 active claims across 4 workspaces)
 - Plan-debate pipeline: nemotron-3-ultra + minimax-m3 planners debate, gemini final review, deepseek builds via plan_debate.py… [[20260806-113234]]
 - Postgres port 5433 has schema v2 applied; connection pool max=10 [[20260827-bab441]]
 - OmniRoute (v3.8.48, localhost:20128, data C:\Users\h0093\.omniroute) failures diagnosed 2026-08-18: (1) Hermes default… [[20260818-a730d9]]
 - Bug bounty/OSINT PLAN GATE (compulsory): before agent-driven recon on a new target run python ~/.hermes/scripts/bb_plan.py --target… [[20260810-41e25d]]
 - HARD RULE (plan_debate.py): run the NVIDIA+MiniMax→gemini→deepseek debate EVERY TIME for planning/verdicts; NEVER do solo verdicts/tests… [[20260810-73c30b]]
-- … and 75 more — run `brain recall "<question>"`
+- … and 76 more — run `brain recall "<question>"`

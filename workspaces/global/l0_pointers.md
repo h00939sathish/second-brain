@@ -1,10 +1,10 @@
-# Second Brain — workspace global (2026-10-20T18:30:03Z)
+# Second Brain — workspace global (2026-11-03T07:46:50Z)
 # Start here: `brain brief` | `brain start --agent <you> --files ...` | `brain recall "..."`
 
 ## Recent context
-- [unknown] Second Brain code audit 2026-10-14 (full AST import-graph + live runtime checks). Scale… (global)
-- [unknown] voice-assistant master DIVERGED and cannot be pushed. Local is 29 ahead / 19 behind… (global)
-- [unknown] SECURITY: live Groww API JWT is committed in /mnt/shared/projects/TRADE/trading_system… (global)
+- [unknown] TITAN loop N+3: kill-switch release path — two fail-open predicates fixed… (global)
+- [h00939] commit 3ad67a8: weekly rebalance gate and no-trade band [files: backtesting/engine.py… (global)
+- [h00939] commit 60df9cc: patch B: separate entry throttle from holdings cap, gross cap, honest… (global)
 
 ## Knowledge — global (25)
 - Plan-debate pipeline: nemotron-3-ultra + minimax-m3 planners debate, gemini final review, deepseek builds via plan_debate.py… [[20260806-113234]]
