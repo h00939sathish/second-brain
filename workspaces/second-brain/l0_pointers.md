@@ -1,4 +1,4 @@
-# Second Brain — workspace second-brain (2026-11-03T07:46:51Z)
+# Second Brain — workspace second-brain (2026-11-04T03:27:42Z)
 # Start here: `brain brief` | `brain start --agent <you> --files ...` | `brain recall "..."`
 
 ## Board (review: 2)
