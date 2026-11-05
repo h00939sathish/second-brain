@@ -1,12 +1,10 @@
-# Second Brain — workspace jarvis (2026-11-05T04:52:23Z)
+# Second Brain — workspace jarvis (2026-11-05T09:59:56Z)
 # Start here: `brain brief` | `brain start --agent <you> --files ...` | `brain recall "..."`
 
 ## Board (done: 1)
 
 ## Recent context
-- [unknown] TITAN loop N+3: kill-switch release path — two fail-open predicates fixed… (global)
-- [h00939] commit 3ad67a8: weekly rebalance gate and no-trade band [files: backtesting/engine.py… (global)
-- [h00939] commit 60df9cc: patch B: separate entry throttle from holdings cap, gross cap, honest… (global)
+- [opencode] JARVIS voice-assistant backfill 2026-09-16: 10 commits on master since 5-phase refactor… (jarvis)
 
 ## Knowledge — jarvis (7)
 - Supersedes per-repo hooks: enforcement is now GLOBAL via git config core.hooksPath=~/.config/git/hooks. Every repo (present and future)… [[20260916-74583e]]
@@ -22,4 +20,5 @@
 - Postgres port 5433 has schema v2 applied; connection pool max=10 [[20260827-bab441]]
 - OmniRoute (v3.8.48, localhost:20128, data C:\Users\h0093\.omniroute) failures diagnosed 2026-08-18: (1) Hermes default… [[20260818-a730d9]]
 - Bug bounty/OSINT PLAN GATE (compulsory): before agent-driven recon on a new target run python ~/.hermes/scripts/bb_plan.py --target… [[20260810-41e25d]]
-- … and 21 more — run `brain recall "<question>"`
+- HARD RULE (plan_debate.py): run the NVIDIA+MiniMax→gemini→deepseek debate EVERY TIME for planning/verdicts; NEVER do solo verdicts/tests… [[20260810-73c30b]]
+- … and 20 more — run `brain recall "<question>"`

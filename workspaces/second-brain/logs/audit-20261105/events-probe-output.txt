@@ -1,0 +1,15 @@
+# F-04 reproduction — event stream under concurrency (qoder, 2026-11-05)
+
+Command: `python events_probe.py` (this directory) on Windows 10.0.26300,
+20 threads x 10 `events.emit()` calls into a throwaway temp vault.
+
+    emitted: 200
+    unique sequence numbers: 6
+    duplicated sequence numbers: 5 values reused
+    readable records: 196   (4 events lost outright)
+    gaps in 1..max: none, max = 6
+    exceptions raised: none
+
+`brain/events.py:27-42` does an unlocked read-increment-write of `.sequence` and
+swallows `OSError`; `:75-80` swallows `OSError` on the append. So the failure is
+silent in both places and the audit trail is not an audit trail under load.

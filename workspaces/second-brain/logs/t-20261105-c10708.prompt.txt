@@ -1,0 +1,67 @@
+You have been dispatched by the Second Brain board.
+
+Task:    t-20261105-c10708 — P1: FloorView.tsx desk-per-agent presence view in existing Mission Control (DOM/SVG + Motion, existing dark/gold tokens, no Pixi). Click tile opens agent detail panel with cards, leases, messages, sessions. Done = renders live /api/agents data in browser with golden path and empty-workspace edge case verified.
+Status:  [ready]        Role: reviewer (agy)
+Project: second-brain  Workspace: second-brain
+Files:   src/components/FloorView.tsx,src/App.tsx
+
+## Linked spec [[spec-20261105-ab71e5]]
+# Spec: Brain Floor: live agent presence view for Mission Control (port of the Munder Difflin office floor)
+
+## Overview
+brain-floor
+
+## Execution Phases
+- [ ] **Phase 1:** P0 presence API: add /api/agents to brain/http.py deriving per-agent presence from artifacts brain already stores - active sessions (workspaces/<ws>/sessions)
+- [ ] **Phase 2:** cards by agent+status
+- [ ] **Phase 3:** open file leases
+- [ ] **Phase 4:** unread messages per inbox
+- [ ] **Phase 5:** latest events jsonl entry. Derived status enum: running (open session)
+- [ ] **Phase 6:** blocked (blocked card)
+- [ ] **Phase 7:** review (card in review)
+- [ ] **Phase 8:** idle (no open session)
+- [ ] **Phase 9:** stale (no event >24h). Include agent id
+- [ ] **Phase 10:** workspace
+- [ ] **Phase 11:** current card id+title
+- [ ] **Phase 12:** leased files
+- [ ] **Phase 13:** unread count
+- [ ] **Phase 14:** lastEventAt. No new agent instrumentation required and no schema change. | P1 Floor view: new FloorView.tsx in the EXISTING Mission Control (React 19 + Vite + Tailwind 4 + Motion
+- [ ] **Phase 15:** dark #050505 / gold #C9A86A
+- [ ] **Phase 16:** Inter + JetBrains Mono
+- [ ] **Phase 17:** lucide icons). One desk tile per agent per workspace
+- [ ] **Phase 18:** status color ring
+- [ ] **Phase 19:** current card title
+- [ ] **Phase 20:** unread badge
+- [ ] **Phase 21:** lease count; click opens a side panel with that agents cards
+- [ ] **Phase 22:** leases
+- [ ] **Phase 23:** recent messages and sessions. DOM/SVG + Motion only - do NOT adopt Pixi.js/WebGL or the pixel-art theme; munder-difflin OfficeFloor.tsx is 83KB of game rendering we do not need. Reuse existing polling pattern in src/App.tsx (3-5s) rather than adding a second transport. | P2 ASK ME surface: list blocked cards plus unread inbox-operator messages as a single human-decision queue with a reply affordance
+- [ ] **Phase 24:** giving brain the humanQA decision trail hive had on-card. Prefer deriving from existing data; only add a humanQA field to card frontmatter if derivation proves lossy. | P3 true live presence: ingest CLI hook events (Claude Code / Codex / opencode) as brain events carrying action + lastTool + thinking state
+- [ ] **Phase 25:** exposed over SSE or the existing poll; add per-session token and cost if the CLIs report it. This is the phase that turns the floor from a card dashboard into what munder-difflin shows
+- [ ] **Phase 26:** and it is optional for v1. | P4 optional desktop shell: wrap the existing Vite dist in Electron spawning brain/http.py
+- [ ] **Phase 27:** only if a standalone window is wanted; do not port the Electron main process or the hive file layout. Explicit non-goals: no bridge or sync to HarnessAgents/hive (dormant since 2026-08-31)
+- [ ] **Phase 28:** no second source of truth for tasks
+- [ ] **Phase 29:** no mempalace
+- [ ] **Phase 30:** no new memory graph (KnowledgeGraphView already exists).
+
+## Protocol
+
+Your session was already opened for you; it holds this card's file leases, so other
+agents will refuse to touch those files until you finish. Do not edit files outside
+your lease — reserve more with `brain reserve <session-id> --files ...`.
+
+Next actions:
+
+  1. Implement this card as the builder. Your existing session is s-20261105-42b2c3; do NOT open another session.
+  2. Read src/App.tsx, src/types.ts, src/components/SideNavBar.tsx and existing components. Reserve src/types.ts and src/components/SideNavBar.tsx on session s-20261105-42b2c3 before editing them. Keep leases limited to files you need.
+  3. Add a keyboard-accessible Agent Floor navigation item and FloorView. Fetch /api/agents with the same workspace scope and existing 3-second polling used by App.tsx; do not add another transport or polling loop.
+  4. Render one desk/tile per agent per workspace with derived status, current card, unread count and lease count. Clicking or pressing Enter/Space opens detail with cards, leases, recent sessions and messages. Include useful empty-workspace guidance.
+  5. Use the existing dark #050505 / gold #C9A86A visual system, Inter/JetBrains Mono and current component conventions. DOM/SVG and existing Motion only: no Pixi, Electron, new dependency, or unrelated refactor. Respect responsive layouts, visible focus and reduced motion.
+  6. Run npm run lint. Start the backend with python D:/projects/second-brain/server.py and frontend with npm --prefix D:/projects/second-brain run dev, then use native Python Playwright Chromium to verify populated and empty workspaces, tile detail interaction, keyboard access and a narrow viewport. Save screenshots under the workspace logs directory. Do not claim browser success without this evidence.
+  7. Preserve unrelated uncommitted changes, especially brain/http.py and tests/test_http.py. Do not modify P0 or its tests.
+  8. When finished, run: brain end s-20261105-42b2c3 --summary "implemented Agent Floor" --test-status "<actual lint/build/browser results>" --modified-files "<actual files>" --next-steps "qoder final review". Do not target another agent and do not move the card to done; ending the session will leave it in review for qoder.
+
+Notes for other agents: `brain post "..."` (visible immediately) or
+`brain claim "..." --source "..."` if you proved something durable. Do not edit the
+vault by hand; use `brain`.
+
+Begin now.

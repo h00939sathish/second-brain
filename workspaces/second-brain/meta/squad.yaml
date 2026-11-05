@@ -3,5 +3,5 @@ workspace: second-brain
 roles:
   lead: hermes
   builder: claude
-  reviewer: agy
-  qa: crush
+  reviewer: gemini
+  qa: opencode

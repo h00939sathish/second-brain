@@ -1,10 +1,5 @@
-# Second Brain — workspace global (2026-11-05T04:52:21Z)
+# Second Brain — workspace global (2026-11-05T09:59:55Z)
 # Start here: `brain brief` | `brain start --agent <you> --files ...` | `brain recall "..."`
-
-## Recent context
-- [unknown] TITAN loop N+3: kill-switch release path — two fail-open predicates fixed… (global)
-- [h00939] commit 3ad67a8: weekly rebalance gate and no-trade band [files: backtesting/engine.py… (global)
-- [h00939] commit 60df9cc: patch B: separate entry throttle from holdings cap, gross cap, honest… (global)
 
 ## Knowledge — global (25)
 - Plan-debate pipeline: nemotron-3-ultra + minimax-m3 planners debate, gemini final review, deepseek builds via plan_debate.py… [[20260806-113234]]
@@ -17,4 +12,7 @@
 - Telegram delivery targets: horoscope→-1004366479436; trade reports (08:00/EOD 01:35 IST)→-1004335891979. Hermes CLI user chat id 8555799588. [[20260810-34764d]]
 - OmniRoute unused-but-valuable features (2026-08-10 audit): combos+routing (14 strategies, empty), fallback chains (empty), evals (empty)… [[20260810-e555db]]
 - OpenRouter connection 'main' keyed+synced but ZERO inference use as of 2026-08-10 (only model-sync calls); free-tier models work via… [[20260810-d1e811]]
-- … and 15 more — run `brain recall "<question>"`
+- OmniRoute gateway: dashboard password is default CHANGEME; auth via curl POST /api/auth/login (auth_token in Set-Cookie) — no CDP needed.… [[20260810-63919f]]
+- PR confirmation = Codex CLI: codex review --base <branch> (pty, no prompt, CLI>=0.146); gemini CLI v0.52.0 hangs in git-bash PTY; run both… [[20260806-54a406]]
+- Bug bounty: H1 UA, 5rps cap; nuclei + dnsReaper via bug-bounty-recon skill [[20260806-b936af]]
+- … and 12 more — run `brain recall "<question>"`

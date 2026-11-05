@@ -1,0 +1,1 @@
+{"event_id": "evt_20261105_000051", "sequence": 51, "timestamp": "2026-11-05T10:07:46Z", "workspace": "global", "schema_version": 1, "stage": "AUTHORIZE", "actor": "seat:qoder", "event_type": "TASK_CREATED", "execution_id": "", "task_id": "t-20261105-5fcc71", "payload": {"title": "probe no origin", "status": "backlog", "agent": "qoder", "files": [], "depends_on": []}}

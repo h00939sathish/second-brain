@@ -1,0 +1,188 @@
+{
+  "checked_at": "2026-11-05T08:43:20Z",
+  "passed": 36,
+  "failed": 0,
+  "console_errors": [],
+  "cases": [
+    {
+      "case": "sidebar nav landmark present",
+      "pass": true,
+      "detail": "count=1"
+    },
+    {
+      "case": "sidebar view buttons",
+      "pass": true,
+      "detail": "count=9"
+    },
+    {
+      "case": "sidebar shows live daemon detail",
+      "pass": true,
+      "detail": "never started"
+    },
+    {
+      "case": "no fake 'Status: Nominal'",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "case": "no fake uptime '14d 02h'",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "case": "sidebar material icons removed",
+      "pass": true,
+      "detail": "remaining=0"
+    },
+    {
+      "case": "active agent count rendered",
+      "pass": true,
+      "detail": "Agents on floor3"
+    },
+    {
+      "case": "floor tiles rendered",
+      "pass": true,
+      "detail": "tiles=30"
+    },
+    {
+      "case": "desk collection is a list of buttons",
+      "pass": true,
+      "detail": "li>button=30"
+    },
+    {
+      "case": "no role=grid on desks",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "case": "stale filter pill exists",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "case": "stale count matches visible desks",
+      "pass": true,
+      "detail": "pill=15 visible=15"
+    },
+    {
+      "case": "empty state renders on no match",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "case": "reset filters restores desks",
+      "pass": true,
+      "detail": "now=30"
+    },
+    {
+      "case": "drawer is a labelled modal dialog",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "case": "drawer takes initial focus",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "case": "Tab stays inside drawer",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "case": "Shift+Tab stays inside drawer",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "case": "drawer task rows are buttons",
+      "pass": true,
+      "detail": "rows=2"
+    },
+    {
+      "case": "task click closes drawer",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "case": "task click opens task modal",
+      "pass": true,
+      "detail": "task=t-20261105-48c184"
+    },
+    {
+      "case": "drawer reopened",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "case": "Escape closes drawer",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "case": "Escape restores focus to desk tile",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "case": "Ctrl+K opens labelled search dialog",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "case": "search input focused on open",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "case": "search lists deliberation action",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "case": "Tab stays inside search dialog",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "case": "Shift+Tab stays inside search dialog",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "case": "search returns task matches",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "case": "Escape closes search",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "case": "backdrop click closes search",
+      "pass": true,
+      "detail": ""
+    },
+    {
+      "case": "no looping animation in sidebar under reduced motion",
+      "pass": true,
+      "detail": "found=0"
+    },
+    {
+      "case": "no looping animation on floor under reduced motion",
+      "pass": true,
+      "detail": "found=0"
+    },
+    {
+      "case": "floor reachable with motion enabled",
+      "pass": true,
+      "detail": "tiles=30"
+    },
+    {
+      "case": "narrow viewport renders header",
+      "pass": true,
+      "detail": ""
+    }
+  ]
+}

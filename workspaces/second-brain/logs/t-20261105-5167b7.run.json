@@ -1,0 +1,15 @@
+{
+  "task_id": "t-20261105-5167b7",
+  "workspace": "second-brain",
+  "agent": "qoder",
+  "session_id": "s-20261105-89a427",
+  "mode": "background",
+  "started": "2026-11-05T07:08:23Z",
+  "pid": 30812,
+  "returncode": null,
+  "model": "Qwen3.8-Flash",
+  "log": "D:\\projects\\second-brain\\workspaces\\second-brain\\logs\\t-20261105-5167b7.log",
+  "prompt": "D:\\projects\\second-brain\\workspaces\\second-brain\\logs\\t-20261105-5167b7.prompt.txt",
+  "cwd": "D:\\projects\\second-brain",
+  "finished": ""
+}
