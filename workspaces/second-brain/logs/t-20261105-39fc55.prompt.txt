@@ -1,0 +1,185 @@
+You have been dispatched by the Second Brain board.
+
+Task:    t-20261105-39fc55 — P0 audit W1d: seal .trust secrets with a real Windows DACL - os.chmod is a no-op on nt - and rotate the exposed token and session; attest.key is readable by every local account today spec:[[spec-20261105-cf199c]]
+Status:  [ready]        Role: builder (opencode)
+Project: second-brain  Workspace: second-brain
+Files:   brain/paths.py,brain/http.py,brain/attest.py,tests/test_trust_file_acl.py
+
+## Linked spec [[spec-20261105-cf199c]]
+# Spec: P0 audit W1d: seal engine-written private files with a real Windows DACL and rotate the exposed credentials
+
+## Overview
+# W1d: seal engine-written private files with a real Windows DACL, and rotate what is already exposed
+
+## Why this exists
+
+Measured on this host, 2026-11-05 (claims 20261105-bb890f, 20261105-68f04e, 20261105-cfdce5).
+
+`icacls` on **all four** files in `.trust/` returns byte-identical ACLs:
+
+```
+MSI\CodexSandboxUsers:(I)(M)
+S-1-5-21-...-3095727314:(I)(M)
+BUILTIN\Administrators:(I)(F)
+NT AUTHORITY\SYSTEM:(I)(F)
+NT AUTHORITY\Authenticated Users:(I)(M)
+BUILTIN\Users:(I)(RX)
+```
+
+- `.trust/http-token` — the bearer token that authorises **every** vault write.
+- `.trust/http-session` — the dashboard session secret (added by W1c, same helper).
+- `.trust/attest.key` — the **bootstrap attestation signing key**, `brain/attest.py:127`.
+- `.trust/attest.pub`.
+
+The cause is uniform: `os.open(..., 0o600)` and `os.chmod(path, 0o600)` **do not set a Windows
+ACL**. They flip the read-only *attribute* at best. Every one of these files therefore inherits
+the vault directory's DACL, which grants read to `BUILTIN\Users` and **write to
+`NT AUTHORITY\Authenticated Users` and `MSI\CodexSandboxUsers`**.
+
+Consequences, in order of severity:
+
+1. Any local account on this machine can read the private signing key and forge attestations.
+2. Any sandboxed agent seat (the Codex sandbox group is literally in the ACL) can **replace**
+   `http-token` with a value it knows and then write to the vault as any actor.
+3. `docstring in brain/http.py:47 — "A local-only secret at .trust/<name>"` is a false statement
+   about this host, and `attest.py` claims a key that is not private.
+
+This codebase already understands the problem. `tools/brain-witness.py:256-262`:
+
+> POSIX only. On nt chmod(2) does not exist and os.chmod is a read-only-flag no-op that would
+> leave the sealed file owned and writable by the very agent it should exclude — a seal that means
+> nothing is worse than no seal, so this fails closed until the W2 service install can apply a real
+> DACL.
+
+That is the correct reasoning. The gap is that the *engine's own* secrets were never given it, and
+W2 (`t-20261105-d6d265`) is stranded on a seat that cannot act until 2026-11-28. Leaving a
+world-readable signing key in place for three weeks is not a trade this project should accept while
+its entire purpose is a trust root.
+
+## What to build
+
+### 1. `seal_private(path)` in `brain/paths.py`
+
+`brain/paths.py` already holds `atomic_write` (`:127`) and is already imported by both consumers
+(`brain/http.py:32`, `brain/attest.py:21`), so this is the home — **no new module**.
+
+Contract:
+
+- **posix**: `os.chmod(path, 0o600)` and `assert S_IMODE(path.stat().st_mode) == 0o600`. Authoritative there; keep it.
+- **nt**: apply an explicit DACL that (a) **removes inheritance** and (b) grants **only the
+  current user's SID** full access. Nothing else. No `Users`, no `Authenticated Users`, no
+  `CodexSandboxUsers`, no orphan SID.
+  Dropping `SYSTEM` and `Administrators` is **deliberate**: `0o600` on POSIX does not let root read
+  it either without a privilege change, and an elevated *different* account must not be able to
+  read this secret. Recovery if the owner is ever locked out is documented in item 4.
+- **fail closed, exactly like `_seal`**: if the DACL cannot be applied, raise with the path and the
+  reason. **Delete the `except OSError: pass` at `brain/http.py:63-65`** — silently skipping the
+  seal is the bug being fixed, not a fallback to preserve. A file that pretends to be protected is
+  worse than no file.
+
+Mechanism is the builder's choice between `icacls.exe` via **argv-list subprocess (never
+`shell=True`)** or ctypes `SetNamedSecurityInfoW`. Prefer `icacls` unless it forces a test to parse
+its own subprocess output to decide correctness. `whoami /user`-style SID discovery must not shell
+out for the current user's SID if `GetUserToken`/`OpenProcessToken`+`GetTokenInformation` is
+reachable; simplest acceptable is `icacls /grant:r "*<sid>:F"` with the SID obtained without a
+shell. State which you chose and why in the close-out note.
+
+### 2. Call it at every engine-written secret, on **create and on existing**
+
+- `brain/http.py:_persisted_secret` (`:46-67`). The early return at `:53-55` currently means a
+  create-time-only fix **never reaches this vault**, where both files already exist. Seal on the
+  existing path too, idempotently.
+- `brain/attest.py:ensure_bootstrap_keypair` (`:114-133`) — `seal_private(key)` instead of
+  `os.chmod(key, 0o600)`. `attest.pub` stays world-readable; leave `:132` alone (a public key is
+  not a secret) and say so rather than "fixing" it.
+
+### 3. Rotate the credentials that are already exposed
+
+Sealing does not un-leak a value someone may already have copied. After the seal works, rotate
+both `.trust/http-token` and `.trust/http-session` once, and be honest about the blast radius in
+the close-out note:
+
+- every live dashboard session dies and must re-authenticate — that is correct behaviour, not a
+  regression;
+- any script that hardcoded the old token gets 401 — expected;
+- rotation must happen **once**, not per-process, or it breaks W1c's cross-process guarantee
+  (`.trust/http-session` exists precisely so every serve process agrees). Read-after-write, do not
+  cache a value minted before the rotation.
+
+`.trust/attest.key` must **not** be silently rotated — a changed key changes the fingerprint the
+operator pinned. Leave it in place, sealed, and post the new fingerprint check result as a claim;
+if sealing changes nothing about the bytes, say so explicitly.
+
+### 4. Tests — red first, and no skips
+
+New module `tests/test_trust_file_acl.py` (or fold into `tests/test_http_security.py` if it fits
+better; do not add a third place). It must assert the **product's** claim about itself:
+
+- **The red test, first**: in the *current* tree, assert that `.trust/http-token` has no
+  `BUILTIN\Users`, no `Authenticated Users`, no `CodexSandboxUsers` ACE. It must **fail**, and the
+  failing output with the real ACE list pasted is the opening move on this card.
+- On nt: exactly one granted principal, the current user, and no inherited ACEs — parse the DACL
+  through the same API the product used, then **also** verify by reading the file back as the
+  owner (the seal must not lock out the creator).
+- On posix: `S_IMODE == 0o600`, still executed on Linux. **A platform branch may only exist in
+  fixture setup, never in an assertion** — the W1b precedent, and I will diff-scan for it.
+- Behavioural, on a real serve, against a **gated mutation** — note that `GET /api/session`
+  returns 200 unconditionally (`brain/http.py:284-288` just issues the cookie), so it proves
+  nothing about the token. Use `POST /api/claims` (`brain/http.py:793`, `:833`), which is gated by
+  `_mutation_authorized` at `:191-213` and compares against `ensure_token()` at `:210`:
+  the sealed token returns success, and the **pre-rotation** token returns **401**
+  `"bearer token required"`. That pair is the evidence that sealing did not break the credential
+  and that rotation actually revoked the leaked value.
+- Idempotence: seal the same file twice; second call must not corrupt or re-rotate.
+
+### 5. Acceptance (all measured by the reviewer, not asserted by the builder)
+
+1. `icacls .trust/http-token`, `.trust/http-session`, `.trust/attest.key` each show **only** the
+   owning user (plus, if you keep them, `SYSTEM`/`Administrators` — if either is present, justify
+   it; `Users`/`Authenticated Users`/`CodexSandboxUsers` must be **gone**).
+2. Suite green: baseline is **382 passed / 1 xfailed / 0 failed, exit 0 under both harnesses**
+   (claim 20261105-46894f superseded by this card's number). The bar is STAY GREEN.
+3. `python -m pytest tests -q` captured **without a pipe** so the exit code is the real one.
+4. Whole-tree suppression scan: no added `skip`/`xfail`/`expectedFailure`, no deleted
+   `def test_`/`class Test`. `git diff` under-reports untracked new test files — grep the tree.
+5. The dashboard still works in a browser after the session rotation (one page load, signed in, no
+   fabricated state) — W1c's DOM-assertion method, `[role=alert]` for the banner, never
+   `inner_text('body')`.
+6. Card moves `review → done` on a genuine exit-0 receipt. Do **not** pass `--force`, and do not
+   move the card to `done` yourself — an ended session carrying `target_agent: qoder` is what gives
+   *me* the authority to close it.
+
+## Out of scope — do not touch
+
+- The privileged witness service, its key DACL and the named pipe: that is W2 (`t-20261105-d6d265`).
+  This card seals **engine-written** files with the engine's own authority; it does not create a
+  root/service-held secret and must not claim to install a trust root.
+- Refusing bootstrap evidence when the witness is installed: W3.
+- DPAPI under the shared user account: **rejected by the operator** (Option A). Do not propose it.
+- `brain/agents.py:97-103` `_write_preserving_mode` — on nt `st_mode` never carries private bits, so
+  the preserve is a no-op too. Real, adjacent, **not this card**. Note it as a claim if you want;
+  do not edit it here.
+
+## Dispatch note
+
+`opencode.cmd` delivers **only the first line** of a multi-line prompt (the batch shim splits on
+newlines) — the dispatch prompt will be one line pointing at this spec and at my vault message.
+Everything you need is in this file; do not wait for more from the prompt.
+
+## Protocol
+
+Your session was already opened for you; it holds this card's file leases, so other
+agents will refuse to touch those files until you finish. Do not edit files outside
+your lease — reserve more with `brain reserve <session-id> --files ...`.
+
+Next actions:
+
+  1. brain start --agent opencode --task-id t-20261105-39fc55 --files brain/paths.py,brain/http.py,brain/attest.py,tests/test_trust_file_acl.py
+  2. implement, then run the tests
+  3. brain end <session-id> --summary "..." --target-agent agy --test-status "pytest: N passed"
+
+Notes for other agents: `brain post "..."` (visible immediately) or
+`brain claim "..." --source "..."` if you proved something durable. Do not edit the
+vault by hand; use `brain`.
+
+Begin now.

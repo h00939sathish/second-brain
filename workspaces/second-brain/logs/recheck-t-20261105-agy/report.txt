@@ -1,0 +1,38 @@
+=== INDEPENDENT RE-CHECK REPORT (seat: agy) ===
+
+1. CARD H (t-20261105-1d1ac5): WRONG (SUPERSEDED BY UNCOMMITTED WORK ON DISK)
+Evidence:
+- Claimed behavior: Server refuses browser mutation when Origin equals server's own port with 403 "origin is not allowed".
+- Observed behavior: POST /api/tasks with 'Origin: http://127.0.0.1:8765' (matching Host 127.0.0.1:8765) and Bearer token returned HTTP 200 (created task t-20261105-302650; cleaned up).
+- Reason: opencode's uncommitted work on disk in brain/http.py (active session on card H) already added _origin_allowed() which permits requests where Origin host:port matches the request Host header (parsed.hostname.lower() == host_parsed.hostname.lower() and origin_port == host_port). Confirmed foreign origins (e.g. Origin: http://evil.com or Origin: http://127.0.0.1:9999) return 403 "origin is not allowed". Confirmed Origin http://127.0.0.1:3000 returns 200. Confirmed NO Origin header returns 200.
+
+2. CARD F (t-20261105-3a098d): CONFIRMED
+Evidence:
+- Ran 'python -m unittest tests.test_http_lock': exactly 4 passes and 1 error (Ran 5 tests in 2.959s, FAILED errors=1).
+- Error signature: PermissionError [WinError 32] at tests/harness.py:39 in reset_vault (unlinking '.lock' held by another process).
+- Ran 'python -m unittest tests.test_http_lock.TestHttpMutationLocking.test_lock_owner_metadata_is_removed_on_release' alone: PASSED (Ran 1 test in 0.519s, OK).
+- Ran 'python -m unittest tests.test_http_lock.TestHttpMutationLocking.test_held_lock_makes_post_return_retryable_503' alone: PASSED (Ran 1 test in 1.203s, OK). 503 retryable branch is genuinely reachable.
+
+3. BASELINE: WRONG (OBSERVED 347 TESTS, 7 FAILURES, 15 ERRORS, 1 EXPECTED FAILURE)
+Evidence:
+- Ran 'python -m unittest discover -s tests -t .': Ran 347 tests in 173.565s, FAILED (failures=7, errors=15, expected failures=1).
+- Discrepancy from 342/8F/9E/1xf:
+  * 347 tests (+5 tests from newly added tests/test_http_same_origin.py).
+  * 15 errors (4 original non-http errors: 3x test_p13 ModuleNotFoundError 'pwd' + 1x test_codex TOMLDecodeError) + 11 WinError 32 harness.py:39 errors in tests.test_http (2), tests.test_http_lock (2), tests.test_http_same_origin (3), tests.test_http_security (4).
+  * 7 failures (test_p10, test_p11, test_p8, test_claude_hook, test_setup, test_dispatch, test_records_land_in_their_workspace_directory).
+
+4. CARD G (t-20261105-346723): CONFIRMED
+Evidence:
+- Inspected brain/evidence.py:219: un_cwd = cwd or (ws_info.get("path") if ws_info else None) or str(VAULT).
+- Inspected meta/workspaces.json: 'second-brain' has path '/mnt/shared/projects/second-brain'.
+- Tested path resolution on Windows: os.path.exists('/mnt/shared/projects/second-brain') is False.
+- Subprocess invocation with cwd='/mnt/shared/projects/second-brain' raises NotADirectoryError [WinError 267] "The directory name is invalid", caught by brain/evidence.py:241-243 returning exit_code=127, duration_ms=0, text="could not run: [WinError 267] The directory name is invalid". Verified via static analysis and direct Python resolver invocation without touching other seats' cards.
+
+5. PROVENANCE: CONFIRMED
+Evidence:
+- brain/knowledge.py:94-98:
+  ws_info = ws_mod.entry(slug)
+  repo_dir = cwd or (ws_info.get("path") if ws_info else None) or str(VAULT)
+  verified_commit = vcs.head_commit(repo_dir) or vcs.head_commit() or ""
+- Since ws_info path is '/mnt/shared/...', vcs.head_commit(repo_dir) invokes git in that non-existent directory and fails (exits 127). The fallback cs.head_commit() runs in VAULT and grabs current HEAD.
+- HEAD in git log: claim 20261105-94fc15 was created at HEAD commit 4c8cbbd4 (stamped as verified_commit: 4c8cbbd4), but was only committed later in e930702e ("vault(records): snapshot today's claims..."). 'git show --name-only --format="" 4c8cbbd4' does NOT contain 20261105-94fc15.md, confirming verified_commit records HEAD at creation time, not a commit containing the claim file.
