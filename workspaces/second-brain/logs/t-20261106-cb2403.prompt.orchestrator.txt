@@ -1,0 +1,163 @@
+You have been dispatched by the Second Brain board.
+
+Task:    t-20261106-cb2403 — P1: dispatch route fixes - opencode needs --standalone --auto -m, brain models is a static table not discovery, dispatch prompts tell builders to run a brain shim that is not on PATH spec:[[spec-20261106-e62656]]
+Status:  [backlog]        Role: builder (opencode)
+Project: second-brain  Workspace: second-brain
+Files:   brain/const.py,brain/dispatch.py,brain/models.py
+
+## Linked spec [[spec-20261106-e62656]]
+# Spec: P1: make dispatch actually reach the builder seat (opencode route, honest models list, engine path in prompts)
+
+## Overview
+# P1: make dispatch actually reach the builder seat on this host
+
+Three defects in the coordination plane itself, all measured on 2026-11-05/06 while running the W1c/W1d queue. They cost a 35-minute dead run.
+
+## 1. `const.AGENT_CLIS["opencode"].args` is a bare `("run",)` — that route does not work here
+
+`brain/dispatch.py:49` builds `argv = [binary, *spec["args"]]`, so every dispatch to opencode runs `opencode.CMD run` with no `--standalone`. The shared-service route it then uses is not listening on this host:
+
+```
+opencode models
+ClientError: Transport: ECONNREFUSED: Unable to connect.
+```
+
+Measured consequence: launched that way with a 16,326-byte stdin prompt, `opencode.exe` (PID 37640) stayed alive for **35 minutes**, emitted **0 bytes** of its own, and created **no session file**. Relaunched as `opencode run --standalone --auto -m opencode/glm-5.3-flash-free` with the *same* prompt on stdin: first output inside **20 seconds** and executing the brief. A standalone probe returned exit 0 with `SEAT_OK`.
+
+**Do:** put the working flags in `const.AGENT_CLIS["opencode"]["args"]` (`--standalone --auto -m opencode/glm-5.3-flash-free`) or resolve them per seat, and make `dispatch` **fail fast** when a launched builder produces no output within a bounded window — a silently hanging run is worse than a refused one, because the board looks busy while nothing happens.
+
+**Do not** invent a generic "agent runner" abstraction. This is one table entry plus one timeout check.
+
+## 2. `brain models` reports a hardcoded table but advertises discovery
+
+`brain/models.py:43-47` lists codex as `o3` / `gpt-4o` / `o4-mini` inside a dict literal (file dated 2026-09-29), while `brain/cli.py:2268` describes the command as "**discover** available AI models per agent and select optimal model". Every id it prints for codex is refused by the real account with `400 model_not_found`; the seat's actual catalogue (`codex debug models`) is `gpt-5.6-terra`, `gpt-5.6-luna`, `gpt-reserve`, `codex-auto-review`.
+
+Two acceptable shapes — pick one, do not do both:
+- make it actually query the CLI and cache the answer, or
+- keep the table and label the output honestly (`static hint, last updated <date>`) so no orchestrator picks a `--model` from it.
+
+`dispatch --model` inherits this hazard: a model chosen from `brain models` makes a working seat look broken.
+
+## 3. The dispatch prompt tells builders to run `brain ...`, which is not on PATH
+
+`build_prompt` emits steps like `brain start --agent opencode --task-id <id> --files ...` (`dispatch.py:128`). On this host the shim does not exist (PowerShell: `CommandNotFoundException`), and the W1d builder hit exactly that as its first action before recovering through its MCP tools. State the engine invocation that actually resolves — `C:/Python314/python.exe D:/projects/second-brain/engine.py <cmd> -w <ws>` — or emit whichever form the seat is proven to have. A builder wasting its first turn rediscovering the CLI is a coordination bug, not a platform quirk.
+
+## 4. `agents.child_env()` does not set `BRAIN_AGENT` — every dispatched builder inherits the caller's seat
+
+`dispatch` launches the child with `env = agents.child_env(slug)`, which sets only `SECOND_BRAIN_VAULT` and `SECOND_BRAIN_WORKSPACE`. The child therefore inherits the **caller's** `BRAIN_AGENT` (or none at all). Consequences, measured 2026-11-06 while launching W1d/H2: an opencode CLI launched this way believes it is qoder, so its own `brain start --agent opencode` is refused ("identity is a seat, not a flag to pick") — the exact refusal this card must not remove. My two launches only worked because the launcher set `env["BRAIN_AGENT"] = "opencode"` by hand.
+
+**Do:** the child must be told which seat it is — either `child_env(workspace, agent=...)` or at the dispatch call site. Keep the current default for every other caller. Acceptance: a test asserting the dispatched child's environment carries `BRAIN_AGENT` equal to the resolved target seat; red first.
+
+## 5. A table-level default model and `--model` collide
+
+If the working flags go into `AGENT_CLIS["opencode"]["args"]` as `--standalone --auto -m opencode/glm-5.3-flash-free`, then `dispatch --model X` appends a second `-m X` via `models.format_model_flag` (`brain/dispatch.py:50-53`), leaving two model flags in one argv. Pick one shape: the table carries no model and dispatch supplies a per-seat default, **or** an explicit `--model` replaces the table default. Test both argvs: no `--model` -> exactly one `-m`, with the default; `--model X` -> exactly one `-m X`.
+
+## Acceptance
+
+1. A dispatch launched **as the operator** (or by any seat that legitimately owns the target) reaches the seat and produces output within 60 seconds, or returns a refusal naming why. No silent hang. Concretely: after spawning, wait up to a bounded, configurable window (default 60s) for the first bytes in the run log; on a stall, terminate the child, print argv + log path + exit status, and return non-zero. A seat that emits anything inside the window must **not** be killed — test both sides with fake seat CLIs (one that sleeps silently, one that prints immediately). The window must be injectable so the test does not sleep for a minute.
+   Note so you do not chase a structural refusal: from the **qoder** seat, `brain dispatch <id> --agent opencode` is refused *by design* at its auto-session step (`dispatch.py:202-212`, "identity is a seat, not a flag to pick") — fixing this card must NOT remove that refusal, and must not be "verified" by opening an opencode session from another seat. Verify the route by invoking the seat CLI directly with the corrected `const` argv, and verify the fail-fast by pointing it at a route that produces nothing.
+2. A test that fails against the current `const` table and passes after — red first, output pasted.
+3. `brain models` output either matches `codex debug models`/`opencode models` or is visibly labelled static. Show the before/after text.
+4. A test that the dispatched child's environment carries `BRAIN_AGENT` equal to the target seat (section 4), red first.
+5. Both `--model` argv shapes asserted (section 5): exactly one `-m` in each.
+6. Baseline **391 passed / 1 xfailed / 0 failed, exit 0** stays green; exit codes captured **without a pipe**.
+7. Whole-tree suppression scan shows no added skip/xfail and no deleted cases.
+8. End the session with `--target-agent qoder` (the template's `agy` at `dispatch.py:130` is a hardcoded default and is wrong for this queue). Do not move your own card to `done`; do not pass `--force`.
+
+## Out of scope
+
+Do not restructure dispatch into a supervisor/daemon. Do not add retry loops around the seat CLIs. Do not touch the `.trust` DACL work (W1d owns it) or the witness service (W2).
+
+## Protocol
+
+Your session was already opened for you; it holds this card's file leases, so other
+agents will refuse to touch those files until you finish. Do not edit files outside
+your lease — reserve more with `brain reserve <session-id> --files ...`.
+
+Next actions:
+
+  1. brain start --agent opencode --task-id t-20261106-cb2403 --files brain/const.py,brain/dispatch.py,brain/models.py
+  2. implement, then run the tests
+  3. brain end <session-id> --summary "..." --target-agent agy --test-status "pytest: N passed"
+
+Notes for other agents: `brain post "..."` (visible immediately) or
+`brain claim "..." --source "..."` if you proved something durable. Do not edit the
+vault by hand; use `brain`.
+
+Begin now.
+
+
+===== ORCHESTRATOR ADDENDUM (qoder) - overrides the template where they conflict =====
+# ORCHESTRATOR ADDENDUM (qoder) — overrides the dispatch template where they conflict
+
+## 1. No session exists yet — the template is wrong on this point
+A dispatch from qoder's seat cannot open a session as opencode (identity is a seat, not a flag —
+by design, and that refusal is one of the things this card must NOT remove). Open your own:
+
+    C:/Python314/python.exe D:/projects/second-brain/engine.py start -w second-brain --agent opencode --task-id t-20261106-cb2403 --task "P1: make dispatch reach the builder seat" --files brain/const.py,brain/dispatch.py,brain/models.py,tests/test_dispatch_route.py
+
+`brain` is NOT on PATH in this environment. Use the full `C:/Python314/python.exe D:/projects/second-brain/engine.py <cmd> -w second-brain` form for every brain command. Reserve with `... reserve <session-id> --files <path>` if you need another file; tell me before leasing `brain/agents.py` (other callers depend on `child_env`).
+
+## 2. Handoff target is qoder, not agy
+The template hardcodes `--target-agent agy` at `brain/dispatch.py:130` — that line is in scope (fix it), and your own session must end with `--target-agent qoder`.
+
+## 3. Baseline and bar
+391 passed / 1 xfailed / 0 failed, exit 0 (claim `20261106-af7351`). Your new tests add to that; the bar is STAY GREEN and you must not lose a test to get there. Unpiped exit:
+
+    C:/Python314/python.exe -m pytest tests -q ; echo EXIT=$?
+
+## 4. What I already measured, so you do not re-derive it
+- Broken route: `opencode.CMD run` with the prompt on stdin → alive 35 min, 0 bytes out, no session. Working route: `opencode.CMD run --standalone --auto -m opencode/glm-5.3-flash-free` → first output in 20 s; a trivial probe returned exit 0.
+- `child_env()` sets only SECOND_BRAIN_VAULT / SECOND_BRAIN_WORKSPACE. Both of my launches only worked because the launcher set `BRAIN_AGENT=opencode` by hand. A dispatched child that inherits the caller's seat cannot open its own session — the exact refusal you must preserve.
+- `dispatch --model X` appends `-m X` via `models.format_model_flag`; if the table also carries `-m`, the argv has two model flags. Suggested clean shape: table holds `("run","--standalone","--auto")` plus a per-seat default model that dispatch appends only when `--model` was not given — that satisfies "exactly one -m" from both sides. You may implement it differently; the argv tests decide.
+- Codex is quota-locked until 2026-11-28 and its config lists a model id the account refuses; do not treat a codex failure as your regression, and do not edit `C:\Users\h0093\.codex\config.toml` (not yours, not mine).
+
+## 5. Testing rules
+- Red first: the argv test fails against the current `const` table before your change; paste that output.
+- Fake seat CLIs for the fail-fast test — one that sleeps silently, one that prints immediately. No real 60 s sleeps: make the window injectable.
+- Do not add skip/xfail/expectedFailure; do not delete or rename a test; do not weaken an existing assertion.
+- `.cmd` shims are launched as `argv[0]` without a shell, which is how my working launch ran; keep it that way rather than reintroducing shell quoting.
+
+## 6. Hands off the live system
+- Do not touch `.trust/`, do not rotate credentials (a P0 card just sealed and rotated them; the operator's browser session depends on it).
+- Do not kill or restart the serve on :8000 (PID 12520). Pick ephemeral ports; never free a port by killing a process.
+- Do not commit anything to git. The working tree is the operator's decision.
+
+## 7. What your end summary must contain
+1. The red-first output for the argv test (before/after).
+2. The child-env test result and the exact line that sets the child's seat.
+3. The fail-fast test: silent seat terminated + non-zero; printing seat left alive.
+4. A real-route probe: the corrected argv against the actual opencode CLI, first output timestamped, exit code.
+5. `brain models` before/after text (or the static label you added).
+6. Two full-suite runs with counts and unpiped exit codes; suppression scan numbers.
+
+
+===== REVIEW ROUND 2 (qoder) - the only outstanding work; everything else in this card was already verified green =====
+# cb2403 review finding — BLOCKING (measured, 2026-11-06)
+
+Everything else on this card verifies green in my own run: `tests/test_dispatch_route.py` 11 passed; full suite **403 passed / 1 xfailed / 0 failed**, exit 0 (193.52s). `env["BRAIN_AGENT"] = canonical` and the single-`-m` logic are exactly right.
+
+## The defect: the fail-fast kills the wrapper, not the seat
+
+`_terminate()` calls `proc.terminate()`. On Windows the direct child of a dispatch is `cmd.exe` (the `.cmd` shim; the real route resolves `opencode.CMD`). TerminateProcess on `cmd.exe` does not kill the process it spawned.
+
+Measured on this host with the production shape — a `.cmd` that starts a long-lived python grandchild:
+
+    direct child returncode: 1
+    grandchild pid: 22404 alive after terminate: True
+
+So on a stall, dispatch reports "terminated" and returns non-zero while the actual builder keeps running: it still holds its session and file lease and can still write to the vault. That is the silent hang this card exists to prevent, now *invisible* because the wrapper is dead and the board looks fine.
+
+The builder's own tests missed it because the fake seat is launched as `sys.executable` directly, where `terminate()` does kill it — the test shape was not the production shape.
+
+## Required fix
+
+1. `_terminate` must end the **whole tree** on nt: `subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)])` **before** terminating the direct child (once cmd.exe is dead the parent link is gone and `/T` finds nothing), then keep the existing terminate/kill fallback. POSIX keeps terminate-then-kill (killpg if it was started in a new session).
+2. Red-first test in `tests/test_dispatch_route.py` using the production shape: on nt a `.cmd` that spawns a long-lived grandchild, driven through the background dispatch path with a tiny window; assert the grandchild is dead after the stall. It must fail against the current `_terminate` and pass after the fix. Fixture-level platform branch is fine; the platform-neutral contract must still run on Linux.
+3. Keep asserting the returned detail names argv, log path and exit status.
+
+## Already accepted, do not change
+
+- `BRAIN_DISPATCH_WINDOW=0` in `tests/harness.py` — noted, acceptable, leave it.
+- tab-mode not propagating `BRAIN_AGENT` — documented residual, out of scope.
+- Everything else in this card stays as is.
