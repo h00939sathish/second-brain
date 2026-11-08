@@ -1,9 +1,9 @@
-# Second Brain — all workspaces (2026-11-07T14:17:04Z)
+# Second Brain — all workspaces (2026-11-08T06:09:40Z)
 # Start here: `brain brief` | `brain start --agent <you> --files ...` | `brain recall "..."`
 
 ## Live sessions
 - qoder → titan: Finish timestamp regression test verification; new-test… [leases: ['tests/research/test_pull_dukascopy_1m.py']] (9d ago)
-- qoder → titan: Download missing 2022-08-01 through 2025-07-31 Dukascopy… [leases: ['research/fred/fx_DEXAUS.csv'…] (10d ago)
+- qoder → titan: Download missing 2022-08-01 through 2025-07-31 Dukascopy… [leases: ['research/fred/fx_DEXAUS.csv'…] (11d ago)
 
 ## Dispatched right now
 - opencode on t-20261105-48c184 (pid 34540, 2d ago)
