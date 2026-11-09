@@ -1,10 +1,10 @@
-# Second Brain — workspace second-brain (2026-11-08T06:09:36Z)
+# Second Brain — workspace second-brain (2026-11-09T04:34:42Z)
 # Start here: `brain brief` | `brain start --agent <you> --files ...` | `brain recall "..."`
 
 ## Dispatched right now
-- opencode on t-20261105-48c184 (pid 34540, 2d ago)
-- opencode on t-20261105-9f06e3 (pid 12240, 2d ago)
-- qoder on t-20261105-5167b7 (pid 30812, 2d ago)
+- opencode on t-20261105-48c184 (pid 34540, 3d ago)
+- opencode on t-20261105-9f06e3 (pid 12240, 3d ago)
+- qoder on t-20261105-5167b7 (pid 30812, 3d ago)
 
 ## Board (backlog: 3 | blocked: 2 | ready: 2 | running: 3 | review: 6 | done: 12)
 - [REVIEW] t-20260924-9d5bfc: TRUST BOUNDARY HARDENING v1
