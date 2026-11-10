@@ -1,14 +1,14 @@
-# Second Brain — all workspaces (2026-11-09T04:34:46Z)
+# Second Brain — all workspaces (2026-11-10T07:51:27Z)
 # Start here: `brain brief` | `brain start --agent <you> --files ...` | `brain recall "..."`
 
 ## Live sessions
-- qoder → titan: Finish timestamp regression test verification; new-test… [leases: ['tests/research/test_pull_dukascopy_1m.py']] (10d ago)
-- qoder → titan: Download missing 2022-08-01 through 2025-07-31 Dukascopy… [leases: ['research/fred/fx_DEXAUS.csv'…] (12d ago)
+- qoder → titan: Finish timestamp regression test verification; new-test… [leases: ['tests/research/test_pull_dukascopy_1m.py']] (11d ago)
+- qoder → titan: Download missing 2022-08-01 through 2025-07-31 Dukascopy… [leases: ['research/fred/fx_DEXAUS.csv'…] (13d ago)
 
 ## Dispatched right now
-- opencode on t-20261105-48c184 (pid 34540, 3d ago)
-- opencode on t-20261105-9f06e3 (pid 12240, 3d ago)
-- qoder on t-20261105-5167b7 (pid 30812, 3d ago)
+- opencode on t-20261105-48c184 (pid 34540, 5d ago)
+- opencode on t-20261105-9f06e3 (pid 12240, 5d ago)
+- qoder on t-20261105-5167b7 (pid 30812, 5d ago)
 
 ## Board (backlog: 5 | blocked: 2 | ready: 2 | running: 3 | review: 8 | done: 18)
 - [REVIEW] t-20260901-81d55b: Fix brain_dispatch: opencode.cmd invocation fails with PowerShell…
