@@ -26,6 +26,7 @@ import { SettingsModal } from './components/SettingsModal';
 import { NotificationsDrawer } from './components/NotificationsDrawer';
 import { TaskDetailModal } from './components/TaskDetailModal';
 import { CreateTaskModal, DocsSupportModal } from './components/CreateTaskModal';
+import { useMissionControlState } from './hooks/useMissionControlState';
 
 // Empty by construction (spec-20261105-91a7f6): every panel shows only what the
 // API actually reports. The fabricated fixtures live unreferenced in
@@ -53,34 +54,32 @@ export const App: React.FC = () => {
   // Scope: '' means "everything" (the API's ?all=1 view). Reported by the backend,
   // never guessed here.
   const [workspace, setWorkspace] = useState<string>('');
-  const [workspaces, setWorkspaces] = useState<string[]>([]);
-  const [daemon, setDaemon] = useState<{ active: boolean; detail: string }>({
-    active: false,
-    detail: 'unknown',
-  });
-  const [vaultPath, setVaultPath] = useState<string>('');
-
-  // Connectivity truth. apiOnline is null until the first poll answered, so the
-  // banner never claims anything it has not observed.
-  const [apiOnline, setApiOnline] = useState<boolean | null>(null);
-  const [lastSuccessfulFetch, setLastSuccessfulFetch] = useState<string | null>(null);
   const [mutationError, setMutationError] = useState<string | null>(null);
 
   // Workflow pipeline: starts empty and is operator-configured in the editor.
   const [pipeline, setPipeline] = useState<WorkflowPipeline>(EMPTY_PIPELINE);
 
-  // Core domain states, all empty until the API reports real values.
+  // Core domain states, all driven by authoritative SSE event stream + snapshot
   const [inferences] = useState<InferenceRecord[]>(EMPTY_INFERENCES);
   const [consumptionData] = useState<ModelConsumptionPoint[]>(EMPTY_CONSUMPTION);
-  const [kanbanTasks, setKanbanTasks] = useState<KanbanTask[]>([]);
-  const [fileLeases, setFileLeases] = useState([]);
-  const [handoffs, setHandoffs] = useState([]);
-  const [contextMessages, setContextMessages] = useState([]);
-  const [logs, setLogs] = useState<LogEntry[]>([]);
-  const [graphNodes, setGraphNodes] = useState([]);
   const [queueTasks] = useState<QueueTask[]>(EMPTY_QUEUE);
-  const [daemonLoads, setDaemonLoads] = useState([]);
-  const [agents, setAgents] = useState<AgentPresence[]>([]);
+
+  const {
+    daemon,
+    workspaces,
+    vaultPath,
+    kanbanTasks,
+    fileLeases,
+    handoffs,
+    contextMessages,
+    logs,
+    graphNodes,
+    agents,
+    apiOnline,
+    lastSuccessfulFetch,
+    connectionStatus,
+    setKanbanTasks,
+  } = useMissionControlState(workspace);
 
   // Modal / Drawer state
   const [isSearchOpen, setIsSearchOpen] = useState(false);
@@ -89,71 +88,6 @@ export const App: React.FC = () => {
   const [isCreateTaskOpen, setIsCreateTaskOpen] = useState(false);
   const [docsSupportType, setDocsSupportType] = useState<'docs' | 'support' | null>(null);
   const [selectedTask, setSelectedTask] = useState<KanbanTask | null>(null);
-
-  // Live Second Brain Backend API Polling. Every request is scoped to the selected
-  // workspace so the board, leases and logs cannot disagree with each other.
-  useEffect(() => {
-    const scope = workspace
-      ? `?workspace=${encodeURIComponent(workspace)}`
-      : '?all=1';
-    let cancelled = false;
-    const fetchLiveVaultData = async () => {
-      try {
-        const responses = await Promise.all([
-          fetch('/api/status'),
-          fetch(`/api/tasks${scope}`),
-          fetch(`/api/leases${scope}`),
-          fetch(`/api/handoffs${scope}`),
-          fetch(`/api/context${scope}`),
-          fetch(`/api/logs${scope}`),
-          fetch(`/api/graph${scope}`),
-          fetch(`/api/agents${scope}`),
-        ]);
-        // A request that fails or does not return OK counts as unreachable:
-        // panels go empty instead of keeping rows the backend could not confirm.
-        if (responses.some((r) => !r.ok)) {
-          throw new Error('api unreachable');
-        }
-        if (cancelled) return;
-        const [statusData, tasksData, leasesData, handoffsData, contextData, logsData, graphData, agentsData] =
-          await Promise.all(responses.map((r) => r.json()));
-
-        setDaemon(statusData.daemon ?? { active: false, detail: 'unreachable' });
-        setWorkspaces(statusData.workspaces ?? []);
-        setVaultPath(statusData.vault ?? '');
-
-        if (Array.isArray(tasksData)) setKanbanTasks(tasksData);
-        if (Array.isArray(leasesData)) setFileLeases(leasesData);
-        if (Array.isArray(handoffsData)) setHandoffs(handoffsData);
-        if (Array.isArray(contextData)) setContextMessages(contextData);
-        // Live snapshot replacement: logs the backend no longer reports
-        // disappear instead of accumulating unverified entries.
-        if (Array.isArray(logsData)) setLogs(logsData.slice(-500));
-        if (Array.isArray(graphData)) setGraphNodes(graphData);
-        if (Array.isArray(agentsData)) setAgents(agentsData);
-
-        setApiOnline(true);
-        setLastSuccessfulFetch(new Date().toLocaleTimeString());
-      } catch {
-        if (cancelled) return;
-        setApiOnline(false);
-        setKanbanTasks([]);
-        setFileLeases([]);
-        setHandoffs([]);
-        setContextMessages([]);
-        setLogs([]);
-        setGraphNodes([]);
-        setAgents([]);
-      }
-    };
-
-    fetchLiveVaultData();
-    const interval = setInterval(fetchLiveVaultData, 3000);
-    return () => {
-      cancelled = true;
-      clearInterval(interval);
-    };
-  }, [workspace]);
 
   // The served dashboard picks up its mutation credential (loopback session
   // cookie) from this handshake; without it every mutation is refused.
@@ -516,6 +450,26 @@ export const App: React.FC = () => {
         type={docsSupportType}
         onClose={() => setDocsSupportType(null)}
       />
+
+      {/* Live SSE Stream Connection Status Pill */}
+      <div className="fixed bottom-3 right-4 z-50 flex items-center gap-2 px-3 py-1.5 rounded-full bg-[#111113]/90 border border-[#26262B] text-xs font-mono backdrop-blur-md shadow-lg pointer-events-auto">
+        <span
+          className={`w-2 h-2 rounded-full ${
+            connectionStatus === 'connected'
+              ? 'bg-emerald-400'
+              : connectionStatus === 'polling'
+              ? 'bg-amber-400'
+              : 'bg-red-400'
+          }`}
+        />
+        <span className="text-[#A1A1AA] text-[11px]">
+          {connectionStatus === 'connected'
+            ? 'Live Stream (SSE)'
+            : connectionStatus === 'polling'
+            ? 'Polling Fallback'
+            : 'Offline'}
+        </span>
+      </div>
     </div>
   );
 };
