@@ -25,6 +25,7 @@ import { SearchModal } from './components/SearchModal';
 import { SettingsModal } from './components/SettingsModal';
 import { NotificationsDrawer } from './components/NotificationsDrawer';
 import { TaskDetailModal } from './components/TaskDetailModal';
+import { CockpitDrawer } from './components/CockpitDrawer';
 import { CreateTaskModal, DocsSupportModal } from './components/CreateTaskModal';
 import { useMissionControlState } from './hooks/useMissionControlState';
 
@@ -421,12 +422,12 @@ export const App: React.FC = () => {
         onClose={() => setIsNotificationsOpen(false)}
       />
 
-      <TaskDetailModal
+      <CockpitDrawer
         task={selectedTask}
         isOpen={!!selectedTask}
         onClose={() => setSelectedTask(null)}
+        workspace={workspace}
         onTerminate={handleTerminateTask}
-        onDelete={handleDeleteTask}
         onStatusChange={async (newStatus) => {
           if (!selectedTask) return;
           const { error } = await postMutation(`/api/tasks/${selectedTask.id}/move`, { status: newStatus });
