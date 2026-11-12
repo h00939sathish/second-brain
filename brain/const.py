@@ -1,6 +1,33 @@
 # -*- coding: utf-8 -*-
 """Tunables and static tables. No I/O and no imports from other brain modules."""
 
+import os
+
+
+def program_data_dir(platform: str = "") -> str:
+    """The machine-global ProgramData directory, on nt only.
+
+    Read from the shell's known-folder API, NOT the %ProgramData% env var: agents run
+    as processes that can export variables, and the trust anchor must not move because
+    one did. 'C:\\ProgramData' is the documented system default and the fallback if the
+    API call fails — never an agent-controllable value either way.
+    """
+    if (platform or os.name) != "nt":
+        return ""
+    import ctypes
+    import uuid
+    buf = ctypes.c_wchar_p()
+    try:
+        # FOLDERID_ProgramData {62AB5FE9-1D31-4A9F-A45A-A92DCBED443B}
+        guid = uuid.UUID("{62AB5FE9-1D31-4A9F-A45A-A92DCBED443B}")
+        hr = ctypes.windll.shell32.SHGetKnownFolderPath(
+            ctypes.c_char_p(guid.bytes_le), 0, None, ctypes.byref(buf))
+        if hr == 0 and buf.value:
+            return buf.value
+    finally:
+        ctypes.windll.ole32.CoTaskMemFree(buf)
+    return "C:\\ProgramData"
+
 # ---- claim lifecycle ----
 STATUSES = ("active", "needs_revalidation", "superseded", "expired", "disputed")
 WITHHELD_STATUSES = ("needs_revalidation", "expired", "superseded", "disputed")
@@ -19,6 +46,12 @@ CONTEXT_TTL_DAYS = 7
 GLOBAL_WORKSPACE = "global"
 DAEMON_HEARTBEAT_SECONDS = 30
 MAX_DISPATCH_LOG_LINES = 20
+# Seconds a freshly launched builder gets to produce its first byte of output
+# before dispatch declares the ride dead (injectable per call; these are the
+# defaults). A silently hanging run is worse than a refused one: the board
+# looks busy while nothing happens.
+DISPATCH_STALL_SECONDS = 60.0
+DISPATCH_STALL_POLL_SECONDS = 0.2
 
 # ---- file/dir names ----
 META_DIR = "meta"
@@ -79,6 +112,7 @@ AGENT_ROLES = {
     "opencode": "builder",
     "claude": "builder",
     "claude-code": "builder",
+    "qoder": "builder",
     "crush": "builder",
     "antigravity": "reviewer",
     "agy": "reviewer",
@@ -90,6 +124,7 @@ AGENT_ROLES = {
 
 # Every known agent CLI. `bins` is tried in order through shutil.which(), so the
 # same table serves Windows, macOS and Linux without any platform branching.
+# `paths` are HOME-relative install locations for CLIs that ship outside PATH.
 AGENT_CLIS = {
     "codex": {
         "bins": ("codex", "codex.cmd", "codex.exe"),
@@ -99,7 +134,12 @@ AGENT_CLIS = {
     },
     "opencode": {
         "bins": ("opencode", "opencode.cmd", "opencode.exe"),
-        "args": ("run",),
+        # --standalone --auto gives this host a working headless route; the bare
+        # `run` form hung silently here (35 min, zero bytes out, no session).
+        "args": ("run", "--standalone", "--auto"),
+        # Per-seat default model, appended by dispatch only when no --model was
+        # given, so the argv never carries two model flags (t-20261106-cb2403 §5).
+        "model": "opencode/glm-5.3-flash-free",
         "stdin": True,
         "label": "opencode",
     },
@@ -109,9 +149,16 @@ AGENT_CLIS = {
         "stdin": True,
         "label": "Claude Code",
     },
+    "qoder": {
+        "bins": ("qodercli", "qodercli.cmd", "qodercli.exe", "qoder", "qoder.cmd", "qoder.exe"),
+        "paths": (".qoder/bin/qodercli/qodercli.exe", ".qoder/entry/qoder.cmd"),
+        "args": ("-p",),
+        "stdin": True,
+        "label": "Qoder",
+    },
     "agy": {
         "bins": ("agy", "antigravity", "agy.exe", "agy.cmd"),
-        "args": ("exec",),
+        "args": ("-p",),
         "stdin": True,
         "label": "Antigravity",
     },
@@ -127,11 +174,38 @@ AGENT_CLIS = {
         "stdin": True,
         "label": "Crush",
     },
+    "freebuff": {
+        "bins": ("freebuff", "freebuff.cmd", "freebuff.exe"),
+        "args": ("run",),
+        "stdin": True,
+        "label": "Freebuff",
+    },
+    "hermes": {
+        "bins": ("hermes", "hermes.cmd", "hermes.exe"),
+        "args": ("chat",),
+        "stdin": True,
+        "label": "Hermes",
+    },
+}
+
+# Multi-role capabilities: roles an agent is equipped to perform based on availability
+AGENT_CAPABILITIES = {
+    "codex": ("planner", "builder", "reviewer", "lead"),
+    "opencode": ("builder", "qa", "reviewer", "lead", "planner"),
+    "claude": ("lead", "builder", "reviewer", "planner", "qa"),
+    "qoder": ("builder", "reviewer", "qa", "planner", "lead"),
+    "agy": ("reviewer", "builder", "qa", "lead"),
+    "gemini": ("reviewer", "planner", "builder", "qa"),
+    "crush": ("builder", "qa", "reviewer"),
+    "freebuff": ("builder", "qa", "reviewer"),
+    "hermes": ("orchestrator", "lead", "planner", "reviewer"),
 }
 
 # Aliases accepted on the command line / in task frontmatter.
 AGENT_ALIASES = {
     "claude-code": "claude",
+    "qoder-cli": "qoder",
+    "qodercli": "qoder",
     "antigravity": "agy",
     "antigravity-cli": "agy",
     "antigravity-ide": "agy",
@@ -195,7 +269,47 @@ ZONE_EVIDENCE = "evidence"    # receipts, transcripts: only the witness may writ
 ZONE_POLICY = "policy"        # topology, grants: only a human pin may change
 ZONE_TRANSIENT = "transient"  # editor and lock files nobody is asked to justify
 
-WITNESS_BINARY = "/usr/local/bin/brain-witness"
+def witness_binary_for(platform: str = "") -> str:
+    """Fixed, non-user-writable install path for the privileged witness.
+
+    POSIX keeps the existing binary at /usr/local/bin/brain-witness. Windows installs
+    it under the system ProgramData, which a standard user cannot write — the same
+    trick /usr/local/bin plays against uid 1000.
+    """
+    platform = platform or os.name
+    if platform != "nt":
+        return "/usr/local/bin/brain-witness"
+    return os.path.join(program_data_dir(platform), "second-brain", "bin",
+                        "brain-witness.exe")
+
+
+WITNESS_BINARY = witness_binary_for(os.name)
+
+
+def witness_invocation_for(platform: str, sub_args: list,
+                           password: bool = False) -> list | None:
+    """How a vault process asks the privileged witness to run `sub_args`.
+
+    One dispatch point for every call site, so no command name or shell keyword is
+    hardcoded again. POSIX shells out to sudo — NOPASSWD (-n) for subcommands the
+    agent may invoke itself, a real password prompt for the human-gated ones. nt
+    dispatches to the W2 witness service: if the witness binary is installed on disk,
+    return the binary invocation directly; if the binary does not exist, return None
+    so callers refuse explicitly (fail-closed).
+    """
+    if platform == "nt":
+        binary = witness_binary_for(platform)
+        if not os.path.isfile(binary):
+            return None
+        return [binary] + list(sub_args)
+    return ["sudo"] + ([] if password else ["-n"]) \
+        + [witness_binary_for(platform)] + list(sub_args)
+
+
+def witness_invocation(sub_args: list, password: bool = False) -> list | None:
+    """The live dispatch for this host; see `witness_invocation_for`."""
+    return witness_invocation_for(os.name, sub_args, password=password)
+
 
 
 def zone_for_path(path: str) -> str:

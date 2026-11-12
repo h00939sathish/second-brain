@@ -18,7 +18,7 @@ from . import (agents, attest, board, const, coordination, daemon, deliberation,
                l0, maintenance, messaging, seats, squad, store, telemetry, topology, tui,
                vcs, workspaces as ws_mod)
 from .errors import BrainError, CycleDetectedError, DeliberationGate, DependencyBlockedError, LeaseConflict, NotFound, ReviewGate, TopologyError, UnverifiedEvidenceError
-from .paths import VAULT, lock, stdout_utf8, time_ago
+from .paths import VAULT, lock, lock_status, stdout_utf8, time_ago
 
 ROLE_HINT = {
     "planner": "draft invariants + split into cards (do not bulk-edit code)",
@@ -343,6 +343,19 @@ def cmd_status(args, out, cfg):
     return out.payload(payload, "\n".join(lines))
 
 
+def cmd_lock(args, out, cfg):
+    state = lock_status()
+    owner = state["owner"]
+    if owner:
+        text = (f"== VAULT LOCK ==\npath: {state['path']}\nstate: held\n"
+                f"pid: {owner.get('pid', '')}\ncommand: {owner.get('command', '')}\n"
+                f"started_at: {owner.get('started_at', '')}\nhost: {owner.get('host', '')}\n"
+                f"workspace: {owner.get('workspace', '')}")
+    else:
+        text = f"== VAULT LOCK ==\npath: {state['path']}\nstate: free"
+    return out.payload(state, text)
+
+
 def cmd_brief(args, out, cfg):
     slug = _slug(args)
     text = l0.render("" if slug == const.GLOBAL_WORKSPACE else slug)
@@ -353,7 +366,8 @@ def cmd_brief(args, out, cfg):
 
 
 def cmd_sweep(args, out, cfg):
-    changed = maintenance.sweep(workspace=_slug(args), commit=args.commit)
+    workspace = "" if getattr(args, "all_workspaces", False) else _slug(args)
+    changed = maintenance.sweep(workspace=workspace, commit=args.commit)
     l0.write_all()
     return out.payload({"flagged": [{"id": i, "why": w} for i, w in changed]},
                        f"sweep: {len(changed)} item(s) processed")
@@ -378,6 +392,8 @@ def cmd_workspaces(args, out, cfg):
             marker = "*" if row["is_default"] else " "
             lines.append(f" {marker} {row['slug']:<18} {row.get('path') or '(unbound)'}")
             lines.append(f"     {row.get('description', '')}")
+            if not row.get("path_ok", True):
+                lines.append(f"     PATH PROBLEM: {row.get('path_problem') or 'path not usable on this host'}")
             lines.append(f"     claims: {row['counts'].get('claims', 0)} | "
                          f"tasks: {row['counts'].get('tasks', 0)} | "
                          f"specs: {row['counts'].get('specs', 0)} | "
@@ -861,6 +877,33 @@ def cmd_squad(args, out, cfg):
             raise BrainError("usage: brain squad set <role> <agent>")
         res = squad.set_role(role, agent, workspace=slug)
         return out.payload(res, f"role '{role}' set to '{agent}' in squad '{res['name']}'")
+    if action in ("auto", "balance", "negotiate", "elect"):
+        force = getattr(args, "force", False)
+        res = squad.decide_roles(slug, force=force)
+        if out.as_json:
+            return out.payload(res)
+        roles = res["roles"]
+        lines = [
+            f"Autonomous role decision for squad in '{slug}':",
+            f"  lead:     {roles.get('lead')}",
+            f"  builder:  {roles.get('builder')}",
+            f"  reviewer: {roles.get('reviewer')}",
+            f"  qa:       {roles.get('qa')}",
+        ]
+        if res.get("reasons"):
+            lines.append("\nDecisions made based on availability:")
+            for r, why in res["reasons"].items():
+                lines.append(f"  • {r:<10}: {why}")
+        return out.payload(res, "\n".join(lines))
+    if action == "claim":
+        role = getattr(args, "role", "") or ""
+        agent = _agent(getattr(args, "agent", "") or "")
+        reason = getattr(args, "reason", "") or ""
+        if not role or not agent:
+            raise BrainError("usage: brain squad claim <role> --agent <agent> [--reason <why>]")
+        res = squad.claim_role(role, agent, workspace=slug, reason=reason)
+        return out.payload(res, f"agent '{agent}' claimed role '{role}' in squad '{res['name']}'")
+
     # default: show
     res = squad.squad_status(slug)
     if out.as_json:
@@ -876,6 +919,98 @@ def cmd_squad(args, out, cfg):
             files_str = f" leasing: {', '.join(s['files'])}" if s.get("files") else ""
             detail = f" -> task {s.get('task_id') or 'none'} ({s.get('task')}){files_str}"
         lines.append(f"  {m['role']:<10} : {m['agent']:<12} {status_str}{detail}")
+    return out.payload(res, "\n".join(lines))
+
+
+def cmd_role(args, out, cfg):
+    action = getattr(args, "action", "") or "show"
+    slug = _slug(args)
+    if action in ("auto", "balance", "negotiate", "elect"):
+        force = getattr(args, "force", False)
+        res = squad.decide_roles(slug, force=force)
+        if out.as_json:
+            return out.payload(res)
+        roles = res["roles"]
+        lines = [
+            f"Autonomous role decision based on availability in '{slug}':",
+            f"  lead:     {roles.get('lead')}",
+            f"  builder:  {roles.get('builder')}",
+            f"  reviewer: {roles.get('reviewer')}",
+            f"  qa:       {roles.get('qa')}",
+        ]
+        if res.get("reasons"):
+            lines.append("\nDecisions made based on availability:")
+            for r, why in res["reasons"].items():
+                lines.append(f"  • {r:<10}: {why}")
+        return out.payload(res, "\n".join(lines))
+
+    if action == "claim":
+        role = getattr(args, "role", "") or ""
+        agent = _agent(getattr(args, "agent", "") or "")
+        reason = getattr(args, "reason", "") or ""
+        if not role or not agent:
+            raise BrainError("usage: brain role claim <role> --agent <agent> [--reason <why>]")
+        res = squad.claim_role(role, agent, workspace=slug, reason=reason)
+        return out.payload(res, f"agent '{agent}' claimed role '{role}' in '{slug}'")
+
+    # default: show / list
+    avail = squad.agent_availability(slug)
+    all_seats = seats.list_seats(workspace=slug)
+    if out.as_json:
+        return out.payload({"seats": all_seats, "availability": avail})
+
+    lines = ["Agents available right now (brain seats, all with working CLIs on this machine):"]
+    col_w = {"agent": 10, "seat": 21, "role": 18, "state": 48}
+    lines.append(f"   ┌─{'─'*col_w['agent']}─┬─{'─'*col_w['seat']}─┬─{'─'*col_w['role']}─┬─{'─'*col_w['state']}─┐")
+    lines.append(f"   │ {'Agent':<{col_w['agent']}} │ {'Seat':<{col_w['seat']}} │ {'Role':<{col_w['role']}} │ {'Current state':<{col_w['state']}} │")
+    lines.append(f"   ├─{'─'*col_w['agent']}─┼─{'─'*col_w['seat']}─┼─{'─'*col_w['role']}─┼─{'─'*col_w['state']}─┤")
+    for s in all_seats:
+        ag_col = s['agent']
+        seat_col = s['seat_id'].split('@')[0]
+        role_col = s['role']
+        state_col = s.get('state', 'idle')
+        if len(state_col) > col_w['state']:
+            state_col = state_col[:col_w['state']-1] + "…"
+        lines.append(f"   │ {ag_col:<{col_w['agent']}} │ {seat_col:<{col_w['seat']}} │ {role_col:<{col_w['role']}} │ {state_col:<{col_w['state']}} │")
+    lines.append(f"   └─{'─'*col_w['agent']}─┴─{'─'*col_w['seat']}─┴─{'─'*col_w['role']}─┴─{'─'*col_w['state']}─┘")
+    return out.payload({"seats": all_seats, "availability": avail}, "\n".join(lines))
+
+
+def cmd_models(args, out, cfg):
+    from . import models
+    action = getattr(args, "action", "") or "list"
+    target_agent = getattr(args, "agent", "") or ""
+    if action == "recommend":
+        prompt = getattr(args, "prompt", "") or ""
+        role = getattr(args, "role", "") or ""
+        files = _files(getattr(args, "files", "") or "")
+        rec = models.recommend_model(target_agent, prompt=prompt, role=role, files=files)
+        if out.as_json:
+            return out.payload(rec)
+        lines = [
+            f"== RECOMMENDED MODEL FOR {rec['agent'].upper()} ==",
+            f"  static hint, last updated {models.STATIC_MODELS_UPDATED}",
+            f"  Model ID:   {rec['model_id']}",
+            f"  Model Name: {rec['model_name']}",
+            f"  Tier:       {rec['tier']}",
+            f"  Reason:     {rec['reason']}",
+            f"  CLI Flag:   {' '.join(rec['flag']) if rec['flag'] else '(default)'}",
+        ]
+        return out.payload(rec, "\n".join(lines))
+
+    # default: list
+    res = models.list_all_models(target_agent)
+    if out.as_json:
+        return out.payload(res)
+
+    lines = ["== AVAILABLE AI MODELS PER AGENT CLI ==",
+             f"static hint, last updated {models.STATIC_MODELS_UPDATED} — verify with "
+             f"the seat's own CLI (e.g. `codex debug models`) before passing any --model"]
+    for ag, mlist in res.items():
+        lines.append(f"\n[{ag.upper()}] ({len(mlist)} model(s) available)")
+        for m in mlist:
+            tier_str = f"[{m.get('tier', 'balanced').upper()}]"
+            lines.append(f"  • {m['id']:<38} {tier_str:<12} {m.get('name', '')}")
     return out.payload(res, "\n".join(lines))
 
 
@@ -1000,6 +1135,38 @@ def cmd_sessions(args, out, cfg):
 
 def cmd_events(args, out, cfg):
     slug = _slug(args)
+    if getattr(args, "verify", False):
+        if getattr(args, "type", ""):
+            raise BrainError("events --verify audits the whole recorded stream; "
+                             "--type cannot apply to it — re-run without --type")
+        problems, scope = events.audit_stream(workspace=slug, date=args.date or "",
+                                              all_workspaces=args.all_workspaces)
+        if out.as_json:
+            return out.payload(problems)
+        loc = f"in {', '.join(scope['workspaces'])}"
+        if args.date:
+            loc += f" (date {args.date})"
+        names = ", ".join(f["file"] for f in scope["files"])
+        examined = (f"  examined: {len(scope['files'])} file(s) {loc}"
+                    f" [{names}]" if names else f"  examined: 0 file(s) {loc}")
+        if scope["sequences"]:
+            examined += f", sequences {scope['sequences']}"
+        examined += f", {scope['records']} records"
+        lines = [f"== EVENTS VERIFY ({len(problems)} problem(s)) =="
+                 if problems else "== EVENTS VERIFY ==", examined]
+        for p in problems:
+            if p.get("kind") == "nothing to verify":
+                lines.append(f"  {p['kind']} — {p['detail']}")
+                continue
+            extra = ""
+            if p.get("sequence"):
+                extra += f" sequence {p['sequence']}"
+            if p.get("missing"):
+                extra += f" missing {p['missing']}"
+            lines.append(f"  {p['kind']}: {p['file']}:{p['line']}{extra}")
+        if not problems:
+            lines.append("  clean — no gaps, duplicates or truncated lines")
+        return out.payload(problems, "\n".join(lines))
     records = events.read_events(
         workspace=slug,
         date=args.date or "",
@@ -1073,6 +1240,11 @@ def cmd_attest(args, out, cfg):
     return out.payload(status, "\n".join(lines))
 
 
+def cmd_witness(args, out, cfg):
+    from . import witness
+    return witness.cmd_witness(args, out, cfg)
+
+
 def cmd_grants(args, out, cfg):
     rows = grants.list_grants()
     payload = {"trust_mode": attest.mode(), "grants": rows}
@@ -1100,8 +1272,13 @@ def cmd_bypass_grant(args, out, cfg):
             f"no witness at {const.WITNESS_BINARY}. Until trust is installed there is no "
             "human-authorised bypass: BRAIN_BYPASS=1 works but is self-granted and is "
             "written to the event stream as such.")
-    call = ["sudo", const.WITNESS_BINARY, "grant-bypass", "--seat", seat,
-            "--reason", args.reason, "--minutes", str(args.minutes), "--vault", str(VAULT)]
+    call = const.witness_invocation(
+        ["grant-bypass", "--seat", seat,
+         "--reason", args.reason, "--minutes", str(args.minutes), "--vault", str(VAULT)],
+        password=True)
+    if call is None:
+        raise BrainError(f"no witness service at {const.WITNESS_BINARY}: no human-authorised "
+                         f"bypass can be minted here")
     res = subprocess.run(call, capture_output=True, text=True)
     token = (res.stdout or "").strip()
     if res.returncode != 0 or not token:
@@ -1164,7 +1341,7 @@ def cmd_test(args, out, cfg):
         session_id=session_id,
         timeout=args.timeout or 120,
     )
-    status_str = "PASSED (exit 0)" if receipt["exit_code"] == 0 else f"FAILED (exit {receipt['exit_code']})"
+    status_str = evidence.describe_receipt(receipt)
     lines = [
         f"Test execution {status_str} for task {args.task}",
         f"  Receipt:  {receipt['receipt_id']}",
@@ -1193,9 +1370,12 @@ def cmd_receipts(args, out, cfg):
         code = r.get("exit_code", -1)
         dur = r.get("duration_ms", 0)
         cmd = r.get("command", "")
+        ran = r.get("ran", True)
         mark = {"verified": "OK", "forged": "FORGED", "unsigned": "UNSIGNED",
                 "no_trust_root": "NO-ROOT"}.get(r.get("_attestation"), "?")
-        lines.append(f"  [{ts}] {rid} task={tid} exit={code} ({dur}ms) "
+        status = "NOT RUN" if not ran else f"exit={code}"
+        err = "" if ran else f" ({r.get('error') or 'command could not be launched'})"
+        lines.append(f"  [{ts}] {rid} task={tid} {status}{err} ({dur}ms) "
                      f"attest={mark} cmd={cmd[:36]}")
     if unverified:
         lines.append(f"  WARNING {len(unverified)} receipt(s) failed attestation and are "
@@ -1269,8 +1449,12 @@ def cmd_topology(args, out, cfg):
         if not os.path.isfile(const.WITNESS_BINARY):
             raise BrainError(f"no witness at {const.WITNESS_BINARY}: a topology pin is a "
                              "runtime signature, not a file an agent may write")
-        call = ["sudo", const.WITNESS_BINARY, "pin-topology", "--workspace", slug,
-                "--vault", str(VAULT)] + (["--note", args.note] if args.note else [])
+        call = const.witness_invocation(
+            ["pin-topology", "--workspace", slug, "--vault", str(VAULT)]
+            + (["--note", args.note] if args.note else []), password=True)
+        if call is None:
+            raise BrainError(f"no witness service at {const.WITNESS_BINARY}: a topology "
+                             f"pin cannot be minted here")
         res = subprocess.run(call, capture_output=True, text=True)
         text = (res.stdout or res.stderr or "").strip()
         if res.returncode != 0:
@@ -1295,6 +1479,7 @@ def cmd_seat(args, out, cfg):
         lines = [
             f"Seat: {s_info['seat_id']}",
             f"  Role: {s_info['role']}",
+            f"  State: {s_info.get('state', 'idle')}",
             f"  Active Sessions: {len(s_info['active_sessions'])} {s_info['active_sessions']}",
             f"  Unread Messages: {s_info['unread_messages']}",
         ]
@@ -1308,10 +1493,19 @@ def cmd_seat(args, out, cfg):
     if out.as_json:
         return out.payload(all_seats)
     lines = [f"== SEATS in '{slug}' ({len(all_seats)}) =="]
+    col_w = {"agent": 10, "seat": 21, "role": 20, "state": 48}
+    lines.append(f"   ┌─{'─'*col_w['agent']}─┬─{'─'*col_w['seat']}─┬─{'─'*col_w['role']}─┬─{'─'*col_w['state']}─┐")
+    lines.append(f"   │ {'Agent':<{col_w['agent']}} │ {'Seat':<{col_w['seat']}} │ {'Role':<{col_w['role']}} │ {'Current state':<{col_w['state']}} │")
+    lines.append(f"   ├─{'─'*col_w['agent']}─┼─{'─'*col_w['seat']}─┼─{'─'*col_w['role']}─┼─{'─'*col_w['state']}─┤")
     for s in all_seats:
-        lines.append(
-            f"  [{s['seat_id']}] sessions: {s['active_session_count']}, unread: {s['unread_messages']}"
-        )
+        ag_col = s['agent']
+        seat_col = s['seat_id'].split('@')[0]
+        role_col = s['role']
+        state_col = s.get('state', 'idle')
+        if len(state_col) > col_w['state']:
+            state_col = state_col[:col_w['state']-1] + "…"
+        lines.append(f"   │ {ag_col:<{col_w['agent']}} │ {seat_col:<{col_w['seat']}} │ {role_col:<{col_w['role']}} │ {state_col:<{col_w['state']}} │")
+    lines.append(f"   └─{'─'*col_w['agent']}─┴─{'─'*col_w['seat']}─┴─{'─'*col_w['role']}─┴─{'─'*col_w['state']}─┘")
     return out.payload(all_seats, "\n".join(lines))
 
 
@@ -1567,6 +1761,12 @@ def cmd_doctor(args, out, cfg):
     missing = [slug for slug in ws_mod.all_slugs()
                if not ws_mod.workspace_dir(slug).is_dir()]
     check("workspace dirs exist", not missing, ", ".join(missing) or "all present")
+    phantom = {slug: ws_mod.registered_path_problem(slug)
+               for slug in ws_mod.all_slugs()}
+    phantom = {slug: problem for slug, problem in phantom.items() if problem}
+    check("workspace paths exist on this host", not phantom,
+          "; ".join(f"{slug}: {problem}" for slug, problem in phantom.items())
+          or "all live here")
     problems = store.scan_problems()
     check("record integrity", not problems, f"{len(problems)} problem(s)")
     for path in api_checks():
@@ -1574,7 +1774,13 @@ def cmd_doctor(args, out, cfg):
     detected = {name: path for name, path in agents.detect_agents().items() if path}
     check("agent CLIs detected", bool(detected),
           ", ".join(f"{k}" for k in detected) or "none")
-    check("shim on PATH", agents.shim_on_path(), str(agents.shim_path()))
+    shim_files = agents.shim_paths()
+    missing_shims = [str(t) for t in shim_files if not t.is_file()]
+    check("shim files installed", not missing_shims,
+          ", ".join(str(t) for t in shim_files))
+    check("shim on PATH", agents.shim_on_path(),
+          str(agents.shim_path()) if agents.shim_on_path()
+          else f"installed but not on PATH: {agents.shim_path()}")
     check("agent skill installed", agents.skill_installed(),
           ", ".join(str(p) for p in agents.skill_targets() if p.exists())
           or "run `brain setup` so agents discover the brain on their own")
@@ -1607,26 +1813,62 @@ def cmd_doctor(args, out, cfg):
 
 
 def api_checks():
-    """Agent config files we expect to own, and whether they point at this vault."""
+    """Agent config files we expect to own. Each is PARSED (tomllib/json), never
+    grepped: a parse error or the exact stale field is reported, because 'stale or
+    missing entry' is not actionable."""
+    expected_vault = str(VAULT)
+    expected_server = str(VAULT / "mcp" / "brain_mcp.py")
+
+    def load_toml(path):
+        import tomllib
+        return tomllib.loads(path.read_text(encoding="utf-8"))
+
+    def load_json(path):
+        return json.loads(path.read_text(encoding="utf-8"))
+
+    def get(data, *keys):
+        for key in keys:
+            data = (data or {}).get(key)
+        return data
+
     results = []
-    for label, path, needle in (
-        ("claude MCP config", Path.home() / ".claude.json", str(VAULT)),
-        ("codex MCP config", Path.home() / ".codex" / "config.toml", "[mcp_servers.second-brain]"),
-        ("opencode MCP config", Path.home() / ".config" / "opencode" / "opencode.json",
-         "second-brain"),
-        ("gemini MCP config", Path.home() / ".gemini" / "config" / "mcp_config.json",
-         "second-brain"),
+    for label, path, load, entry_path in (
+        ("claude MCP config", agents.HOME / ".claude.json", load_json,
+         ("mcpServers", "second-brain")),
+        ("codex MCP config", agents.HOME / ".codex" / "config.toml", load_toml,
+         ("mcp_servers", "second-brain")),
+        ("opencode MCP config", agents.HOME / ".config" / "opencode" / "opencode.json",
+         load_json, ("mcp", "second-brain")),
+        ("gemini MCP config", agents.HOME / ".gemini" / "config" / "mcp_config.json",
+         load_json, ("mcpServers", "second-brain")),
+        ("qoder MCP config", agents.HOME / ".qoder" / "settings.json", load_json,
+         ("mcpServers", "second-brain")),
     ):
         if not path.exists():
             results.append((label, False, "not configured (run `brain setup`)"))
             continue
         try:
-            text = path.read_text(encoding="utf-8", errors="replace")
-        except OSError as exc:
-            results.append((label, False, str(exc)))
+            entry = get(load(path), *entry_path)
+        except (OSError, ValueError) as exc:  # incl. tomllib.TOMLDecodeError
+            results.append((label, False, f"parse error: {exc}"))
             continue
-        results.append((label, needle in text,
-                        "ok" if needle in text else "stale or missing entry"))
+        if not isinstance(entry, dict):
+            results.append((label, False, "no second-brain entry (run `brain setup`)"))
+            continue
+        env_vault = (entry.get("env") or {}).get("SECOND_BRAIN_VAULT")
+        if env_vault is not None and env_vault != expected_vault:
+            results.append((label, False, f"stale env SECOND_BRAIN_VAULT = {env_vault} "
+                                          f"(this vault: {expected_vault})"))
+            continue
+        command = entry.get("command", "")
+        parts = command if isinstance(command, list) else \
+            [command, *(str(a) for a in entry.get("args") or [])]
+        if expected_server not in [str(p) for p in parts]:
+            results.append((label, False, f"stale server path {', '.join(str(p) for p in parts)} "
+                                          f"(this vault's server: {expected_server})"))
+            continue
+        results.append((label, True, "ok"))
+    results.append(("claude guard hook", *agents.claude_hook_check()))
     return results
 
 
@@ -1635,7 +1877,8 @@ def api_checks():
 
 def cmd_dispatch(args, out, cfg):
     result = dispatch.dispatch(args.id, agent=args.agent or "", workspace=_slug(args),
-                              tab=args.tab, wait=args.wait, timeout=args.timeout)
+                              tab=args.tab, wait=args.wait, timeout=args.timeout,
+                              model=getattr(args, "model", "") or "")
     if not result.get("ok"):
         out.payload(result, f"dispatch failed: {result.get('detail')}")
         return 1
@@ -1677,6 +1920,9 @@ def cmd_daemon(args, out, cfg):
 
 def cmd_serve(args, out, cfg):
     from . import http
+    if args.print_token_path:
+        http.ensure_token()
+        out.raw(str(http.token_path()))
     return http.main(port=args.port, host=args.host)
 
 
@@ -1974,6 +2220,7 @@ def build_parser() -> argparse.ArgumentParser:
     dispatch_p = add("dispatch", "run the assigned agent on a card")
     dispatch_p.add_argument("id")
     dispatch_p.add_argument("--agent", default="")
+    dispatch_p.add_argument("--model", default="", help="override AI model to pass to the agent CLI")
     dispatch_p.add_argument("--tab", action="store_true", help="open it in a terminal window")
     dispatch_p.add_argument("--wait", action="store_true", help="block until it exits")
     dispatch_p.add_argument("--timeout", type=int, default=0)
@@ -1989,6 +2236,8 @@ def build_parser() -> argparse.ArgumentParser:
     serve = add("serve", "run the Mission Control HTTP API + dashboard")
     serve.add_argument("--port", type=int, default=int(os.environ.get("PORT", "8000")))
     serve.add_argument("--host", default=os.environ.get("BRAIN_HOST", "127.0.0.1"))
+    serve.add_argument("--print-token-path", action="store_true",
+                       help="print the local bearer-token file path, not its value")
     events_p = add("events", "query the append-only event stream")
     events_p.add_argument("--date", default="", help="filter by date (YYYY-MM-DD)")
     events_p.add_argument("--type", default="", help="filter by event type")
@@ -1996,6 +2245,9 @@ def build_parser() -> argparse.ArgumentParser:
     events_p.add_argument("--stage", default="", help="filter by stage (PROPOSE, AUTHORIZE, OBSERVE, RECORD)")
     events_p.add_argument("--actor", default="", help="filter by actor")
     events_p.add_argument("--limit", type=int, default=50, help="max events to return")
+    events_p.add_argument("--verify", action="store_true",
+                          help="audit the stream instead of reading it: first gap, "
+                               "first duplicate and truncated/trailing lines")
     events_p.add_argument("--oldest", action="store_true", help="show oldest first")
 
     rec_ev = add("record-evidence", "REFUSED: an asserted exit code is not evidence "
@@ -2009,6 +2261,10 @@ def build_parser() -> argparse.ArgumentParser:
     rec_ev.add_argument("--session", default="", help="session ID")
 
     add("attest", "show the attestation trust root, key fingerprint and witness state")
+    wit_cmd = add("witness", "inspect or manage the Windows privileged witness service (W2)")
+    wit_cmd.add_argument("action", nargs="?", default="status",
+                         choices=["status", "install", "uninstall"],
+                         help="witness action: status, install, uninstall")
     bg = add("bypass-grant", "ask the witness for a single-use bypass grant (needs a password)")
     bg.add_argument("--seat", default="", help="the one seat this grant covers")
     bg.add_argument("--reason", required=True, help="the emergency, >= 10 chars")
@@ -2021,6 +2277,9 @@ def build_parser() -> argparse.ArgumentParser:
     test_cmd.add_argument("--cmd-text", required=True, help="test command to execute")
     test_cmd.add_argument("--session", default="", help="session ID")
     test_cmd.add_argument("--timeout", type=int, default=120, help="timeout in seconds")
+
+    lock_cmd = add("lock", "inspect vault lock ownership")
+    lock_cmd.add_argument("action", nargs="?", default="status", choices=("status",))
 
     rcpts = add("receipts", "list machine execution receipts")
     rcpts.add_argument("--task", default="", help="filter by task ID")
@@ -2041,11 +2300,32 @@ def build_parser() -> argparse.ArgumentParser:
     seat_cmd.add_argument("agent", nargs="?", default="", help="specific agent seat to inspect")
 
     sq_cmd = add("squad", "manage declarative agent squads (lead, builder, reviewer, qa)")
-    sq_cmd.add_argument("action", nargs="?", default="show", choices=["show", "init", "set"],
+    sq_cmd.add_argument("action", nargs="?", default="show",
+                        choices=["show", "init", "set", "auto", "balance", "negotiate", "elect", "claim"],
                         help="squad action (default: show)")
     sq_cmd.add_argument("role", nargs="?", default="", help="role to assign (lead, builder, reviewer, qa)")
     sq_cmd.add_argument("agent", nargs="?", default="", help="agent seat to assign to the role")
     sq_cmd.add_argument("--name", default="", help="squad name")
+    sq_cmd.add_argument("--reason", default="", help="reason for claiming or changing role")
+    sq_cmd.add_argument("--force", action="store_true", help="force re-election of roles")
+
+    role_cmd = add("role", "inspect, claim, or autonomously negotiate agent roles based on availability")
+    role_cmd.add_argument("action", nargs="?", default="show",
+                          choices=["show", "claim", "auto", "balance", "list"],
+                          help="role action (default: show)")
+    role_cmd.add_argument("role", nargs="?", default="", help="role to claim (lead, builder, reviewer, qa)")
+    role_cmd.add_argument("--agent", default="", help="agent claiming the role")
+    role_cmd.add_argument("--reason", default="", help="reason for role claim")
+    role_cmd.add_argument("--force", action="store_true", help="force re-election of roles")
+
+    models_cmd = add("models", "discover available AI models per agent and select optimal model")
+    models_cmd.add_argument("action", nargs="?", default="list",
+                            choices=["list", "recommend"],
+                            help="models action (default: list)")
+    models_cmd.add_argument("--agent", default="", help="agent to query or recommend model for")
+    models_cmd.add_argument("--prompt", default="", help="task prompt for model recommendation")
+    models_cmd.add_argument("--role", default="", help="agent role (planner, builder, reviewer)")
+    models_cmd.add_argument("--files", default="", help="comma-separated list of files")
 
     inbox_cmd = add("inbox", "read directed messages sent to an agent")
     inbox_cmd.add_argument("--agent", default="", help="agent inbox to read (default: BRAIN_AGENT)")
@@ -2066,6 +2346,7 @@ def build_parser() -> argparse.ArgumentParser:
 
 HANDLERS = {
     "init": cmd_init, "migrate": cmd_migrate, "status": cmd_status, "doctor": cmd_doctor,
+    "lock": cmd_lock,
     "reindex": cmd_reindex, "brief": cmd_brief, "whoami": cmd_whoami,
     "claim": cmd_claim, "review": cmd_review, "revalidate": cmd_revalidate, "elevate": cmd_elevate,
     "supersede": cmd_supersede,
@@ -2081,7 +2362,7 @@ HANDLERS = {
     "start": cmd_start, "update": cmd_update, "reserve": cmd_reserve,
     "check-files": cmd_check_files, "end": cmd_end, "sessions": cmd_sessions,
     "events": cmd_events,
-    "record-evidence": cmd_record_evidence, "attest": cmd_attest, "test": cmd_test, "receipts": cmd_receipts,
+    "record-evidence": cmd_record_evidence, "attest": cmd_attest, "witness": cmd_witness, "test": cmd_test, "receipts": cmd_receipts,
     "bypass-grant": cmd_bypass_grant, "grants": cmd_grants,
     "verify-boundary": cmd_verify_boundary,
     "telemetry": cmd_telemetry,
@@ -2092,7 +2373,8 @@ HANDLERS = {
     "setup": cmd_setup, "bootstrap": cmd_bootstrap,
     "dispatch": cmd_dispatch, "auto-cycle": cmd_auto_cycle, "runs": cmd_runs,
     "daemon": cmd_daemon, "serve": cmd_serve,
-    "topology": cmd_topology, "seat": cmd_seat, "squad": cmd_squad, "inbox": cmd_inbox,
+    "topology": cmd_topology, "seat": cmd_seat, "squad": cmd_squad, "role": cmd_role,
+    "models": cmd_models, "inbox": cmd_inbox,
     "transcript": cmd_transcript, "tui": cmd_tui,
 }
 
@@ -2115,7 +2397,7 @@ def main(argv=None) -> int:
         if args.cmd in ("daemon", "serve"):
             # Long-running processes manage their own locking.
             return handler(args, out, cfg)
-        if args.cmd in ("guard", "brief", "whoami", "bootstrap", "status", "doctor", "serve", "events", "receipts", "telemetry", "topology", "seat", "squad", "tui", "attest", "transcript", "grants", "bypass-grant", "verify-boundary", "wait", "watch"):
+        if args.cmd in ("guard", "brief", "whoami", "bootstrap", "status", "doctor", "lock", "serve", "events", "receipts", "telemetry", "topology", "seat", "squad", "role", "models", "tui", "attest", "witness", "transcript", "grants", "bypass-grant", "verify-boundary", "wait", "watch"):
             # Read-only or self-contained: no lock, so the dashboard never blocks.
             return handler(args, out, cfg)
         with lock():

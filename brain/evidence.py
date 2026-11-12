@@ -21,7 +21,7 @@ from pathlib import Path
 
 from . import attest, board, const, events, store, vcs, workspaces as ws_mod
 from .errors import BrainError
-from .paths import VAULT, atomic_write, now
+from .paths import VAULT, atomic_write, now, usable_cwd
 
 
 def receipts_dir(workspace: str = "") -> Path:
@@ -72,13 +72,14 @@ def _claim_session(session_id: str, slug: str, task_id: str = "") -> None:
 
 def record_receipt(task_id: str, command: str, exit_code: int, stdout: str = "",
                    stderr: str = "", duration_ms: int = 0, workspace: str = "",
-                   session_id: str = "", cwd: str = "", transcript_log: str = "") -> dict:
+                   session_id: str = "", cwd: str = "", transcript_log: str = "",
+                   ran: bool = True, error: str = "") -> dict:
     """Seal one execution record. Raises rather than writing unverifiable evidence."""
     slug = workspace or ws_mod.default_workspace()
     if session_id:
         _claim_session(session_id, slug, task_id=task_id)
     ws_info = ws_mod.entry(slug)
-    repo_dir = cwd or (ws_info.get("path") if ws_info else None) or str(VAULT)
+    repo_dir, _cwd_source = usable_cwd(cwd or (ws_info.get("path") if ws_info else ""))
 
     ts = now()
     now_f = time.time()
@@ -118,7 +119,9 @@ def record_receipt(task_id: str, command: str, exit_code: int, stdout: str = "",
         "cwd": repo_dir,
         "git_head": git_head,
         "witnessed_by": "in-process" if not witness_available() else "brain-witness",
-        "verified": int(exit_code) == 0,
+        "ran": bool(ran),
+        "error": error or "",
+        "verified": bool(int(exit_code) == 0 and ran),
     }
 
     try:
@@ -191,6 +194,15 @@ def _exit_code(receipt: dict) -> int:
         return 1
 
 
+def describe_receipt(receipt: dict) -> str:
+    """PASSED / FAILED / NOT RUN: "never launched" is not a failed test."""
+    r = receipt or {}
+    if not r.get("ran", True):
+        return f"NOT RUN ({r.get('error') or 'command could not be launched'})"
+    code = _exit_code(r)
+    return f"PASSED (exit 0)" if code == 0 else f"FAILED (exit {code})"
+
+
 def transcript_intact(receipt: dict) -> tuple:
     """Recompute the transcript hash at verification time and compare to the signed one."""
     claimed = str(receipt.get("transcript_sha256") or "")
@@ -216,7 +228,8 @@ def run_test(task_id: str, command: str, cwd: str = None, workspace: str = "",
     """
     slug = workspace or ws_mod.default_workspace()
     ws_info = ws_mod.entry(slug)
-    run_cwd = cwd or (ws_info.get("path") if ws_info else None) or str(VAULT)
+    run_cwd, _cwd_source = ((cwd, "explicit") if cwd
+                            else usable_cwd(ws_info.get("path", "") if ws_info else ""))
 
     if witness_available():
         return _run_witnessed(task_id, command, run_cwd, slug, session_id, timeout)
@@ -228,6 +241,7 @@ def run_test(task_id: str, command: str, cwd: str = None, workspace: str = "",
     log_dir = VAULT / const.WORKSPACES_DIR / slug / "logs"
     log_dir.mkdir(parents=True, exist_ok=True)
     transcript = log_dir / f"{task_id or 'adhoc'}.{int(time.time())}.transcript.log"
+    ran, error = True, ""
     try:
         with open(transcript, "wb") as sink:
             proc = subprocess.run(argv, stdout=sink, stderr=subprocess.STDOUT,
@@ -239,12 +253,15 @@ def run_test(task_id: str, command: str, cwd: str = None, workspace: str = "",
         text = f"command timed out after {timeout} seconds"
         transcript.write_text(text, encoding="utf-8")
     except (OSError, ValueError) as exc:
-        exit_code, duration, text = 127, 0, f"could not run: {exc}"
+        # Launch failure, not a test failure: the record must say so explicitly.
+        ran, exit_code, duration = False, 127, 0
+        error = f"could not run: {exc}"
+        text = error
         transcript.write_text(text, encoding="utf-8")
     return record_receipt(task_id=task_id, command=command, exit_code=exit_code,
                           stdout=text, duration_ms=duration, workspace=slug,
                           session_id=session_id, cwd=run_cwd,
-                          transcript_log=str(transcript))
+                          transcript_log=str(transcript), ran=ran, error=error)
 
 
 def _run_witnessed(task_id: str, command: str, run_cwd: str, slug: str,
@@ -252,9 +269,12 @@ def _run_witnessed(task_id: str, command: str, run_cwd: str, slug: str,
     argv = shlex.split(command) if command else []
     if not argv:
         raise ValueError("a test command is required")
-    call = ["sudo", "-n", const.WITNESS_BINARY, "exec", "--task", task_id,
-            "--workspace", slug, "--cwd", run_cwd, "--timeout", str(int(timeout)),
-            "--vault", str(VAULT)]
+    call = const.witness_invocation(
+        ["exec", "--task", task_id,
+         "--workspace", slug, "--cwd", run_cwd, "--timeout", str(int(timeout)),
+         "--vault", str(VAULT)])
+    if call is None:
+        raise RuntimeError(f"no witness service at {const.WITNESS_BINARY}: witness is not installed")
     if session_id:
         call += ["--session", session_id]
     call += ["--"] + argv
@@ -349,6 +369,9 @@ def verify_task(task_id: str, workspace: str = "", test_status_claimed: str = ""
         intact, why = transcript_intact(latest)
         if not intact:
             return False, why
+        if not latest.get("ran", True):
+            return False, (f"execution receipt {latest['receipt_id']} was never run: "
+                           f"{describe_receipt(latest)}")
         code = _exit_code(latest)
         if code != 0:
             failed = [r for r in usable if _exit_code(r) != 0]
