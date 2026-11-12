@@ -1,0 +1,28 @@
+{
+  "decision_id": "dec_20261112_9c3f20",
+  "task_id": "t-20261112-9c3f20",
+  "status": "AUTHORIZED",
+  "timestamp": "2026-11-12T17:21:17Z",
+  "round": 1,
+  "participants": [
+    "claude",
+    "codex",
+    "opencode"
+  ],
+  "agreed_plan": [
+    "Implement cockpit endpoints in brain/http.py",
+    "Implement portable bundle export/import in brain/store.py",
+    "Verify with test_export_import.py",
+    "Implement cockpit endpoints in brain/http.py",
+    "Implement portable bundle export/import in brain/store.py",
+    "Verify with test_export_import.py"
+  ],
+  "authorized_files": [
+    "brain/http.py",
+    "brain/store.py",
+    "tests/test_export_import.py"
+  ],
+  "resolved_objections": [],
+  "unresolved_objections": [],
+  "adjudicator": "opencode"
+}

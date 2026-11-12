@@ -1,0 +1,42 @@
+[
+  {
+    "proposal_id": "prop_01",
+    "task_id": "t-20261112-9c3f20",
+    "round": 1,
+    "agent": "opencode",
+    "timestamp": "2026-11-12T17:16:55Z",
+    "plan": [
+      "Implement cockpit endpoints in brain/http.py",
+      "Implement portable bundle export/import in brain/store.py",
+      "Verify with test_export_import.py"
+    ],
+    "files_expected": [
+      "brain/http.py",
+      "brain/store.py",
+      "tests/test_export_import.py"
+    ],
+    "risks": [],
+    "questions": [],
+    "status": "PROPOSED"
+  },
+  {
+    "proposal_id": "prop_02",
+    "task_id": "t-20261112-9c3f20",
+    "round": 1,
+    "agent": "opencode",
+    "timestamp": "2026-11-12T17:17:14Z",
+    "plan": [
+      "Implement cockpit endpoints in brain/http.py",
+      "Implement portable bundle export/import in brain/store.py",
+      "Verify with test_export_import.py"
+    ],
+    "files_expected": [
+      "brain/http.py",
+      "brain/store.py",
+      "tests/test_export_import.py"
+    ],
+    "risks": [],
+    "questions": [],
+    "status": "PROPOSED"
+  }
+]
