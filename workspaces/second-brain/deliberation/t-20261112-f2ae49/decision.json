@@ -1,0 +1,24 @@
+{
+  "decision_id": "dec_20261112_f2ae49",
+  "task_id": "t-20261112-f2ae49",
+  "status": "AUTHORIZED",
+  "timestamp": "2026-11-12T17:47:07Z",
+  "round": 1,
+  "participants": [
+    "claude",
+    "codex",
+    "opencode"
+  ],
+  "agreed_plan": [
+    "Audit Mission Control UI against competitor findings and accessibility standards",
+    "Verify progressive disclosure, status vocabulary, provenance labels, and denial behavior",
+    "Verify removal of decorative/unbacked controls",
+    "Record formal gate findings in docs/REVIEW-MISSION-CONTROL.md"
+  ],
+  "authorized_files": [
+    "docs/REVIEW-MISSION-CONTROL.md"
+  ],
+  "resolved_objections": [],
+  "unresolved_objections": [],
+  "adjudicator": "claude"
+}

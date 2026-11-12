@@ -1,0 +1,21 @@
+[
+  {
+    "proposal_id": "prop_01",
+    "task_id": "t-20261112-f2ae49",
+    "round": 1,
+    "agent": "claude",
+    "timestamp": "2026-11-12T17:47:06Z",
+    "plan": [
+      "Audit Mission Control UI against competitor findings and accessibility standards",
+      "Verify progressive disclosure, status vocabulary, provenance labels, and denial behavior",
+      "Verify removal of decorative/unbacked controls",
+      "Record formal gate findings in docs/REVIEW-MISSION-CONTROL.md"
+    ],
+    "files_expected": [
+      "docs/REVIEW-MISSION-CONTROL.md"
+    ],
+    "risks": [],
+    "questions": [],
+    "status": "PROPOSED"
+  }
+]

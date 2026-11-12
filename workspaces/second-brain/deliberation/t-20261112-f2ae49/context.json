@@ -1,0 +1,22 @@
+{
+  "task_id": "t-20261112-f2ae49",
+  "title": "P1: Review Mission Control scope accessibility provenance and capability gating",
+  "workspace": "second-brain",
+  "project": "mission-control",
+  "risk": "normal",
+  "mode": "normal",
+  "domains": [
+    "general"
+  ],
+  "status": "AUTHORIZED",
+  "current_round": 1,
+  "max_rounds": 3,
+  "required_participants": [
+    "claude",
+    "codex",
+    "opencode"
+  ],
+  "required_acknowledgements": 2,
+  "created_at": "2026-11-12T17:47:06Z",
+  "updated_at": "2026-11-12T17:47:07Z"
+}
