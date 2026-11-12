@@ -280,12 +280,21 @@ def dispatch(task_id: str, agent: str = "", workspace: str = "", tab: bool = Fal
     if existing:
         session_id = existing[0]["id"]
     else:
-        session = coordination.start(
-            agent=canonical, workspace=slug, project=str(task["fm"].get("project") or slug),
-            task=str(task["fm"].get("title") or ""), task_id=task_id,
-            files=task["fm"].get("files"), force=True,
-        )
-        session_id = session["id"]
+        # The session belongs to the child agent (canonical), authorized by the topology check above.
+        prev_seat = os.environ.get("BRAIN_AGENT")
+        try:
+            os.environ["BRAIN_AGENT"] = canonical
+            session = coordination.start(
+                agent=canonical, workspace=slug, project=str(task["fm"].get("project") or slug),
+                task=str(task["fm"].get("title") or ""), task_id=task_id,
+                files=task["fm"].get("files"), force=True,
+            )
+            session_id = session["id"]
+        finally:
+            if prev_seat is None:
+                os.environ.pop("BRAIN_AGENT", None)
+            else:
+                os.environ["BRAIN_AGENT"] = prev_seat
 
     env = agents.child_env(slug)
     # The child is its own seat, whoever dispatched it: without this the child

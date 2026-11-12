@@ -1,58 +1,50 @@
 version: "1"
 name: second-brain-core-team
-summary: Qoder-led engineering fleet for the Second Brain control plane
+summary: Codex/Claude/Opencode/Agy engineering fleet (Qoder retired due to quota exhaustion)
 
 seats:
-  qoder:
+  codex:
     role: orchestrator
     edges:
-      - kind: delegates_to
-        to: codex
       - kind: delegates_to
         to: opencode
       - kind: delegates_to
         to: claude
       - kind: delegates_to
         to: agy
-
-  codex:
-    role: planner
-    edges:
-      - kind: delegates_to
-        to: opencode
-      - kind: delegates_to
-        to: claude
-      - kind: escalates_to
-        to: qoder
 
   opencode:
     role: builder
     edges:
-      - kind: delegates_to
-        to: agy
       - kind: escalates_to
         to: codex
-      - kind: escalates_to
-        to: qoder
+      - kind: collaborates_with
+        to: agy
 
   claude:
     role: builder
     edges:
-      - kind: delegates_to
-        to: agy
       - kind: escalates_to
         to: codex
-      - kind: escalates_to
-        to: qoder
+      - kind: collaborates_with
+        to: agy
 
   agy:
     role: reviewer
     edges:
+      - kind: collaborates_with
+        to: opencode
+      - kind: collaborates_with
+        to: claude
       - kind: can_observe
         to: opencode
       - kind: can_observe
         to: claude
       - kind: escalates_to
         to: codex
-      - kind: escalates_to
-        to: qoder
+
+  qoder:
+    role: inactive
+    edges: []
+
+
