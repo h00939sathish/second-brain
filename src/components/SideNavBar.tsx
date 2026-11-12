@@ -1,70 +1,96 @@
 import React from 'react';
-import { ASSETS } from '../data/initialData';
+import {
+  BookOpen,
+  Building,
+  FileText,
+  Globe,
+  GitBranch,
+  Headset,
+  LayoutGrid,
+  MessageSquare,
+  Rocket,
+  Share2,
+  Terminal,
+  TrendingUp,
+} from 'lucide-react';
+import { useReducedMotion } from 'motion/react';
+import { ASSETS } from '../data/assets';
 import { NavigationTab } from '../types';
 
 interface SideNavBarProps {
   currentTab: NavigationTab;
   onSelectTab: (tab: NavigationTab) => void;
-  onOpenDeployModal: () => void;
   onOpenDocs: () => void;
   onOpenSupport: () => void;
   brandVariant: 'secondBrain' | 'antigravity';
+  daemon: { active: boolean; detail: string };
   activeAgentsCount: number;
 }
 
 export const SideNavBar: React.FC<SideNavBarProps> = ({
   currentTab,
   onSelectTab,
-  onOpenDeployModal,
   onOpenDocs,
   onOpenSupport,
   brandVariant,
+  daemon,
+  activeAgentsCount,
 }) => {
+  const shouldReduceMotion = useReducedMotion();
+
   const navItems = [
+    {
+      tab: 'floor' as NavigationTab,
+      label: 'Agent Floor',
+      icon: Building,
+    },
     {
       tab: 'kanban' as NavigationTab,
       label: 'Kanban Board',
-      icon: 'view_kanban',
+      icon: LayoutGrid,
     },
     {
       tab: 'deliberation' as NavigationTab,
       label: 'Squad & Deliberation',
-      icon: 'forum',
+      icon: MessageSquare,
     },
     {
       tab: 'workflow' as NavigationTab,
       label: 'Workflow Orchestrator',
-      icon: 'account_tree',
+      icon: GitBranch,
     },
     {
       tab: 'telemetry' as NavigationTab,
       label: 'Token Telemetry',
-      icon: 'monitoring',
+      icon: TrendingUp,
     },
     {
       tab: 'graph' as NavigationTab,
       label: 'Knowledge Graph',
-      icon: 'hub',
+      icon: Share2,
     },
     {
       tab: 'logs' as NavigationTab,
       label: 'Live Terminal Logs',
-      icon: 'terminal',
+      icon: Terminal,
     },
     {
       tab: 'specs' as NavigationTab,
       label: 'Specs',
-      icon: 'description',
+      icon: FileText,
     },
     {
       tab: 'network' as NavigationTab,
       label: 'Network',
-      icon: 'device_hub',
+      icon: Globe,
     },
   ];
 
   return (
-    <aside className="fixed left-0 top-16 bottom-0 w-64 z-40 flex flex-col bg-[#050505] border-r border-white/10 hidden md:flex select-none">
+    <aside
+      aria-label="Engine status and navigation"
+      className="fixed left-0 top-16 bottom-0 w-64 z-40 flex flex-col bg-[#050505] border-r border-white/10 hidden md:flex select-none"
+    >
       {/* Daemon Status Card */}
       <div className="p-4 border-b border-white/10">
         <div className="flex items-center gap-3 p-3 bg-[#111111] border border-white/10 rounded-2xl">
@@ -74,50 +100,62 @@ export const SideNavBar: React.FC<SideNavBarProps> = ({
               alt="System Avatar" 
               className="w-full h-full object-cover rounded-full" 
             />
-            <div className="absolute inset-0 bg-[#C9A86A]/10 animate-pulse pointer-events-none"></div>
+            {daemon.active && !shouldReduceMotion && (
+              <div className="absolute inset-0 bg-[#C9A86A]/10 animate-pulse pointer-events-none"></div>
+            )}
           </div>
           <div className="min-w-0">
             <div className="text-xs font-medium text-white uppercase tracking-[0.15em] leading-tight truncate">
               {brandVariant === 'secondBrain' ? 'Daemon Engine' : 'Core Engine'}
             </div>
             <div className="font-code-sm text-[10px] text-white/50 flex items-center gap-1.5 mt-1 tracking-wider">
-              <span className="w-1.5 h-1.5 rounded-full bg-[#C9A86A] shadow-[0_0_6px_#C9A86A] animate-pulse"></span>
-              <span>Status: Nominal</span>
+              <span
+                className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                  daemon.active
+                    ? 'bg-[#C9A86A] shadow-[0_0_6px_#C9A86A]'
+                    : 'bg-white/25'
+                } ${daemon.active && !shouldReduceMotion ? 'animate-pulse' : ''}`}
+              ></span>
+              <span className="truncate" title={daemon.detail}>
+                {daemon.detail}
+              </span>
             </div>
           </div>
         </div>
 
+        {/* No agent-creation endpoint exists; the control is disabled and
+            labelled instead of pretending to deploy (spec-20261105-91a7f6). */}
         <button
-          onClick={onOpenDeployModal}
-          className="mt-3 w-full py-2 px-3 bg-[#C9A86A] hover:bg-[#dfc188] text-black font-semibold rounded-full text-[10px] uppercase tracking-[0.2em] flex items-center justify-center gap-2 transition-all shadow-[0_0_15px_rgba(201,168,106,0.2)] group cursor-pointer"
+          disabled
+          title="Not implemented: no backend endpoint creates agent daemons"
+          className="mt-3 w-full py-2 px-3 bg-white/5 text-white/40 border border-white/10 rounded-full text-[10px] uppercase tracking-[0.2em] flex items-center justify-center gap-2 group cursor-not-allowed focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C9A86A] focus-visible:ring-offset-2 focus-visible:ring-offset-[#050505]"
         >
-          <span className="material-symbols-outlined text-[16px] group-hover:scale-110 transition-transform">rocket_launch</span>
-          Deploy Agent
+          <Rocket className="w-4 h-4" />
+          Deploy unavailable
         </button>
       </div>
 
       {/* Nav List */}
-      <div className="flex-1 overflow-y-auto px-3 py-4 space-y-1.5">
+      <nav aria-label="Primary views" className="flex-1 overflow-y-auto px-3 py-4 space-y-1.5">
         {navItems.map((item) => {
           const isActive = currentTab === item.tab;
+          const ItemIcon = item.icon;
           return (
             <button
               key={item.tab}
               onClick={() => onSelectTab(item.tab)}
-              className={`w-full flex items-center gap-3.5 px-4 py-2.5 rounded-full text-[10px] uppercase tracking-[0.2em] transition-all text-left group cursor-pointer ${
+              aria-current={isActive ? 'page' : undefined}
+              className={`w-full flex items-center gap-3.5 px-4 py-2.5 rounded-full text-[10px] uppercase tracking-[0.2em] transition-all text-left group cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C9A86A] ${
                 isActive
                   ? 'bg-white/10 text-white border border-white/20 font-medium shadow-sm backdrop-blur-md'
                   : 'text-white/40 hover:text-white hover:bg-white/5 border border-transparent'
               }`}
             >
-              <span 
-                className={`material-symbols-outlined text-[18px] transition-colors ${
+              <ItemIcon
+                className={`w-[18px] h-[18px] shrink-0 transition-colors ${
                   isActive ? 'text-[#C9A86A]' : 'text-white/40 group-hover:text-white'
                 }`}
-                style={{ fontVariationSettings: isActive ? "'FILL' 1" : "'FILL' 0" }}
-              >
-                {item.icon}
-              </span>
+              />
               <span>{item.label}</span>
               {isActive && (
                 <span className="ml-auto w-1.5 h-1.5 rounded-full bg-[#C9A86A] shadow-[0_0_6px_#C9A86A]"></span>
@@ -125,31 +163,35 @@ export const SideNavBar: React.FC<SideNavBarProps> = ({
             </button>
           );
         })}
-      </div>
+      </nav>
 
       {/* Footer Navigation */}
       <div className="mt-auto px-4 py-4 border-t border-white/10 space-y-1.5 bg-[#080808]">
         <div className="px-3.5 py-2 mb-2 bg-[#111111] rounded-xl border border-white/5 flex items-center justify-between font-code-sm text-[9px] uppercase tracking-widest text-white/40">
           <div className="flex items-center gap-1.5">
-            <div className="w-1.5 h-1.5 bg-[#C9A86A] rounded-full animate-pulse"></div>
-            <span>Daemon Pulse</span>
+            <div
+              className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+                daemon.active ? 'bg-[#C9A86A]' : 'bg-white/25'
+              } ${daemon.active && !shouldReduceMotion ? 'animate-pulse' : ''}`}
+            ></div>
+            <span>Agents on floor</span>
           </div>
-          <span className="text-white/80 font-semibold">14d 02h</span>
+          <span className="text-white/80 font-semibold">{activeAgentsCount}</span>
         </div>
 
         <button
           onClick={onOpenDocs}
-          className="w-full flex items-center gap-3 px-3.5 py-2 text-white/40 hover:text-white hover:bg-white/5 rounded-full text-[10px] uppercase tracking-[0.2em] transition-all text-left"
+          className="w-full flex items-center gap-3 px-3.5 py-2 text-white/40 hover:text-white hover:bg-white/5 rounded-full text-[10px] uppercase tracking-[0.2em] transition-all text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C9A86A]"
         >
-          <span className="material-symbols-outlined text-[16px] text-white/40">menu_book</span>
+          <BookOpen className="w-4 h-4 text-white/40 shrink-0" />
           <span>Docs</span>
         </button>
 
         <button
           onClick={onOpenSupport}
-          className="w-full flex items-center gap-3 px-3.5 py-2 text-white/40 hover:text-white hover:bg-white/5 rounded-full text-[10px] uppercase tracking-[0.2em] transition-all text-left"
+          className="w-full flex items-center gap-3 px-3.5 py-2 text-white/40 hover:text-white hover:bg-white/5 rounded-full text-[10px] uppercase tracking-[0.2em] transition-all text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C9A86A]"
         >
-          <span className="material-symbols-outlined text-[16px] text-white/40">support_agent</span>
+          <Headset className="w-4 h-4 text-white/40 shrink-0" />
           <span>Support</span>
         </button>
       </div>

@@ -17,9 +17,26 @@ import subprocess
 import tempfile
 from pathlib import Path
 
-from .paths import VAULT
+from . import const
+from .paths import VAULT, seal_private
 
-TRUST_DIR = Path("/etc/second-brain")
+
+def trust_dir_for(platform: str = "") -> str:
+    """Where the operator's key material lives.
+
+    POSIX keeps /etc/second-brain — the trust install already exists there and must
+    not move. Windows puts the anchor in the machine-global ProgramData via the
+    known-folder API (see const.program_data_dir): a root-owned directory in spirit,
+    and resolved through the operating system, not through any env var a process can
+    set for itself. The `platform` parameter exists so the POSIX branch can be pinned
+    by tests on any host.
+    """
+    if (platform or os.name) != "nt":
+        return "/etc/second-brain"
+    return os.path.join(const.program_data_dir(platform), "second-brain")
+
+
+TRUST_DIR = Path(trust_dir_for(os.name))
 KEY_NAME = "attest.key"
 PUB_NAME = "attest.pub"
 FPR_NAME = "attest.fpr"
@@ -50,6 +67,28 @@ def mode() -> str:
     bootstrap   = no anchor yet; the vault signs with a key the agents can read, so
     every gate must report that it is not a real boundary."""
     return "installed" if installed() else "bootstrap"
+
+
+def signer_identity_ok() -> bool:
+    """The authority check behind 'may this process sign': is this process running as
+    the witness identity — expressed as the ability to open the private key at all, so
+    the DACL is the check, not a self-reported flag. On POSIX that stays exactly the
+    euid-0 check it has always been. On nt there is no euid and elevation would not be
+    a boundary anyway (agent and operator share the account), but the installed key is
+    reachable only by the service identity, and read-write access to it is what those
+    two sides do not share. Required read-write: the witness also writes evidence
+    directories, so an identity that can merely read the key is not the authority."""
+    if os.name == "posix":
+        return os.geteuid() == 0
+    key = private_key_path()
+    if not key.is_file():
+        return False
+    try:
+        fd = os.open(str(key), os.O_RDWR)
+    except OSError:
+        return False
+    os.close(fd)
+    return True
 
 
 def _vault_trust_dir() -> Path:
@@ -85,7 +124,7 @@ def ensure_bootstrap_keypair() -> bool:
     res = _openssl(["genpkey", "-algorithm", "ed25519", "-out", str(key)])
     if res.returncode != 0:
         raise RuntimeError(f"could not create bootstrap key: {res.stderr.strip()}")
-    os.chmod(key, 0o600)
+    seal_private(key)  # W1d: chmod is not a seal on nt — the key needs a DACL
     pub = directory / PUB_NAME
     res = _openssl(["pkey", "-pubout", "-in", str(key), "-out", str(pub)])
     if res.returncode != 0:
@@ -143,7 +182,7 @@ def sign(data: dict) -> dict:
     if not root_ok:
         raise PermissionError(f"refusing to sign: {why}")
     if installed():
-        if os.geteuid() != 0:
+        if not signer_identity_ok():
             raise PermissionError(
                 "attestation requires the privileged witness (sudo -n brain-witness exec): "
                 "only the runtime may attest that a process ran. Route through `brain test`."
@@ -222,7 +261,7 @@ def status() -> dict:
         "public_key": str(public_key_path()),
         "key_fingerprint": fingerprint(),
         "trust_root": trust_root_ok()[1],
-        "signer_available": (os.geteuid() == 0 and private_key_path().is_file())
+        "signer_available": (signer_identity_ok() and private_key_path().is_file())
                             if installed() else True,
         "boundary": "real" if installed() else "none (bootstrap: agents can mint keys)",
         "openssl": shutil.which("openssl") or "",

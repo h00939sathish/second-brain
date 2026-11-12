@@ -117,7 +117,8 @@ def auto_cycle(workspace: str = "", project: str = "", tab: bool = False,
             return {"ok": False, "action": "move", "task_id": step["task_id"],
                     "detail": f"could not advance from backlog: {exc}"}
         step["status"] = "planning"
-        step["agent"] = "codex"
+        from . import squad
+        step["agent"] = squad.route_stage("planning", slug) or "codex"
 
     ok, why = should_dispatch(step["task_id"], step["status"], slug, max_attempts)
     if not ok:

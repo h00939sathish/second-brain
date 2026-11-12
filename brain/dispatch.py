@@ -14,9 +14,12 @@ sanitised environment that pins the correct vault and workspace.
 import json
 import os
 import shutil
+import signal
 import subprocess
+import sys
+import time
 
-from . import board, coordination, store, workspaces as ws_mod
+from . import board, const, coordination, store, workspaces as ws_mod
 from .errors import AgentUnavailable, NotFound
 from .paths import VAULT, atomic_write, logs_dir, now, read_json
 from . import agents
@@ -34,7 +37,7 @@ TERMINALS = (
 )
 
 
-def cli_argv(agent: str, prompt_file=None):
+def cli_argv(agent: str, prompt_file=None, model: str = ""):
     """argv for one headless run of `agent`, or None when the CLI is missing.
 
     The prompt goes in on stdin, so no shell, no quoting and no `.cmd` shim issue.
@@ -46,7 +49,14 @@ def cli_argv(agent: str, prompt_file=None):
     binary = agents.find_cli(canonical)
     if binary is None:
         return None
-    return [binary, *spec["args"]]
+    argv = [binary, *spec["args"]]
+    # Explicit --model replaces the table's per-seat default; without one the
+    # default is appended, so the argv always carries exactly one -m at most.
+    chosen = model or spec.get("model") or ""
+    if chosen:
+        from . import models
+        argv.extend(models.format_model_flag(canonical, chosen))
+    return argv
 
 
 def const_cli(agent: str):
@@ -56,6 +66,42 @@ def const_cli(agent: str):
 
 def run_dir(workspace: str):
     return logs_dir(workspace)
+
+
+def _terminate(proc) -> int:
+    """Stop a process that overstayed its welcome; return its exit status.
+
+    The direct child may be only a wrapper — on nt a `.cmd` route resolves to
+    cmd.exe, and terminate() on the wrapper leaves the real seat running as a
+    grandchild (an invisible stall). End the whole tree first, from the
+    child's pid while the parent link still exists; the ordinary terminate/kill
+    handover below stays as the fallback.
+    """
+    try:
+        if os.name == "nt":
+            subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)],
+                           capture_output=True, timeout=15)
+        else:
+            # dispatch starts children in a new session, so the group is
+            # exactly the seat's tree; a stale pid just fails harmlessly.
+            os.killpg(os.getpgid(proc.pid), signal.SIGTERM)
+    except (OSError, subprocess.SubprocessError):
+        pass
+    try:
+        proc.terminate()
+        proc.wait(timeout=5)
+    except (OSError, subprocess.SubprocessError):
+        if os.name != "nt":
+            try:
+                os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+            except (OSError, subprocess.SubprocessError):
+                pass
+        try:
+            proc.kill()
+            proc.wait(timeout=5)
+        except (OSError, subprocess.SubprocessError):
+            pass
+    return proc.poll() if proc.poll() is not None else -1
 
 
 def run_record_path(workspace: str, task_id: str):
@@ -95,6 +141,20 @@ def resolve_cwd(workspace: str) -> str:
     return str(VAULT)
 
 
+def engine_cmd(workspace: str = "") -> str:
+    """The brain-command prefix that actually resolves on this host, or "".
+
+    The `brain` shim is a symlink/setup step that not every host has; where
+    engine.py sits beside the vault, that exact invocation is emitted in the
+    dispatch prompt instead, so a builder's first command runs first time.
+    Empty return means the plain `brain` form is all there is.
+    """
+    engine = VAULT / "engine.py"
+    if not engine.is_file():
+        return ""
+    return f'"{sys.executable}" "{engine}"'
+
+
 def build_prompt(task: dict, workspace: str = "", agent: str = "") -> str:
     """The brief an agent receives when the board hands it a card."""
     fm = task["fm"]
@@ -123,7 +183,11 @@ def build_prompt(task: dict, workspace: str = "", agent: str = "") -> str:
         "builder": [
             f"brain start --agent {canonical} --task-id {task['id']} --files {files_arg}",
             "implement, then run the tests",
-            f"brain end <session-id> --summary \"...\" --target-agent agy --test-status \"pytest: N passed\"",
+            # Handoff target is queue-specific; the template must not pretend to
+            # know it (dispatch.py:130 hardcoded `agy` and was wrong every time).
+            f"brain end <session-id> --summary \"...\" "
+            f"--target-agent <the seat you are handing off to> "
+            f"--test-status \"pytest: N passed\"",
         ],
         "reviewer": [
             f"brain start --agent {canonical} --task-id {task['id']}",
@@ -133,7 +197,16 @@ def build_prompt(task: dict, workspace: str = "", agent: str = "") -> str:
         ],
     }.get(role, [f"brain start --agent {canonical} --task-id {task['id']}"])
 
-    return f"""You have been dispatched by the Second Brain board.
+    engine = engine_cmd()
+    if engine:
+        def resolve_step(command_text):
+            """Rewrite `brain <cmd>` into the invocation this host resolves."""
+            if not command_text.startswith("brain "):
+                return command_text
+            return f"{engine} -w {slug} {command_text.split(' ', 1)[1]}"
+        steps = [resolve_step(s) for s in steps]
+
+    prompt = f"""You have been dispatched by the Second Brain board.
 
 Task:    {task['id']} — {fm.get('title')}
 Status:  [{fm.get('status')}]        Role: {role} ({canonical})
@@ -157,9 +230,16 @@ vault by hand; use `brain`.
 Begin now.
 """
 
+    # Inline `brain <cmd>` mentions (protocol/footer) resolve the same way.
+    if engine:
+        import re
+        prompt = re.sub(r"`brain ([a-z-]+ [^`]*)`",
+                        lambda m: f"`{engine} -w {slug} {m.group(1)}`", prompt)
+    return prompt
 
 def dispatch(task_id: str, agent: str = "", workspace: str = "", tab: bool = False,
-             timeout: int = 0, wait: bool = False, extra_prompt: str = ""):
+             timeout: int = 0, wait: bool = False, extra_prompt: str = "", model: str = "",
+             first_output_seconds: float = None):
     """Start one agent on one card. Returns a result dict (never raises for a missing CLI)."""
     found = board.get_task(task_id, workspace)
     if not found:
@@ -175,7 +255,8 @@ def dispatch(task_id: str, agent: str = "", workspace: str = "", tab: bool = Fal
             f"dispatch denied by topology: {reason} — name the seat you are routing "
             f"from (BRAIN_AGENT=<seat>) or carry a grant (`brain bypass-grant`)")
 
-    argv = cli_argv(canonical)
+    task_model = model or str(task["fm"].get("model") or "")
+    argv = cli_argv(canonical, model=task_model)
     if argv is None:
         return {
             "ok": False, "agent": canonical, "task_id": task_id, "workspace": slug,
@@ -207,12 +288,17 @@ def dispatch(task_id: str, agent: str = "", workspace: str = "", tab: bool = Fal
         session_id = session["id"]
 
     env = agents.child_env(slug)
+    # The child is its own seat, whoever dispatched it: without this the child
+    # inherits the caller's BRAIN_AGENT and its own `brain start` is refused
+    # ("identity is a seat, not a flag to pick").
+    env["BRAIN_AGENT"] = canonical
     started = now()
     if tab:
         launch = open_tab(f"{canonical}: {task_id}", argv, prompt_file, directory)
         write_run_record(slug, task_id, {
             "task_id": task_id, "workspace": slug, "agent": canonical,
             "session_id": session_id, "mode": "tab", "started": started,
+            "model": task_model,
             "log": str(log_file), "prompt": str(prompt_file), "detail": launch,
         })
         return {"ok": True, "agent": canonical, "task_id": task_id, "workspace": slug,
@@ -239,6 +325,27 @@ def dispatch(task_id: str, agent: str = "", workspace: str = "", tab: bool = Fal
                     cwd=resolve_cwd(slug), env=env, **kwargs,
                 )
                 result = {"pid": proc.pid, "returncode": None}
+                # Fail fast on a silent launch: wait a bounded, injectable
+                # window for the child's first output byte past our header.
+                stall = first_output_seconds
+                if stall is None:
+                    env_window = os.environ.get("BRAIN_DISPATCH_WINDOW", "").strip()
+                    stall = float(env_window) if env_window else const.DISPATCH_STALL_SECONDS
+                if stall and stall > 0:
+                    baseline = log_file.stat().st_size
+                    deadline = time.monotonic() + stall
+                    produced = False
+                    while time.monotonic() < deadline:
+                        time.sleep(min(const.DISPATCH_STALL_POLL_SECONDS,
+                                       max(0.0, deadline - time.monotonic())))
+                        if log_file.stat().st_size > baseline:
+                            produced = True
+                            break
+                    if not produced:
+                        result["returncode"] = _terminate(proc)
+                        result["stalled"] = stall
+                else:
+                    proc.poll()
     except (OSError, subprocess.SubprocessError) as exc:
         return {"ok": False, "agent": canonical, "task_id": task_id, "workspace": slug,
                 "session_id": session_id, "detail": f"failed to start {canonical}: {exc}"}
@@ -247,9 +354,17 @@ def dispatch(task_id: str, agent: str = "", workspace: str = "", tab: bool = Fal
         "task_id": task_id, "workspace": slug, "agent": canonical,
         "session_id": session_id, "mode": "background", "started": started,
         "pid": result["pid"], "returncode": result["returncode"],
+        "model": task_model,
         "log": str(log_file), "prompt": str(prompt_file),
         "cwd": resolve_cwd(slug), "finished": now() if result["returncode"] is not None else "",
     })
+    if result.get("stalled"):
+        return {"ok": False, "agent": canonical, "task_id": task_id, "workspace": slug,
+                "session_id": session_id, "mode": "background", "pid": result["pid"],
+                "returncode": result["returncode"], "log": str(log_file),
+                "detail": (f"{canonical} produced no output within {result['stalled']}s — "
+                           f"terminated. argv: {' '.join(argv)} | log: {log_file} | "
+                           f"exit: {result['returncode']}")}
     if result["returncode"] is not None:
         from . import evidence
         evidence.record_receipt(

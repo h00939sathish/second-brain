@@ -138,7 +138,7 @@ export const PerformanceProfilerPanel: React.FC = () => {
             onClick={() => triggerProbe()}
             disabled={isProbing}
             className="px-3.5 py-1.5 bg-white/5 hover:bg-white/10 border border-white/10 text-white/90 rounded-full font-code-sm text-xs flex items-center gap-1.5 transition-all cursor-pointer disabled:opacity-50"
-            title="Fire a single real-time simulated API probe"
+            title="Ping a real API endpoint and record the measured flight time"
           >
             <span className={`material-symbols-outlined text-[16px] text-[#C9A86A] ${isProbing ? 'animate-spin' : ''}`}>
               bolt
@@ -249,12 +249,12 @@ export const PerformanceProfilerPanel: React.FC = () => {
             <span className="material-symbols-outlined text-[#C9A86A] text-[16px]">stars</span>
           </div>
           <div className="text-2xl font-light text-white mt-1">
-            {coreVitals.fcp ? `${coreVitals.fcp}ms` : '110ms'}{' '}
+            {coreVitals.fcp != null ? `${coreVitals.fcp}ms` : '—'}{' '}
             <span className="text-xs font-mono text-white/40">FCP</span>
           </div>
           <div className="font-code-sm text-[11px] text-white/50 mt-1.5 flex items-center justify-between">
-            <span>TTFB: <strong className="text-white">{coreVitals.ttfb ? `${coreVitals.ttfb}ms` : '18ms'}</strong></span>
-            <span className="text-[#4ADE80]">Grade: Optimal</span>
+            <span>TTFB: <strong className="text-white">{coreVitals.ttfb != null ? `${coreVitals.ttfb}ms` : '—'}</strong></span>
+            <span className="text-white/40">observed in-browser</span>
           </div>
         </div>
       </div>
@@ -431,12 +431,14 @@ export const PerformanceProfilerPanel: React.FC = () => {
                         <td className="px-4 py-3">
                           <span
                             className={`px-2 py-0.5 rounded-full text-[9px] font-semibold ${
-                              item.status === 200
+                              item.status === 0
+                                ? 'bg-white/5 text-white/40 border border-white/10'
+                                : item.status === 200
                                 ? 'bg-[#4ADE80]/15 text-[#4ADE80] border border-[#4ADE80]/30'
                                 : 'bg-[#E5A93C]/15 text-[#E5A93C] border border-[#E5A93C]/30'
                             }`}
                           >
-                            {item.status} OK
+                            {item.status === 0 ? 'unknown' : `${item.status} ${item.status === 200 ? 'OK' : ''}`}
                           </span>
                         </td>
 
@@ -455,6 +457,11 @@ export const PerformanceProfilerPanel: React.FC = () => {
         {/* Tab 2: Component Render Profiles */}
         {activeTab === 'components' && (
           <div className="space-y-4">
+            {componentMetrics.length === 0 && (
+              <div className="p-6 bg-[#141414] border border-white/5 rounded-2xl text-white/40 font-code-sm text-xs text-center">
+                No component render samples yet - metrics appear as views render.
+              </div>
+            )}
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
               {componentMetrics.map((comp) => {
                 const isOptimal = comp.avgRenderTime < 5;
@@ -548,6 +555,10 @@ export const PerformanceProfilerPanel: React.FC = () => {
                 <span>Relative Execution Span (ms)</span>
               </div>
 
+              {apiEntries.length === 0 && (
+                <div className="text-white/40 text-center py-6">No samples recorded.</div>
+              )}
+
               {apiEntries.slice(0, 8).map((req, i) => {
                 const offsetPercent = Math.min(60, i * 6);
                 const widthPercent = Math.min(40, Math.max(8, (req.duration / 100) * 40));
@@ -585,26 +596,20 @@ export const PerformanceProfilerPanel: React.FC = () => {
               </h3>
 
               <div className="space-y-2.5 font-mono text-xs">
-                <div className="p-3 bg-[#111111] rounded-xl flex justify-between items-center">
-                  <span className="text-white/60">First Contentful Paint (FCP)</span>
-                  <span className="text-[#4ADE80] font-semibold">{coreVitals.fcp || 120} ms</span>
-                </div>
-                <div className="p-3 bg-[#111111] rounded-xl flex justify-between items-center">
-                  <span className="text-white/60">First Paint (FP)</span>
-                  <span className="text-white font-semibold">{coreVitals.fp || 95} ms</span>
-                </div>
-                <div className="p-3 bg-[#111111] rounded-xl flex justify-between items-center">
-                  <span className="text-white/60">Time to First Byte (TTFB)</span>
-                  <span className="text-[#C9A86A] font-semibold">{coreVitals.ttfb || 18} ms</span>
-                </div>
-                <div className="p-3 bg-[#111111] rounded-xl flex justify-between items-center">
-                  <span className="text-white/60">DOM Interactive</span>
-                  <span className="text-white font-semibold">{coreVitals.domInteractive || 180} ms</span>
-                </div>
-                <div className="p-3 bg-[#111111] rounded-xl flex justify-between items-center">
-                  <span className="text-white/60">DOM Content Loaded</span>
-                  <span className="text-white font-semibold">{coreVitals.domContentLoaded || 220} ms</span>
-                </div>
+                {([
+                  ['First Contentful Paint (FCP)', coreVitals.fcp, 'text-[#4ADE80]'],
+                  ['First Paint (FP)', coreVitals.fp, 'text-white'],
+                  ['Time to First Byte (TTFB)', coreVitals.ttfb, 'text-[#C9A86A]'],
+                  ['DOM Interactive', coreVitals.domInteractive, 'text-white'],
+                  ['DOM Content Loaded', coreVitals.domContentLoaded, 'text-white'],
+                ] as [string, number | undefined, string][]).map(([label, value, color]) => (
+                  <div key={label} className="p-3 bg-[#111111] rounded-xl flex justify-between items-center">
+                    <span className="text-white/60">{label}</span>
+                    <span className={`${color} font-semibold`}>
+                      {value != null ? `${value} ms` : 'no samples'}
+                    </span>
+                  </div>
+                ))}
               </div>
             </div>
 
@@ -615,36 +620,42 @@ export const PerformanceProfilerPanel: React.FC = () => {
               </h3>
 
               <div className="space-y-3 font-mono text-xs">
-                <div className="p-4 bg-[#111111] rounded-xl space-y-2">
-                  <div className="flex justify-between text-white/60">
-                    <span>Allocated JS Heap</span>
-                    <span className="text-white font-semibold">{memoryStats.usedJSHeapSize || 42} MB</span>
+                {memoryStats.usedJSHeapSize ? (
+                  <div className="p-4 bg-[#111111] rounded-xl space-y-2">
+                    <div className="flex justify-between text-white/60">
+                      <span>Allocated JS Heap</span>
+                      <span className="text-white font-semibold">{memoryStats.usedJSHeapSize} MB</span>
+                    </div>
+                    <div className="w-full bg-white/10 h-2 rounded-full overflow-hidden">
+                      <div
+                        className="h-full bg-[#C9A86A] rounded-full"
+                        style={{
+                          width: `${Math.min(
+                            100,
+                            (memoryStats.usedJSHeapSize / (memoryStats.totalJSHeapSize || memoryStats.usedJSHeapSize)) * 100
+                          )}%`,
+                        }}
+                      ></div>
+                    </div>
+                    <div className="flex justify-between text-[10px] text-white/40">
+                      <span>Total Heap: {memoryStats.totalJSHeapSize ?? '—'} MB</span>
+                      <span>Limit: {memoryStats.jsHeapSizeLimit ?? '—'} MB</span>
+                    </div>
                   </div>
-                  <div className="w-full bg-white/10 h-2 rounded-full overflow-hidden">
-                    <div
-                      className="h-full bg-[#C9A86A] rounded-full"
-                      style={{
-                        width: `${Math.min(
-                          100,
-                          ((memoryStats.usedJSHeapSize || 42) / (memoryStats.totalJSHeapSize || 100)) * 100
-                        )}%`,
-                      }}
-                    ></div>
+                ) : (
+                  <div className="p-4 bg-[#111111] rounded-xl text-white/40 text-center">
+                    No heap samples - this browser does not expose performance.memory.
                   </div>
-                  <div className="flex justify-between text-[10px] text-white/40">
-                    <span>Total Heap: {memoryStats.totalJSHeapSize || 68} MB</span>
-                    <span>Limit: {memoryStats.jsHeapSizeLimit || 2048} MB</span>
-                  </div>
-                </div>
+                )}
 
                 <div className="p-3 bg-[#111111] rounded-xl text-[11px] text-white/60 space-y-1">
-                  <div className="text-[#4ADE80] font-semibold flex items-center gap-1">
-                    <span className="material-symbols-outlined text-[14px]">check_circle</span>
-                    Zero Memory Leaks Detected
+                  <div className="flex items-center gap-1">
+                    <span className="material-symbols-outlined text-[14px] text-white/40">info</span>
+                    <span>
+                      No leak detection is implemented - the previous "zero memory leaks" verdict was
+                      asserted, never measured, and has been removed.
+                    </span>
                   </div>
-                  <p className="text-white/40">
-                    Garbage collector frequency is nominal. AST graph representations and token streams are cleaned with zero unreferenced closures.
-                  </p>
                 </div>
               </div>
             </div>

@@ -6,15 +6,21 @@ MCP stdio JSON-RPC front end that maps the mcp/brain_mcp.py tool surface onto
 the one running brain.http engine (reads GET /api/*, writes POST with the
 bearer token). No engine logic lives here; the shim never touches vault files.
 
-Seat identity: the token's serving seat is the SERVER's BRAIN_AGENT, so every
-write body that names an agent carries the calling seat (this process's
-BRAIN_AGENT env, default qoder) — that is how a proxy write lands as the
-caller, not the token seat. Proof lives in card t-20261112-eb8048.
+Seat identity: the token's serving seat is the SERVER's BRAIN_AGENT, but an
+explicit agent named in a write body wins over that seat (bootstrap parity
+with the CLI's BRAIN_AGENT assertion) — that is how a proxy write lands as
+the caller, not the token seat. Proof lives in cards t-20261112-cabfb7 /
+t-20261112-cc5a18.
 
-Honesty rule: a tool whose behaviour has no REST endpoint stays in tools/list
-but tools/call returns an explicit MAPPING GAP error — the shim never drops a
-tool or fakes a response. Same for parameters the endpoint would silently
-ignore on a write.
+Robustness: while a builder holds the vault .lock in bursts, POST /api/*
+answers 503 "could not acquire .lock within 0.25s". _rest retries that one
+error with bounded backoff (5 tries, 0.5s doubling to 2s) and never touches
+the .lock itself; every other status is reported immediately.
+
+Honesty rule: a tool or parameter whose behaviour has no REST endpoint stays
+in tools/list but tools/call returns an explicit MAPPING GAP error — the shim
+never drops a tool or fakes a response. Same for parameters the endpoint
+would silently ignore on a write.
 
 Spec: workspaces/second-brain/specs/spec-20261112-3a2314.md
 """
@@ -22,6 +28,7 @@ Spec: workspaces/second-brain/specs/spec-20261112-3a2314.md
 import json
 import os
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -56,16 +63,22 @@ def _rest(method, path, params=None, body=None, raw=False):
         data = json.dumps(body).encode("utf-8")
         headers["Content-Type"] = "application/json"
     req = urllib.request.Request(url, data=data, headers=headers, method=method)
-    try:
-        with urllib.request.urlopen(req, timeout=60) as resp:
-            payload = resp.read().decode("utf-8")
-    except urllib.error.HTTPError as exc:
-        detail = exc.read().decode("utf-8", "replace")
+    for attempt in range(5):
         try:
-            detail = json.loads(detail).get("error", detail)
-        except ValueError:
-            pass
-        raise RuntimeError(f"HTTP {exc.code} from {path}: {detail}")
+            with urllib.request.urlopen(req, timeout=60) as resp:
+                payload = resp.read().decode("utf-8")
+            break
+        except urllib.error.HTTPError as exc:
+            detail = exc.read().decode("utf-8", "replace")
+            try:
+                detail = json.loads(detail).get("error", detail)
+            except ValueError:
+                pass
+            if exc.code != 503 or attempt == 4:
+                raise RuntimeError(f"HTTP {exc.code} from {path}: {detail}")
+            # 503 is the vault-lock burst ("could not acquire .lock ...");
+            # back off and try again: 0.5s, 1s, 2s, 2s.
+            time.sleep(min(0.5 * 2 ** attempt, 2.0))
     if raw:
         return payload
     try:
@@ -127,11 +140,16 @@ def h_bootstrap(a):
 
 def h_workspaces(a):
     action = a.get("action") or "list"
-    if action != "list":
-        raise GapError(f"MAPPING GAP: brain_workspaces action '{action}' has no "
-                       f"write endpoint (no POST /api/workspaces); only 'list' "
-                       f"maps to GET /api/workspaces")
-    return _jout(_get("/api/workspaces"))
+    if action == "list":
+        return _jout(_get("/api/workspaces"))
+    if action not in ("add", "bind", "remove"):
+        raise GapError(f"MAPPING GAP: brain_workspaces action '{action}' is "
+                       f"unknown; list/add/bind/remove map to "
+                       f"GET/POST /api/workspaces")
+    return _jout(_post("/api/workspaces", {
+        "action": action, "name": a.get("name", ""), "path": a.get("path", ""),
+        "description": a.get("description", ""),
+        "default": bool(a.get("default"))}))
 
 
 def h_post(a):
@@ -139,13 +157,11 @@ def h_post(a):
         raise GapError("MAPPING GAP: /api/notes has no 'to' parameter; attested "
                        "direct-message routing (brain_post to=) is not exposed "
                        "over HTTP")
-    if a.get("agent") and a["agent"] != SEAT:
-        raise GapError("MAPPING GAP: /api/notes forces the server's seat as the "
-                       "note author and cannot carry a caller-named agent")
     return _jout(_post("/api/notes", {"text": a.get("text", ""),
                                       "project": a.get("project", ""),
                                       "tags": a.get("tags", ""),
                                       "topic": a.get("topic", ""),
+                                      "agent": _agent_arg(a),
                                       "workspace": a.get("workspace", "")}))
 
 
@@ -292,33 +308,149 @@ def h_brief(a):
                       raw=True))
 
 
-# ---- unmapped surface: reported, never faked -------------------------------
+# ---- round-2 handlers (the former mapping gaps) ----------------------------
 
-GAP_TOOLS = {
-    "brain_whoami": "cli.cmd_whoami has no /api endpoint",
-    "brain_doctor": "cli.cmd_doctor has no /api endpoint",
-    "brain_start": "session creation has no endpoint (no POST /api/sessions)",
-    "brain_update": "session progress / lease extension has no endpoint",
-    "brain_reserve": "mid-session file leasing has no endpoint",
-    "brain_check_files": "lease-free check has no endpoint (/api/leases only "
-                         "lists held locks)",
-    "brain_end": "session close + handoff has no endpoint",
-    "brain_sessions": "session listing has no endpoint (/api/agents embeds "
-                      "sessions in a different shape)",
-    "brain_wait": "blocking wait has no endpoint",
-    "brain_elevate": "claim maturity elevation has no endpoint",
-    "brain_review": "claim review stamp has no endpoint",
-    "brain_dispute": "claim dispute has no endpoint",
-    "brain_supersede": "claim supersede chain has no endpoint",
-    "brain_promote": "context-note promotion has no endpoint",
-    "brain_related": "claim link graph has no endpoint",
-    "brain_verify": "vault schema verify has no endpoint",
-    "brain_next": "role-based next-step has no endpoint",
-    "brain_spec_create": "spec creation has no endpoint (no POST /api/specs; "
-                         "/api/goals is a different record type)",
-    "brain_route": "route decision has no endpoint",
-    "brain_models": "model discovery has no endpoint",
-}
+def h_whoami(a):
+    return _jout(_get("/api/whoami", {"agent": a.get("agent", ""),
+                                      "workspace": a.get("workspace", "")}))
+
+
+def h_doctor(a):
+    return _jout(_get("/api/doctor"))
+
+
+def h_start(a):
+    return _jout(_post("/api/sessions", {
+        "agent": _agent_arg(a), "project": a.get("project", ""),
+        "task": a.get("task", ""), "task_id": a.get("task_id", ""),
+        "files": a.get("files", ""), "branch": a.get("branch", ""),
+        "worktree": a.get("worktree", ""), "lease_mins": a.get("lease_mins", 0),
+        "force": bool(a.get("force")), "workspace": a.get("workspace", "")}))
+
+
+def h_update(a):
+    return _jout(_post(f"/api/sessions/{a.get('session_id', '')}/update", {
+        "progress": a.get("progress", ""), "files": a.get("files", ""),
+        "extend_lease_mins": a.get("extend_lease_mins", 0),
+        "workspace": a.get("workspace", "")}))
+
+
+def h_reserve(a):
+    return _jout(_post(f"/api/sessions/{a.get('session_id', '')}/reserve", {
+        "files": a.get("files", ""), "lease_mins": a.get("lease_mins", 0),
+        "force": bool(a.get("force")), "workspace": a.get("workspace", "")}))
+
+
+def h_end(a):
+    return _jout(_post(f"/api/sessions/{a.get('session_id', '')}/end", {
+        "summary": a.get("summary", ""), "target_agent": a.get("target_agent", ""),
+        "next_steps": a.get("next_steps", ""),
+        "modified_files": a.get("modified_files", ""),
+        "test_status": a.get("test_status", ""),
+        "workspace": a.get("workspace", "")}))
+
+
+def h_sessions(a):
+    params = _scope(a)
+    params.update({"agent": a.get("agent", ""), "project": a.get("project", ""),
+                   "active": a.get("active_only", False)})
+    return _jout(_get("/api/sessions", params))
+
+
+def h_check_files(a):
+    params = {"files": a.get("files", "")}
+    if a.get("workspace"):
+        params["workspace"] = a["workspace"]
+    return _jout(_get("/api/check-files", params))
+
+
+def h_wait(a):
+    """Client-side poll of the notes feed every 2s until new notes arrive or
+    the timeout expires. No server SSE; a timeout is reported, never faked."""
+    timeout = int(a.get("timeout") or 60)
+    params = _scope(a)
+    params.update({"topic": a.get("topic", ""), "agent": a.get("agent", ""),
+                   "limit": 50})
+    after = str(a.get("after", "") or "")
+    deadline = time.time() + timeout
+    baseline = {n.get("id") for n in _get("/api/notes", params)}
+    while True:
+        for note in _get("/api/notes", params):
+            if note.get("id") in baseline:
+                continue
+            if after and str(note.get("created", "")) <= after:
+                continue
+            return _jout([note])
+        if time.time() >= deadline:
+            return _jout({"status": "timeout", "waited_s": timeout,
+                          "message": "no new context notes arrived before the "
+                                     "deadline; poll again to keep waiting"})
+        time.sleep(2)
+
+
+def h_elevate(a):
+    return _jout(_post(f"/api/claims/{a.get('claim_id', '')}/elevate", {
+        "maturity": a.get("maturity", "canonical"), "note": a.get("note", ""),
+        "workspace": a.get("workspace", "")}))
+
+
+def h_review(a):
+    return _jout(_post(f"/api/claims/{a.get('claim_id', '')}/review", {
+        "note": a.get("note", ""), "workspace": a.get("workspace", "")}))
+
+
+def h_dispute(a):
+    return _jout(_post(f"/api/claims/{a.get('claim_id', '')}/dispute", {
+        "reason": a.get("reason", ""), "by": a.get("by", "")}))
+
+
+def h_supersede(a):
+    return _jout(_post(f"/api/claims/{a.get('claim_id', '')}/supersede", {
+        "new_claim_id": a.get("new_claim_id", "")}))
+
+
+def h_promote(a):
+    return _jout(_post("/api/promote", {
+        "context_id": a.get("context_id", ""), "confidence": a.get("confidence", 0.9),
+        "tags": a.get("tags", ""), "workspace": a.get("workspace", "")}))
+
+
+def h_related(a):
+    return _jout(_get("/api/related", _scope(a) | {"claim_id": a.get("claim_id", "")}))
+
+
+def h_verify(a):
+    params = {"id": a.get("claim_id", "")}
+    if a.get("workspace"):
+        params["workspace"] = a["workspace"]
+    return _jout(_get("/api/verify", params))
+
+
+def h_next(a):
+    return _jout(_get("/api/next", _scope(a) | {
+        "agent": a.get("agent", ""), "project": a.get("project", "")}))
+
+
+def h_route(a):
+    return _jout(_get("/api/route", _scope(a) | {
+        "agent": a.get("agent", ""), "prompt": a.get("prompt", ""),
+        "project": a.get("project", "")}))
+
+
+def h_models(a):
+    return _jout(_get("/api/models", {"action": a.get("action", ""),
+                                      "agent": a.get("agent", ""),
+                                      "prompt": a.get("prompt", ""),
+                                      "role": a.get("role", ""),
+                                      "files": a.get("files", "")}))
+
+
+def h_spec_create(a):
+    return _jout(_post("/api/specs", {"title": a.get("title", ""),
+                                      "spec": a.get("spec", ""),
+                                      "project": a.get("project", ""),
+                                      "phases": a.get("phases", ""),
+                                      "workspace": a.get("workspace", "")}))
 
 HANDLERS = {
     "brain_bootstrap": h_bootstrap,
@@ -327,6 +459,26 @@ HANDLERS = {
     "brain_read": h_read,
     "brain_recall": h_recall,
     "brain_claim": h_claim,
+    "brain_start": h_start,
+    "brain_update": h_update,
+    "brain_reserve": h_reserve,
+    "brain_end": h_end,
+    "brain_sessions": h_sessions,
+    "brain_check_files": h_check_files,
+    "brain_wait": h_wait,
+    "brain_whoami": h_whoami,
+    "brain_doctor": h_doctor,
+    "brain_elevate": h_elevate,
+    "brain_review": h_review,
+    "brain_dispute": h_dispute,
+    "brain_supersede": h_supersede,
+    "brain_promote": h_promote,
+    "brain_related": h_related,
+    "brain_verify": h_verify,
+    "brain_next": h_next,
+    "brain_route": h_route,
+    "brain_models": h_models,
+    "brain_spec_create": h_spec_create,
     "brain_task_create": h_task_create,
     "brain_move": h_move,
     "brain_tasks": h_tasks,
@@ -361,7 +513,8 @@ TOOL_DEFS = [
      _s({"agent": STR, "workspace": STR})),
     ("brain_doctor", "Diagnose the installation: index, git, agent CLIs, MCP configs, daemon.",
      _s({})),
-    ("brain_workspaces", "List workspaces (list only; add/bind/remove is a mapping gap).",
+    ("brain_workspaces", "List workspaces, or add/bind/remove one (write actions "
+     "carry name/path).",
      _s({"action": STR, "name": STR, "path": STR, "description": STR, "default": BOOL})),
     ("brain_start", "Open a session and lease the files you are about to touch.",
      _s({"agent": STR, "project": STR, "task": STR, "task_id": STR, "files": STR,
@@ -454,17 +607,12 @@ TOOL_DEFS = [
 
 TOOLS = [{
     "name": name,
-    "description": desc + (f" [mapping gap: {GAP_TOOLS[name]}]" if name in GAP_TOOLS else ""),
+    "description": desc,
     "inputSchema": schema,
 } for name, desc, schema in TOOL_DEFS]
 
 
 def call_tool(name, args):
-    if name in GAP_TOOLS:
-        raise GapError(f"MAPPING GAP: '{name}' has no brain.http endpoint "
-                       f"({GAP_TOOLS[name]}). The shim reports the gap instead "
-                       f"of dropping or faking the tool — see card "
-                       f"t-20261112-eb8048 / spec-20261112-3a2314.")
     handler = HANDLERS.get(name)
     if handler is None:
         raise GapError(f"unknown tool: {name}")

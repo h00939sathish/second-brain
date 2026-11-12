@@ -178,11 +178,12 @@ def rank_agents(prompt: str = "", files: list = None, role: str = "builder",
     telemetry = compute_telemetry(workspace=workspace, all_workspaces=True)
     domains = _detect_domains(prompt, files)
 
-    # Candidate pool for the requested role
-    candidates = [
-        agent for agent, r in const.AGENT_ROLES.items()
-        if r == role or (role == "builder" and r in ("builder", "operator"))
-    ]
+    # Candidate pool for the requested role (respecting dynamic capabilities)
+    candidates = []
+    for agent, r in const.AGENT_ROLES.items():
+        caps = getattr(const, "AGENT_CAPABILITIES", {}).get(agent, (r,))
+        if role in caps or r == role or (role == "builder" and any(c in ("builder", "operator") for c in caps)):
+            candidates.append(agent)
 
     rankings = []
     for agent in sorted(set(candidates)):

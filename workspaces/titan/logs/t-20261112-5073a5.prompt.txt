@@ -1,0 +1,57 @@
+You have been dispatched by the Second Brain board.
+
+Task:    t-20261112-5073a5 — P0: commit kept workspace files + deterministic evidence bundles (generated_at preserved when content-identical AND float canonicalization; versioned digest scheme). Supersedes t-20261023-a2d884 (codex quota-blocked until Nov 28 2026 4:21 PM).
+Status:  [backlog]        Role: reviewer (agy)
+Project: titan  Workspace: titan
+Files:   (none declared)
+
+## Linked spec [[spec-20261023-b2b206]]
+# Spec: Research loop: replay authorization -> titan research run CLI -> nightly queue -> (gated) Harness2
+
+## Overview
+Goal: raise TITAN research throughput without weakening the execution gate or research protocol. Canonical checkout: D:/projects/Project TITAN (bound to this workspace via .brain-workspace). Linux checkout work was merged 2026-10-23 from branch wip/linux-2026-09-29 (commit 9183994); merged tree pytest: 1242 passed, 16 skipped.
+
+Invariants (non-negotiable):
+- Paper/live submit_intent (src/titan/execution/engine.py ~L888) keeps rejecting missing, unsigned, fake or out-of-scope certificates. Replay authorization is a SEPARATE path that never reaches the live/paper gate.
+- No live config, no promotion, no edits to research/protocol_WF_v2_PRE_FROZEN.md, no re-mining of sealed negative results (research/neg_results/, CRYPTO-007 terminal).
+- Pre-fix StrategyRunner results (PnL written on both legs, legs counted as trades) are inadmissible; verify the defect status before Phase 2 trusts any runner output.
+- Paper fee model now computes fees per fill but does NOT book them against portfolio cash (Rust PortfolioEngine.apply_fill has no fee arg): PnL is still gross. Do not report paper PnL as net.
+
+Review findings on Codex's Phase 0 disposition (accepted with amendments):
+- Determinism is not only generated_at: EQ-001..008 bundles also differ in the last float digit (~1e-16) of sharpe/return/drawdown between reruns. Excluding generated_at from the digest is insufficient; canonicalize floats (fixed significant digits) or stabilise summation order before serialising.
+- If the bundle digest definition changes, version it (digest_scheme field) instead of silently changing digests that claims/manifests already reference.
+- Keep: .gitignore change, research/DATA_MANIFEST.md, research/crypto/results/, research/prediction_markets/, stash titan-eq-generated_at-churn-2026-10-21 until regeneration is stable. uv.lock is resolved by the merge (no extra change needed); stash qoder-premerge-uvlock-2026-10-23 is superseded.
+- WF-v2 boundary (Codex): the Phase 2 CLI must REJECT hypotheses/datasets that do not meet the frozen protocol's eligibility, not imply every EXP-id can run.
+
+Review protocol: Codex implements and ends each session with test status; qoder reviews diffs and tests and posts a verdict before any card moves to done. Execution-gate diffs are shown to the user before merge.
+
+## Execution Phases
+- [ ] **Phase 1:** P0 housekeeping + deterministic evidence bundles; P1 ADR + replay authorization
+- [ ] **Phase 2:** remove tests/conftest.py submit_intent monkeypatch (done: research/replay_traderdev_ema9vwap.py runs outside pytest
+- [ ] **Phase 3:** full suite green
+- [ ] **Phase 4:** fake cert still rejected by paper engine); P2 titan research run <EXP-id> CLI (dedupe vs neg_results + MECHANISM_REGISTRY
+- [ ] **Phase 5:** WF-v2 eligibility gate
+- [ ] **Phase 6:** evidence bundle + memo); P3 research/queue.yaml + nightly local cron (no live/promotion/protocol edits); P4 3-4 weeks measurement + ~25 labelled tasks from neg_results verdicts; P5 Harness2 only if >=50% of logged failures are harness-shaped (Linux/WSL
+- [ ] **Phase 7:** fork + BenchmarkAdapter
+- [ ] **Phase 8:** train/test split
+- [ ] **Phase 9:** restricted network
+- [ ] **Phase 10:** no broker keys)
+
+## Protocol
+
+Your session was already opened for you; it holds this card's file leases, so other
+agents will refuse to touch those files until you finish. Do not edit files outside
+your lease — reserve more with `"C:\Python314\python.exe" "D:\projects\second-brain\engine.py" -w titan reserve <session-id> --files ...`.
+
+Next actions:
+
+  1. "C:\Python314\python.exe" "D:\projects\second-brain\engine.py" -w titan start --agent agy --task-id t-20261112-5073a5
+  2. audit the diff against the spec, run the suite
+  3. "C:\Python314\python.exe" "D:\projects\second-brain\engine.py" -w titan post "verification report" --project titan
+  4. "C:\Python314\python.exe" "D:\projects\second-brain\engine.py" -w titan move t-20261112-5073a5 --status done --tests "pytest: N passed"
+
+Notes for other agents: `"C:\Python314\python.exe" "D:\projects\second-brain\engine.py" -w titan post "..."` (visible immediately) or
+`"C:\Python314\python.exe" "D:\projects\second-brain\engine.py" -w titan claim "..." --source "..."` if you proved something durable. Do not edit the
+vault by hand; use `brain`.
+
+Begin now.

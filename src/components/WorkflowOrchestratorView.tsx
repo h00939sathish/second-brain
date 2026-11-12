@@ -6,7 +6,8 @@ import {
   AgentRoleType,
   LogEntry,
 } from '../types';
-import { AVAILABLE_AGENTS } from '../data/initialData';
+import { AVAILABLE_AGENTS } from '../data/workflowAgents';
+import { useReducedMotion } from 'motion/react';
 import { useTrackComponentRender } from '../hooks/usePerformanceProfiler';
 
 interface WorkflowOrchestratorViewProps {
@@ -84,6 +85,7 @@ export const WorkflowOrchestratorView: React.FC<WorkflowOrchestratorViewProps> =
   // Simulation execution state
   const [simulatedLogs, setSimulatedLogs] = useState<string[]>([]);
   const [executionProgress, setExecutionProgress] = useState(0);
+  const shouldReduceMotion = useReducedMotion();
 
   const selectedStage = pipeline.stages.find((s) => s.id === selectedStageId) || pipeline.stages[0];
 
@@ -589,7 +591,7 @@ export const WorkflowOrchestratorView: React.FC<WorkflowOrchestratorViewProps> =
                     DRAG & DROP WORKFLOW
                   </span>
                   {pipeline.isRunning && (
-                    <span className="font-code-sm text-[10px] px-2.5 py-0.5 rounded-full bg-[#4ADE80]/15 text-[#4ADE80] border border-[#4ADE80]/30 flex items-center gap-1.5 animate-pulse">
+                    <span className={`font-code-sm text-[10px] px-2.5 py-0.5 rounded-full bg-[#4ADE80]/15 text-[#4ADE80] border border-[#4ADE80]/30 flex items-center gap-1.5 ${shouldReduceMotion ? '' : 'animate-pulse'}`}>
                       <span className="w-1.5 h-1.5 rounded-full bg-[#4ADE80]"></span>
                       RUNNING STEP {pipeline.currentStepIndex + 1}/{pipeline.stages.length}
                     </span>
@@ -754,7 +756,7 @@ export const WorkflowOrchestratorView: React.FC<WorkflowOrchestratorViewProps> =
                       {/* Connection Line indicator */}
                       {index < pipeline.stages.length - 1 && (
                         <div className="absolute left-8 -bottom-3.5 w-0.5 h-3.5 bg-gradient-to-b from-white/20 to-white/10 z-0 pointer-events-none">
-                          <div className="w-1.5 h-1.5 rounded-full bg-[#C9A86A] -left-0.5 relative animate-pulse"></div>
+                          <div className={`w-1.5 h-1.5 rounded-full bg-[#C9A86A] -left-0.5 relative ${shouldReduceMotion ? '' : 'animate-pulse'}`}></div>
                         </div>
                       )}
 
@@ -841,7 +843,7 @@ export const WorkflowOrchestratorView: React.FC<WorkflowOrchestratorViewProps> =
                           {/* Stage Status badge */}
                           <div className="font-code-sm text-[11px] min-w-[75px] text-right">
                             {isCurrentActive ? (
-                              <span className="text-[#C9A86A] flex items-center justify-end gap-1 font-semibold animate-pulse">
+                              <span className={`text-[#C9A86A] flex items-center justify-end gap-1 font-semibold ${shouldReduceMotion ? '' : 'animate-pulse'}`}>
                                 <span className="material-symbols-outlined text-[14px]">sync</span>
                                 Executing
                               </span>
@@ -1017,7 +1019,7 @@ export const WorkflowOrchestratorView: React.FC<WorkflowOrchestratorViewProps> =
           <div className="bg-[#0e0e0e] border border-white/10 rounded-3xl p-5 shadow-lg space-y-3 font-code-sm text-xs">
             <div className="flex items-center justify-between border-b border-white/5 pb-2 text-white/40 uppercase tracking-wider text-[10px]">
               <span className="flex items-center gap-1.5">
-                <span className="w-1.5 h-1.5 rounded-full bg-[#4ADE80] animate-ping"></span>
+                <span className={`w-1.5 h-1.5 rounded-full bg-[#4ADE80] ${shouldReduceMotion ? '' : 'animate-ping'}`}></span>
                 Live Workflow Execution Stream
               </span>
               <span>Sub-millisecond Orchestration</span>

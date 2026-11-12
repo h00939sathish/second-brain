@@ -102,6 +102,24 @@ class TestInv005Events(unittest.TestCase):
         reval_ev = next(e for e in evs if e["event_type"] == "CLAIM_REVALIDATED")
         self.assertEqual(reval_ev["payload"]["verified_commit"], "def67890")
 
+    def test_emit_propagates_append_failure_instead_of_returning_a_record(self):
+        """INV-005.6: when the append cannot land durably, emit() must raise
+        EventWriteError to its caller. It must never swallow the failure and
+        must never hand back a record as if the stream still tells the truth —
+        the failure mode the audit named as the worst part of the old stream.
+
+        Sequential callers cannot expose a swallow (the concurrent swallow was
+        pinned in test_events_concurrency); this pins the contract directly:
+        a raising _append_line with emit() patched to swallow is the red case.
+        """
+        with mock.patch.object(events, "_append_line",
+                               side_effect=OSError("simulated append failure")):
+            with self.assertRaises(events.EventWriteError):
+                events.emit("SWALLOW_PROBE", workspace=self.slug)
+        # failure was not converted into a silent partial write either
+        self.assertEqual([], events.read_events(workspace=self.slug,
+                                                event_type="SWALLOW_PROBE"))
+
     def test_schema_v1_invariants_and_monotonic_sequence(self):
         """INV-005.5: All events conform to Schema v1 and maintain monotonic sequence numbering."""
         for i in range(5):

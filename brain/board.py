@@ -16,7 +16,7 @@ import os
 from . import const, events, index, store, workspaces as ws_mod
 from .errors import (BrainError, CycleDetectedError, DeliberationGate, DependencyBlockedError,
                     NotFound, ReviewGate, UnverifiedEvidenceError)
-from .paths import now
+from .paths import VAULT, now
 
 REVIEWER_ROLES = {"reviewer"}
 DONE = "done"
@@ -136,7 +136,8 @@ def unmet_dependencies(task_id: str, workspace: str = "") -> list:
 
 def create_task(title: str, workspace: str = "", project: str = "", spec_id: str = "",
                 agent: str = "", phase: str = "", files="", status: str = "",
-                depends_on="", task_id: str = "", coordination_required: bool = False) -> dict:
+                depends_on="", task_id: str = "", coordination_required: bool = False,
+                actor: str = "") -> dict:
     title = (title or "").strip()
     if not title:
         raise BrainError("a task needs a title")
@@ -196,7 +197,8 @@ def create_task(title: str, workspace: str = "", project: str = "", spec_id: str
         body += [f"Depends on: {', '.join(dep_list)}", ""]
     body += ["## Activity Log", f"- [{stamp[11:16]}] Created in [{status}]"]
     path = store.write_record("tasks", fm, "\n".join(body), workspace=slug)
-    events.emit("TASK_CREATED", stage="AUTHORIZE", workspace=slug, task_id=task_id,
+    events.emit("TASK_CREATED", stage="AUTHORIZE", actor=actor or f"seat:{seat() or 'control-plane'}",
+                workspace=slug, task_id=task_id,
                 payload={"title": title, "status": status, "agent": agent, "files": file_list,
                          "depends_on": dep_list})
     return {"id": task_id, "workspace": slug, "path": str(path), "status": status,
@@ -244,7 +246,7 @@ def review_evidence(task_id: str, workspace: str = "") -> tuple:
     for session in ended:
         handoff = str(session["fm"].get("target_agent") or "")
         tests = str(session["fm"].get("test_status") or "")
-        role = const.AGENT_ROLES.get(resolve_agent(handoff), "")
+        role = role_of(handoff, workspace=workspace)
         if role in REVIEWER_ROLES and tests:
             return True, f"reviewed by {handoff} ({tests}) via {session['id']}"
         if tests:
@@ -296,7 +298,31 @@ def refuse_ownership(workspace: str, why: str, task_id: str = "", **payload) -> 
 
 
 def normalise_path(path) -> str:
-    return str(path or "").replace("\\", "/").lstrip("./").strip("/")
+    """Vault- or cwd-relative form, so an absolute path and a relative one can meet.
+
+    `lstrip("./")` treated the two as different strings and also ate the dot of
+    `.git/config`, so a lease on `brain/board.py` never covered
+    `/…/second-brain/brain/board.py` and a real conflict could go unseen.
+    """
+    raw = str(path or "").replace("\\", "/").strip()
+    if not raw:
+        return ""
+    if os.path.isabs(raw):
+        raw = os.path.normpath(raw).replace("\\", "/")
+        # Vault first: leases are written relative to the project root. cwd is the
+        # fallback for a project that lives outside the vault.
+        roots = [str(VAULT).replace("\\", "/"), os.getcwd().replace("\\", "/")]
+        for root in dict.fromkeys(roots):
+            root = root.rstrip("/")
+            if raw == root:
+                raw = ""
+                break
+            if raw.startswith(root + "/"):
+                raw = raw[len(root) + 1:]
+                break
+    while raw.startswith("./"):
+        raw = raw[2:]
+    return raw.strip("/")
 
 
 def lease_covers(leased, path) -> bool:
@@ -353,8 +379,8 @@ def live_leases_on(slug: str, task_id: str, files=(), asker: str = "") -> list:
 
 
 def move(task_id: str, status: str, workspace: str = "", agent: str = "", notes: str = "",
-         force: bool = False, tests: str = "", closure_reason: str = "",
-         closure_target: str = "") -> dict:
+                 force: bool = False, tests: str = "", closure_reason: str = "",
+         closure_target: str = "", actor: str = "") -> dict:
     status = (status or "").strip().lower()
     if status not in const.TASK_STATUSES:
         raise BrainError(f"invalid status {status!r}; expected one of {', '.join(const.TASK_STATUSES)}")
@@ -534,11 +560,13 @@ def move(task_id: str, status: str, workspace: str = "", agent: str = "", notes:
                     events.emit("TASK_UNBLOCKED", stage="AUTHORIZE", workspace=slug, task_id=candidate["id"],
                                 payload={"prerequisite": task_id})
 
-    events.emit("TASK_MOVED", stage="AUTHORIZE", workspace=slug, task_id=task_id,
+    events.emit("TASK_MOVED", stage="AUTHORIZE", actor=actor or f"seat:{asker or 'control-plane'}",
+                workspace=slug, task_id=task_id,
                 payload={"from": current, "to": status, "agent": credited, "notes": notes,
-                         "asked_by": asker or "unseated", "claimed": claimed})
+                         "asked_by": actor or f"seat:{asker or 'unseated'}", "claimed": claimed})
     if status == DONE:
-        events.emit("TASK_COMPLETED", stage="AUTHORIZE", workspace=slug, task_id=task_id,
+        events.emit("TASK_COMPLETED", stage="AUTHORIZE", actor=actor or f"seat:{asker or 'control-plane'}",
+                    workspace=slug, task_id=task_id,
                     payload={"detail": detail, "tests": tests})
 
     return {"id": task_id, "workspace": slug, "status": status, "from": current,
@@ -560,18 +588,25 @@ def board(workspace: str = "", all_workspaces: bool = False) -> dict:
 
 def actionable(workspace: str = "", project: str = "") -> dict:
     """The next pipeline step, matching the documented review -> build -> plan order."""
+    from . import squad as squad_mod
     tasks = list_tasks(workspace=workspace, project=project)
-    for status, agent in ((REVIEW, "agy"), (RUNNING, ""), (READY, "opencode"),
-                          ("planning", "codex"), ("backlog", "codex")):
+    for status, default_agent in ((REVIEW, "agy"), (RUNNING, ""), (READY, "opencode"),
+                                  ("planning", "codex"), ("backlog", "codex")):
         candidates = [t for t in tasks if str(t["fm"].get("status")) == status]
         for task in candidates:
             if unmet_dependencies(task["id"], workspace=task["workspace"]):
                 continue
+            assigned = resolve_agent(task["fm"].get("agent"))
+            if status == RUNNING and assigned:
+                target_agent = assigned
+            else:
+                squad_agent = squad_mod.route_stage(status, workspace=task["workspace"])
+                target_agent = assigned or squad_agent or default_agent or "opencode"
             return {
                 "task_id": task["id"],
                 "workspace": task["workspace"],
                 "status": status,
-                "agent": agent or resolve_agent(task["fm"].get("agent")) or "opencode",
+                "agent": target_agent,
                 "title": str(task["fm"].get("title") or ""),
                 "from_backlog": status in ("backlog", READY),
             }
@@ -589,8 +624,24 @@ def resolve_agent(name) -> str:
     return const.AGENT_ALIASES.get(raw, raw)
 
 
-def role_of(name) -> str:
-    return const.AGENT_ROLES.get(resolve_agent(name), "builder")
+def role_of(name, workspace: str = "") -> str:
+    canonical = resolve_agent(name)
+    if not canonical:
+        return "builder"
+    slug = workspace or ws_mod.default_workspace()
+    try:
+        from . import squad
+        sq = squad.load_squad(slug)
+        if sq and sq.get("configured"):
+            roles = sq.get("roles", {})
+            for role_name, agent_name in roles.items():
+                if resolve_agent(agent_name) == canonical:
+                    if role_name == "lead":
+                        return "planner"
+                    return role_name
+    except Exception:
+        pass
+    return const.AGENT_ROLES.get(canonical, "builder")
 
 
 def agent_meta(name) -> dict:
@@ -677,7 +728,7 @@ def route(agent: str, prompt: str, workspace: str = "", project: str = "", cfg=N
 
 def next_action(agent: str, workspace: str = "", project: str = "") -> dict:
     canonical = resolve_agent(agent) or "unknown"
-    role = role_of(canonical)
+    role = role_of(canonical, workspace=workspace)
     step = actionable(workspace=workspace, project=project)
     if not step:
         return {"agent": canonical, "role": role, "action": "idle",

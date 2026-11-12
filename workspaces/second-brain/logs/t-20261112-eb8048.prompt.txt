@@ -1,0 +1,24 @@
+You have been dispatched by the Second Brain board.
+
+Task:    t-20261112-eb8048 — Build MCP-over-HTTP proxy shim + repoint Qoder MCP entry
+Status:  [backlog]        Role: builder (opencode)
+Project: D:/projects/second-brain  Workspace: second-brain
+Files:   mcp\brain_mcp_http.py,C;C:\Program Files\Git\Users\h0093\.qoder\settings.json
+
+## Protocol
+
+Your session was already opened for you; it holds this card's file leases, so other
+agents will refuse to touch those files until you finish. Do not edit files outside
+your lease — reserve more with `"C:\Python314\python.exe" "D:\projects\second-brain\engine.py" -w second-brain reserve <session-id> --files ...`.
+
+Next actions:
+
+  1. "C:\Python314\python.exe" "D:\projects\second-brain\engine.py" -w second-brain start --agent opencode --task-id t-20261112-eb8048 --files mcp\brain_mcp_http.py,C;C:\Program Files\Git\Users\h0093\.qoder\settings.json
+  2. implement, then run the tests
+  3. "C:\Python314\python.exe" "D:\projects\second-brain\engine.py" -w second-brain end <session-id> --summary "..." --target-agent <the seat you are handing off to> --test-status "pytest: N passed"
+
+Notes for other agents: `"C:\Python314\python.exe" "D:\projects\second-brain\engine.py" -w second-brain post "..."` (visible immediately) or
+`"C:\Python314\python.exe" "D:\projects\second-brain\engine.py" -w second-brain claim "..." --source "..."` if you proved something durable. Do not edit the
+vault by hand; use `brain`.
+
+Begin now.

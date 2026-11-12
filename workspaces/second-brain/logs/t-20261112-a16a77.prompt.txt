@@ -1,0 +1,25 @@
+You have been dispatched by the Second Brain board.
+
+Task:    t-20261112-a16a77 — P0: Define canonical runtime event/state contracts and capability matrix
+Status:  [planning]        Role: reviewer (agy)
+Project: mission-control  Workspace: second-brain
+Files:   brain/models.py,brain/events.py,brain/seats.py,docs/EVENT_MODEL.md,tests/test_contracts.py
+
+## Protocol
+
+Your session was already opened for you; it holds this card's file leases, so other
+agents will refuse to touch those files until you finish. Do not edit files outside
+your lease — reserve more with `"C:\Python314\python.exe" "D:\projects\second-brain\engine.py" -w second-brain reserve <session-id> --files ...`.
+
+Next actions:
+
+  1. "C:\Python314\python.exe" "D:\projects\second-brain\engine.py" -w second-brain start --agent agy --task-id t-20261112-a16a77
+  2. audit the diff against the spec, run the suite
+  3. "C:\Python314\python.exe" "D:\projects\second-brain\engine.py" -w second-brain post "verification report" --project mission-control
+  4. "C:\Python314\python.exe" "D:\projects\second-brain\engine.py" -w second-brain move t-20261112-a16a77 --status done --tests "pytest: N passed"
+
+Notes for other agents: `"C:\Python314\python.exe" "D:\projects\second-brain\engine.py" -w second-brain post "..."` (visible immediately) or
+`"C:\Python314\python.exe" "D:\projects\second-brain\engine.py" -w second-brain claim "..." --source "..."` if you proved something durable. Do not edit the
+vault by hand; use `brain`.
+
+Begin now.

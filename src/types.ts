@@ -1,4 +1,5 @@
 export type NavigationTab = 
+  | 'floor'
   | 'workflow'
   | 'telemetry' 
   | 'kanban' 
@@ -226,4 +227,49 @@ export interface DeliberationRoomData {
     participants: string[];
     timestamp: string;
   };
+}
+
+export type AgentPresenceStatus = 'running' | 'blocked' | 'review' | 'idle' | 'stale';
+
+export interface AgentPresenceTask {
+  id: string;
+  title: string;
+  status: string;
+  updatedAt: string;
+}
+
+export interface AgentPresenceSession {
+  id: string;
+  status: string;
+  task: string;
+  taskId: string;
+  started: string;
+  updated: string;
+  ended: string;
+}
+
+export interface AgentPresenceMessage {
+  id: string;
+  from: string;
+  kind: string;
+  taskId: string;
+  read: boolean;
+  created: string;
+  body: string;
+}
+
+export interface AgentPresence {
+  id: string;
+  name: string;
+  code: string;
+  color: string;
+  workspace: string;
+  status: AgentPresenceStatus;
+  currentTask: AgentPresenceTask | null;
+  tasks: AgentPresenceTask[];
+  leases: string[];
+  unreadCount: number;
+  lastEventAt: string;
+  sessions: AgentPresenceSession[];
+  messages: AgentPresenceMessage[];
 }

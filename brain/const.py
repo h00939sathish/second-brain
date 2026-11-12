@@ -286,6 +286,19 @@ def witness_binary_for(platform: str = "") -> str:
 WITNESS_BINARY = witness_binary_for(os.name)
 
 
+def fixed_path_for(platform: str = "") -> str:
+    """The child gets this PATH and nothing else, and `permitted()` resolves
+    allow-listed names against it. POSIX unchanged; Windows resolves against
+    the ProgramData bin directory only."""
+    platform = platform or os.name
+    if platform != "nt":
+        return "/usr/local/sbin:/usr/local/bin:/usr/bin"
+    return os.pathsep.join([os.path.join(program_data_dir(platform), "second-brain", "bin")])
+
+
+FIXED_PATH = fixed_path_for()
+
+
 def witness_invocation_for(platform: str, sub_args: list,
                            password: bool = False) -> list | None:
     """How a vault process asks the privileged witness to run `sub_args`.

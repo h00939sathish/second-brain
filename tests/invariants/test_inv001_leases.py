@@ -137,6 +137,17 @@ class TestInv001LeaseOwnership(unittest.TestCase):
                          "the lease taken on the directory has to cover the file inside it")
         self.assertEqual(conflicts[0][1]["agent"], "opencode")
 
+    def test_absolute_and_relative_paths_are_the_same_file(self):
+        """INV-001.9: an edit tool usually hands over an absolute path while leases are
+        written relative to the project; the same file must not look like two."""
+        absolute = str(board.VAULT / "src" / "auth.py")
+        self.assertTrue(board.lease_covers("src/auth.py", absolute))
+        self.assertTrue(board.lease_covers(absolute, "src/auth.py"))
+        self.assertFalse(board.lease_covers("src/other.py", absolute))
+        self.assertEqual(board.normalise_path("./src/auth.py"), "src/auth.py")
+        self.assertEqual(board.normalise_path(".git/config"), ".git/config",
+                         "a leading dot belongs to the filename, not to a ./ prefix")
+
 
 if __name__ == "__main__":
     unittest.main()

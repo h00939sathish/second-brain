@@ -288,6 +288,12 @@ def _run_witnessed(task_id: str, command: str, run_cwd: str, slug: str,
         raise RuntimeError("witness returned no receipt")
     sealed["_attestation"] = attestation_of(sealed)
     sealed["_trust_mode"] = (sealed.get(attest.ATTEST_FIELD) or {}).get("trust_mode", "?")
+
+    if session_id:
+        _claim_session(session_id, slug, task_id=task_id)
+
+    events.emit("EVIDENCE_RECORDED", stage="OBSERVE", workspace=slug, task_id=task_id,
+                payload={k: v for k, v in sealed.items() if k != "attestation"})
     return sealed
 
 

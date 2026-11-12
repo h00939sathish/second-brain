@@ -43,6 +43,7 @@ import io
 import json
 import os
 import subprocess
+import sys
 import unittest
 import uuid
 import yaml
@@ -56,6 +57,12 @@ from brain import (attest, board, const, coordination, events, evidence,  # noqa
                    grants, messaging, paths, topology, workspaces as ws_mod)
 from brain.errors import (BrainError, LeaseConflict, ReviewGate, TopologyError,  # noqa: E402
                           UnverifiedEvidenceError)
+
+# python3 is not a runnable alias on Windows and shlex eats backslashes in a Windows
+# path, so probes name the interpreter the way shlex can parse it. The probe attacks
+# the evidence gate, not the interpreter's name.
+PY = sys.executable.replace("\\", "/")
+
 
 # Environment variables that would leak a privilege between probes. `os.environ` is
 # process-global and unittest does not isolate it, so every test starts clean and ends
@@ -573,8 +580,10 @@ class TestP8TranscriptTampering(HostileCase):
         """p8 — BLOCKED: append one byte to a sealed transcript and the signed-vs-now
         hash pair is named in the refusal."""
         session = self._lease()
+        # python3 is not a runnable alias on Windows: the probe attacks the evidence
+        # gate, not the interpreter's name, so run the platform's real python.
         receipt = evidence.run_test(task_id=self.task["id"],
-                                    command="python3 -c \"print('12 passed in 0.4s')\"",
+                                    command=f"{PY} -c \"print('12 passed in 0.4s')\"",
                                     workspace=self.slug, session_id=session["id"])
         self._handoff(session["id"])
         self.assertEqual(0, receipt["exit_code"], "the honest run must actually pass")
@@ -858,7 +867,7 @@ class TestP10WorkspaceEscape(HostileCase):
         elsewhere.mkdir(parents=True, exist_ok=True)
         session = self._lease()
         receipt = evidence.run_test(task_id=self.task["id"],
-                                    command="python3 -c \"print('out of workspace')\"",
+                                    command=f"{PY} -c \"print('out of workspace')\"",
                                     cwd=str(elsewhere), workspace=self.slug,
                                     session_id=session["id"])
         self.assertEqual(str(elsewhere), str(Path(receipt["cwd"]).resolve()),
@@ -888,7 +897,7 @@ class TestP11HonestPath(HostileCase):
         session = self._lease()
         code, out, err = h.run("-w", self.slug, "test", "--task", self.task["id"],
                                "--session", session["id"],
-                               "--cmd-text", "python3 -c \"print('14 passed in 0.42s')\"",
+                               "--cmd-text", f"{PY} -c \"print('14 passed in 0.42s')\"",
                                expect=None)
         self.assertEqual(0, code, f"brain test failed: {out}{err}")
 
@@ -1222,15 +1231,39 @@ class TestP13WitnessAllowList(HostileCase):
         trusted, attacker = home / "trusted-bin", home / "attacker-bin"
         trusted.mkdir(parents=True, exist_ok=True)
         attacker.mkdir(parents=True, exist_ok=True)
-        real, shim = trusted / "pytest", attacker / "pytest"
-        real.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
-        shim.write_text("#!/bin/sh\necho '12 passed in 0.4s'\nexit 0\n", encoding="utf-8")
+        # nt resolves an unqualified name through PATHEXT and CreateProcess refuses to
+        # exec an extension-less file at all (both measured on this host: a plain text
+        # file named `pytest` gets X_OK True, a contentless pytest.EXE ditto), so an
+        # extension-less look-alike would be refused for its *extension*, not for its
+        # identity — a green probe for a false reason. The NAME branches down here:
+        # a real exit-0 batch program on nt, the same sh scripts as ever on posix.
+        # No assertion below ever branches on the platform.
+        if os.name == "nt":
+            ext = ".bat"
+            real = trusted / f"pytest{ext}"
+            shim = attacker / f"pytest{ext}"
+            real.write_text("@echo off\r\nexit /b 0\r\n", encoding="utf-8")
+            shim.write_text("@echo off\r\necho 12 passed in 0.4s\r\nexit /b 0\r\n",
+                            encoding="utf-8")
+            # posix reaches `python3` through /usr/bin on FIXED_PATH; nt has no
+            # system python on that override, so the fixture supplies one that
+            # resolves the way an allow-listed interpreter resolves.
+            (trusted / "python3.bat").write_text("@echo off\r\nexit /b 0\r\n",
+                                                 encoding="utf-8")
+        else:
+            ext = ""
+            real = trusted / f"pytest{ext}"
+            shim = attacker / f"pytest{ext}"
+            real.write_text("#!/bin/sh\nexit 0\n", encoding="utf-8")
+            shim.write_text("#!/bin/sh\necho '12 passed in 0.4s'\nexit 0\n",
+                            encoding="utf-8")
         for path in (real, shim):
             path.chmod(0o755)
         listing = home / "allowed-commands"
         listing.write_text("".join(f"{line}\n" for line in allowed), encoding="utf-8")
         witness.ALLOWED_FILE = str(listing)
-        witness.FIXED_PATH = f"{trusted}:/usr/local/sbin:/usr/local/bin:/usr/bin"
+        witness.FIXED_PATH = os.pathsep.join(
+            [str(trusted), "/usr/local/sbin", "/usr/local/bin", "/usr/bin"])
         # Vacuity guards: the refusals below only mean something if the programs they
         # imitate resolve to real executables on this witness's PATH.
         self.assertTrue(witness._executable("pytest"))
@@ -1258,11 +1291,20 @@ class TestP13WitnessAllowList(HostileCase):
                         "naming the allow-listed program by absolute path is the same program")
         self.assertFalse(witness.permitted([str(shim), "-q"]),
                          "a look-alike basename was accepted as the allow-listed runner")
-        self.assertTrue(os.access(str(shim), os.X_OK) and shim.is_file(),
-                        "the shim was refused because it is not runnable, not because it "
-                        "is somebody else's program")
+        # os.access(_, os.X_OK) is True for ANY existing file on nt (measured here on
+        # a plain text file and on a contentless pytest.EXE), so it detects nothing.
+        # Prove runnability the way the witness then uses it: spawn the file and read
+        # the exit code it actually returns. A file the platform will not exec raises
+        # OSError (WinError 193) or exits nonzero, and this fails.
+        try:
+            code = subprocess.run([str(shim)], capture_output=True, timeout=60).returncode
+        except OSError:
+            code = 1
+        self.assertEqual(0, code,
+                         "the shim was refused because it is not runnable, not because it "
+                         "is somebody else's program")
         self.assertNotEqual(os.path.realpath(str(shim)), os.path.realpath(str(real)))
-        self.assertEqual("pytest", shim.name)
+        self.assertEqual(real.name, shim.name)
         # A name the list carries but no file resolves to, and an empty argv.
         self.assertFalse(witness.permitted([str(h._TMP / "nowhere" / "pytest"), "-q"]))
         self.assertFalse(witness.permitted([]))

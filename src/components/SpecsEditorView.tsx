@@ -19,7 +19,7 @@ export const SpecsEditorView: React.FC = () => {
   const [showSyncSuccess, setShowSyncSuccess] = useState(false);
 
   useEffect(() => {
-    fetch('/api/specs')
+    fetch('/api/specs?all=1')
       .then((res) => res.json())
       .then((data) => {
         if (Array.isArray(data) && data.length > 0) {

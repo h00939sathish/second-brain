@@ -62,14 +62,9 @@ export function usePerformanceProfiler() {
     return () => cancelAnimationFrame(animId);
   }, []);
 
-  // Background automated probe every 5 seconds if recording
-  useEffect(() => {
-    if (!isRecording) return;
-    const interval = setInterval(() => {
-      PerformanceProfiler.runApiLatencyProbe();
-    }, 5000);
-    return () => clearInterval(interval);
-  }, [isRecording]);
+  // Background probe: none. The former timer synthesised a latency probe every
+  // 5s against invented endpoints; probes now only run on explicit user action
+  // and hit real endpoints.
 
   const triggerProbe = async (endpointName?: string) => {
     setIsProbing(true);
@@ -79,13 +74,7 @@ export function usePerformanceProfiler() {
 
   const triggerMultiBenchmark = async () => {
     setIsProbing(true);
-    const endpoints = [
-      'GET /api/v2/telemetry/heartbeat',
-      'POST /api/v2/inferences/stream',
-      'GET /api/v2/mesh/routing',
-      'POST /api/v2/knowledge-graph/query',
-      'GET /api/v2/system/memory',
-    ];
+    const endpoints = ['/api/status', '/api/health', '/api/lock', '/api/workspaces'];
     for (const ep of endpoints) {
       await PerformanceProfiler.runApiLatencyProbe(ep);
     }

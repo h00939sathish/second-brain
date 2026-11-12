@@ -1,0 +1,30 @@
+{
+  "decision_id": "dec_20261112_3c70a8",
+  "task_id": "t-20261112-3c70a8",
+  "status": "AUTHORIZED",
+  "timestamp": "2026-11-12T15:47:47Z",
+  "round": 1,
+  "participants": [
+    "agy",
+    "claude",
+    "codex",
+    "opencode"
+  ],
+  "agreed_plan": [
+    "1. Enforce fail-closed gate when trust is bootstrap or agent-readable",
+    "2. Require active session and reason on --force",
+    "3. Add deterministic Windows openssl path resolution",
+    "4. Add test_evidence.py fixture matrix covering paths, execution boundaries, and receipts"
+  ],
+  "authorized_files": [
+    "brain/attest.py",
+    "brain/board.py",
+    "brain/evidence.py",
+    "brain/service.py",
+    "docs/TRUST_MODEL.md",
+    "tests/test_evidence.py"
+  ],
+  "resolved_objections": [],
+  "unresolved_objections": [],
+  "adjudicator": "agy"
+}

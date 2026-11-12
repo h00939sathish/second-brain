@@ -1,6 +1,16 @@
 import React, { useState, useRef, useEffect, useMemo, useCallback } from 'react';
 import { GraphNode } from '../types';
+import { useReducedMotion } from 'motion/react';
 import { useTrackComponentRender } from '../hooks/usePerformanceProfiler';
+
+const FOCUSABLE_SELECTOR = [
+  'input:not([disabled])',
+  'button:not([disabled])',
+  'textarea:not([disabled])',
+  'select:not([disabled])',
+  'a[href]',
+  '[tabindex]:not([tabindex="-1"])',
+].join(',');
 
 interface KnowledgeGraphViewProps {
   nodes: GraphNode[];
@@ -43,7 +53,62 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
   const [newNodeConnections, setNewNodeConnections] = useState<string[]>([]);
   const [copySuccess, setCopySuccess] = useState(false);
 
+  const shouldReduceMotion = useReducedMotion();
+
   const containerRef = useRef<HTMLDivElement>(null);
+  const addNodeDialogRef = useRef<HTMLDivElement>(null);
+  const addNodeTitleRef = useRef<HTMLInputElement>(null);
+  const previousFocusRef = useRef<HTMLElement | null>(null);
+
+  // Add Node modal behaves as a dialog (same pattern as SearchModal):
+  // Escape closes, focus moves in on open, Tab is trapped, opener restored.
+  useEffect(() => {
+    if (!isAddNodeOpen) return;
+
+    previousFocusRef.current = document.activeElement as HTMLElement | null;
+    const focusTimer = window.setTimeout(() => addNodeTitleRef.current?.focus(), 0);
+
+    const handleKeyDown = (event: KeyboardEvent) => {
+      if (event.key === 'Escape') {
+        event.preventDefault();
+        setIsAddNodeOpen(false);
+        return;
+      }
+      if (event.key !== 'Tab' || !addNodeDialogRef.current) return;
+
+      const focusable = Array.from(
+        addNodeDialogRef.current.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)
+      ).filter((el) => el.getClientRects().length > 0);
+
+      if (focusable.length === 0) {
+        event.preventDefault();
+        return;
+      }
+
+      const first = focusable[0];
+      const last = focusable[focusable.length - 1];
+
+      if (!addNodeDialogRef.current.contains(document.activeElement)) {
+        event.preventDefault();
+        (event.shiftKey ? last : first).focus();
+        return;
+      }
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first.focus();
+      }
+    };
+
+    document.addEventListener('keydown', handleKeyDown, true);
+    return () => {
+      window.clearTimeout(focusTimer);
+      document.removeEventListener('keydown', handleKeyDown, true);
+      previousFocusRef.current?.focus();
+    };
+  }, [isAddNodeOpen]);
 
   // Synchronize internal state when prop changes, ensuring selectedNodeId is valid
   useEffect(() => {
@@ -315,6 +380,7 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
         <div className="flex flex-wrap items-center gap-2">
           <button
             onClick={() => setIsAddNodeOpen(true)}
+            data-testid="add-node-open"
             className="px-3.5 py-1.5 bg-[#C9A86A] hover:bg-[#dfc188] text-black font-semibold rounded-full text-xs uppercase tracking-wider flex items-center gap-1.5 shadow-[0_0_15px_rgba(201,168,106,0.25)] cursor-pointer transition-all active:scale-95"
           >
             <span className="material-symbols-outlined text-[16px]">add_circle</span>
@@ -483,7 +549,7 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
         >
           {/* Canvas Floating Top Info */}
           <div className="absolute top-4 left-4 z-20 flex items-center gap-2 bg-[#111111]/90 backdrop-blur-md border border-white/10 rounded-full px-3.5 py-1.5 text-xs font-code-sm shadow-lg pointer-events-none">
-            <span className="w-2 h-2 rounded-full bg-[#C9A86A] animate-pulse"></span>
+            <span className={`w-2 h-2 rounded-full bg-[#C9A86A] ${shouldReduceMotion ? '' : 'animate-pulse'}`}></span>
             <span className="text-[#C9A86A] font-medium">Topology:</span>
             <span className="text-white/80">
               {filteredNodes.length}/{nodesList.length} Nodes
@@ -650,7 +716,7 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
                           stroke={strokeColor}
                           strokeWidth={6}
                           strokeOpacity={0.25}
-                          className="animate-pulse"
+                          className={shouldReduceMotion ? '' : 'animate-pulse'}
                         />
                       )}
 
@@ -718,14 +784,14 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
                           stroke={nodeColor}
                           strokeWidth="2"
                           strokeDasharray="4 4"
-                          className="animate-spin opacity-40"
-                          style={{ animationDuration: '8s' }}
+                          className={shouldReduceMotion ? 'opacity-40' : 'animate-spin opacity-40'}
+                          style={shouldReduceMotion ? undefined : { animationDuration: '8s' }}
                         />
                         <circle
                           r={26}
                           fill={nodeColor}
                           fillOpacity={0.15}
-                          className="animate-pulse"
+                          className={shouldReduceMotion ? '' : 'animate-pulse'}
                         />
                       </>
                     )}
@@ -827,7 +893,7 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
         <div className="space-y-4">
           {/* Selected Node Details Card */}
           {selectedNode ? (
-            <div className="bg-[#111111] border border-white/10 rounded-3xl p-5 shadow-xl animate-in fade-in duration-200">
+            <div className={`bg-[#111111] border border-white/10 rounded-3xl p-5 shadow-xl ${shouldReduceMotion ? '' : 'animate-in fade-in duration-200'}`}>
               <div className="flex items-center justify-between pb-3.5 mb-3.5 border-b border-white/10">
                 <div className="flex items-center gap-2">
                   <span
@@ -1008,7 +1074,7 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
               <div className="p-3.5 bg-[#161616] border border-[#C9A86A]/40 rounded-2xl shadow-[0_0_12px_rgba(201,168,106,0.1)]">
                 <div className="flex items-center justify-between">
                   <div className="flex items-center gap-1.5 text-[#C9A86A] font-semibold">
-                    <span className="material-symbols-outlined text-[16px] animate-spin">sync</span>
+                    <span className={`material-symbols-outlined text-[16px] ${shouldReduceMotion ? '' : 'animate-spin'}`}>sync</span>
                     Phase 2: Topological Graph
                   </div>
                   <span className="text-[11px] font-semibold text-[#C9A86A]">85%</span>
@@ -1041,15 +1107,30 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
 
       {/* Add Truth Claim / Spec Modal */}
       {isAddNodeOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm">
-          <div className="w-full max-w-lg bg-[#111111] border border-white/10 rounded-3xl p-6 shadow-2xl space-y-4 animate-in fade-in zoom-in-95 duration-150 font-code-sm">
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/80 backdrop-blur-sm"
+          onClick={(event) => {
+            if (event.target === event.currentTarget) setIsAddNodeOpen(false);
+          }}
+        >
+          <div
+            ref={addNodeDialogRef}
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="add-node-title"
+            data-testid="add-node-modal"
+            className={`w-full max-w-lg bg-[#111111] border border-white/10 rounded-3xl p-6 shadow-2xl space-y-4 font-code-sm ${
+              shouldReduceMotion ? '' : 'animate-in fade-in zoom-in-95 duration-150'
+            }`}
+          >
             <div className="flex items-center justify-between pb-3 border-b border-white/10">
-              <div className="flex items-center gap-2 text-white font-medium text-base">
+              <div id="add-node-title" className="flex items-center gap-2 text-white font-medium text-base">
                 <span className="material-symbols-outlined text-[#C9A86A]">add_circle</span>
                 Add Node to Knowledge Graph
               </div>
               <button
                 onClick={() => setIsAddNodeOpen(false)}
+                aria-label="Close add node dialog"
                 className="text-white/40 hover:text-white cursor-pointer"
               >
                 <span className="material-symbols-outlined text-[20px]">close</span>
@@ -1061,6 +1142,7 @@ export const KnowledgeGraphView: React.FC<KnowledgeGraphViewProps> = ({
                 <label className="text-white/60 block mb-1">Node Title / Statement</label>
                 <input
                   type="text"
+                  ref={addNodeTitleRef}
                   placeholder="e.g. ADR-033 Multi-Token Routing Protocol"
                   value={newNodeTitle}
                   onChange={(e) => setNewNodeTitle(e.target.value)}

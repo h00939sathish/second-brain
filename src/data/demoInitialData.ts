@@ -1,3 +1,8 @@
+// DEMO / STORYBOOK FIXTURE - fabricated sample data. Do not import this file
+// from any production view (spec-20261105-91a7f6): the dashboard must never
+// present invented tasks, logs, handoffs or costs. Unit tests and a future
+// storybook may use these exports.
+
 import {
   InferenceRecord,
   ModelConsumptionPoint,
@@ -9,18 +14,8 @@ import {
   GraphNode,
   QueueTask,
   DaemonLoadInfo,
-  WorkflowAgent,
   WorkflowPipeline,
 } from '../types';
-
-export const ASSETS = {
-  logoAvatar: 'https://lh3.googleusercontent.com/aida-public/AB6AXuB7mXkP1S02rHDZIJCmKHZyAmDKn5xoaHDHBbCJ7YxySCdm2LkYJBdnNOn8lecQF2U_mLuZYPf-ox13qEPCdDQcr7kZGJKxrbc6c0Zo5K2yg4hHBoeIFRpwWzZyXz__rO_Aqzy2GavlWA46fmYSj1rUNBarEr_PuJ8zmE53XvcaMqkGwVsPnxwmzRCKylFrbmUztK4GDuMzTyRMfFlrSGVk4c-9sOdKuyEmP9ucRLgItkUUVuHwBDh-',
-  userAvatar: 'https://lh3.googleusercontent.com/aida-public/AB6AXuAqNJ0rwZpgCbnUzsgji2X91HTqG4H_u1BwMmSs561EYFrHex1ym7LpqcZ3wEpxU0TT_JNgn03HvO8ZGQf3UNBbQVfGIFPkg6RW9zpqGku5b8-RziJGu4R0LCpgRsXug4tTigmYdm1NimbV-0UfxZKZnUNQzjeFstF5EGgw2Pqqf88K7fZTapxQwrzH1esQADuYs3ImjLSuaOo1gSsTpkPzX9Z0Sov5shgfbnBzP_DJjyoidHSkLJUZ',
-  operatorAvatar: 'https://lh3.googleusercontent.com/aida-public/AB6AXuBxtE5sLGTZZdAwrR9j7CPJvU9m1q0K0INHxMX5d2_FSP9vJF-HZoEYeiFhl_ydTY8eimu19h7vAvVKC0VW7XNxFlZZXZ7FhxgFTTOgRaEHoJGV6w7p_xU835XGuI9iX8RGxyg-u-3Or_onusMRJLGMSyoDToPqKY0pP4wh-vingRo33sB_M1obapNk9XxKNR1fYCXc_qDS-bm9dW7JhNEhqKl2Q6quW92kK_j0J443sfAgBOQXlW4o',
-  engineAvatar: 'https://lh3.googleusercontent.com/aida-public/AB6AXuDxZLIGhWyUUE6IG3QzpzYG8JFBxPCHyx8iQlKfU3kVYApyB4VZgNKqInUFxGWQVwCY_YFhd1BKcNYl7ihhCx41eoH3fT4smIuH23mkYsW_HlGB3joGV5KwMj6JRa6M78kNV5-Yx69KSoOQDuw4g-Sr7g5BmFpX7gnoUjhUh32aALA9yhE56PG470YowYqDX_-4gW-GD8rBYqpGXQi7-ZzP5soEpBplK4G2LIU6qslPox6yH4EWKDfo',
-  badgeAvatar: 'https://lh3.googleusercontent.com/aida-public/AB6AXuA5mhAlAicTWGw9LAH8wEGODOtygnPKwhg_a7X95Djp4XpRtPG86jOGoYOvDtfiLsHlSP_KVCkR_w8yUwGkk7k7BtG2J7UPxFZ3O1OmcCpzj8aJSslF0yj558cVEZ7W-6dGojfoQGgyUKUMoT-TAaTqgmbxUFnU0BfPM52-ssAprInBHB-OlQf6TiC2RSzFKYhMUlVfHDD4uDGLyOORz5YQWg1vevPZ1BWHrP7MCFgjF4gZJOmiFI7N',
-  circuitCore: 'https://lh3.googleusercontent.com/aida-public/AB6AXuAbqmyOWchjbQN9mLnWGJxOTGgMdyl1DimPM3qPjUD3Hf6Ea6C1tJmEoLMRWl4PeUleOJowwjVS4nS3jtCVl4cuRHcNdF5auAoN8wM2_Q0VydDTlSzKm8QjctufRyzBlejx9G46nH5sJAiBWyshQf_LTFsROPfVsELSTCVvHON34S1Y7HQ01bl9QHjU0ssPVnysr4uYkASZ9RkKKEOUFAdscVLRmhhhTYo8S1-DRETd1VsVBS4tJoLV'
-};
 
 export const INITIAL_CONSUMPTION_DATA: ModelConsumptionPoint[] = [
   { timeLabel: '06:00', gpt5: 12, gemini: 45, claude: 8 },
@@ -359,87 +354,6 @@ export const INITIAL_DAEMON_LOADS: DaemonLoadInfo[] = [
     loadPercent: 20,
     activeThreads: 1,
     memoryUsage: '115MB',
-  },
-];
-
-export const AVAILABLE_AGENTS: WorkflowAgent[] = [
-  {
-    id: 'agent-codex-planner',
-    name: 'Codex 5.6 Architect',
-    code: 'CX',
-    model: 'GPT-5.6 Terra',
-    avatarIcon: 'architecture',
-    role: 'planning',
-    color: '#a855f7',
-    temperature: 0.1,
-    systemPrompt: 'Deconstruct complex software product requirements into high-fidelity technical specifications, dependency trees, schema models, and atomic implementation milestones.',
-    status: 'idle',
-    metrics: { avgLatency: '820ms', tokenBurn: '12.4k/task', successRate: '99.4%' },
-  },
-  {
-    id: 'agent-antigravity-reviewer',
-    name: 'Antigravity Reviewer',
-    code: 'AG',
-    model: 'Gemini 3.7 Flash',
-    avatarIcon: 'verified_user',
-    role: 'reviewing',
-    color: '#06b6d4',
-    temperature: 0.0,
-    systemPrompt: 'Perform AST security audits, detect race conditions, verify OWASP compliance, and inspect complete 1M+ token repo diffs before merge.',
-    status: 'idle',
-    metrics: { avgLatency: '510ms', tokenBurn: '8.6k/task', successRate: '99.9%' },
-  },
-  {
-    id: 'agent-opencode-builder',
-    name: 'OpenCode Specialist',
-    code: 'OC',
-    model: 'OpenCode DeepSeek R1',
-    avatarIcon: 'terminal',
-    role: 'building',
-    color: '#10b981',
-    temperature: 0.2,
-    systemPrompt: 'Execute algorithmic code synthesis, refactor legacy modules, write integration glue, and build full-stack scaffolding.',
-    status: 'idle',
-    metrics: { avgLatency: '380ms', tokenBurn: '19.5k/task', successRate: '97.8%' },
-  },
-  {
-    id: 'agent-claude-builder',
-    name: 'Claude Code Builder',
-    code: 'CL',
-    model: 'Claude 3.7 Sonnet',
-    avatarIcon: 'code',
-    role: 'building',
-    color: '#f97316',
-    temperature: 0.2,
-    systemPrompt: 'Generate idiomatic, type-safe, optimized production code with comprehensive unit test coverage and zero runtime side-effects.',
-    status: 'idle',
-    metrics: { avgLatency: '460ms', tokenBurn: '28.2k/task', successRate: '99.1%' },
-  },
-  {
-    id: 'agent-benchmark-qa',
-    name: 'E2E Matrix QA',
-    code: 'QA',
-    model: 'Gemini 3.7 Flash Test',
-    avatarIcon: 'troubleshoot',
-    role: 'qa',
-    color: '#38bdf8',
-    temperature: 0.1,
-    systemPrompt: 'Generate end-to-end user journeys, mock network failure conditions, verify edge-case inputs, and run automated regression sweeps.',
-    status: 'idle',
-    metrics: { avgLatency: '320ms', tokenBurn: '9.2k/task', successRate: '99.2%' },
-  },
-  {
-    id: 'agent-cloud-deployer',
-    name: 'Container Daemon Deployer',
-    code: 'DP',
-    model: 'Cloud Automation Daemon',
-    avatarIcon: 'rocket_launch',
-    role: 'deployment',
-    color: '#f59e0b',
-    temperature: 0.0,
-    systemPrompt: 'Compile production binaries, verify bundle hashes, push container artifacts, and initiate zero-downtime blue/green rolling deployments.',
-    status: 'idle',
-    metrics: { avgLatency: '290ms', tokenBurn: '3.1k/task', successRate: '100%' },
   },
 ];
 

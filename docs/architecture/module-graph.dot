@@ -1,0 +1,151 @@
+// second-brain module dependency graph — 2026-11-12
+// Source: read-only inventory of brain/ (35 files, 13,809 LOC) + mcp/ + tools/.
+// Edges to const and errors omitted (imported by nearly every module).
+// Solid = import-time edge; dashed = function-local lazy import;
+// red = participates in an import cycle (all cycles broken by lazy imports).
+// Regenerate: re-run the inventory (grep import statements per module) and
+// update edges; no renderer required — Qoder Canvas previews DOT natively.
+digraph module_graph {
+  rankdir=TB;
+  fontname="Helvetica";
+  node [shape=box, style="rounded,filled", fillcolor="#f5f5f5", fontname="Helvetica", fontsize=10];
+  edge [color="#555555", arrowsize=0.7];
+  labelloc="t";
+  label="second-brain module graph (2026-11-12) — red = cycle edge, dashed = lazy import";
+
+  subgraph cluster_surfaces {
+    label="Entry surfaces"; style="rounded"; color="#8888aa";
+    engine_py [label="engine.py\n353 LOC legacy shim"];
+    server_py [label="server.py\n20 LOC shim"];
+    mcp_stdio [label="mcp/brain_mcp.py\n426 LOC, 38 tools\nwraps cli.cmd_* under global lock"];
+    mcp_shim [label="mcp/brain_mcp_http.py\n525 LOC, 18/38 mapped\n(commit 884ad29)"];
+    witness [label="tools/brain-witness.py\n543 LOC, ZERO brain imports\nprivileged, own sign/_seal", fillcolor="#ffe9e9"];
+  }
+
+  subgraph cluster_interface {
+    label="Interface layer"; style="rounded"; color="#88aa88";
+    cli [label="cli.py\n2429 LOC — argparse + trust logic\n(seat guard :54-69, sender check :620)", fillcolor="#fff3cd"];
+    http [label="http.py\n1056 LOC — REST + actor/lock rules"];
+    tui [label="tui.py"];
+    daemon [label="daemon.py"];
+  }
+
+  subgraph cluster_domain {
+    label="Domain"; style="rounded"; color="#aa8888";
+    board [label="board.py 747\nspecs, kanban, router"];
+    coordination [label="coordination.py 609\nsessions, leases, scratchpad"];
+    knowledge [label="knowledge.py 581\nclaim lifecycle"];
+    deliberation [label="deliberation.py 472"];
+    debate_loop [label="debate_loop.py 456"];
+    dispatch [label="dispatch.py 446"];
+    evidence [label="evidence.py 391\nreceipts (INV-002)"];
+    squad [label="squad.py 384"];
+    goals [label="goals.py"];
+    messaging [label="messaging.py"];
+    seats [label="seats.py"];
+    topology [label="topology.py"];
+    l0 [label="l0.py"];
+    maintenance [label="maintenance.py"];
+    telemetry [label="telemetry.py"];
+  }
+
+  subgraph cluster_support {
+    label="Trust / agent support"; style="rounded"; color="#aaaa66";
+    agents [label="agents.py 901\ndiscovery/self-config"];
+    models [label="models.py\nstatic table, not discovery"];
+    attest [label="attest.py\nbootstrap vs installed"];
+    grants [label="grants.py"];
+    invariants [label="invariants.py"];
+  }
+
+  subgraph cluster_kernel {
+    label="Kernel (hottest import targets)"; style="rounded"; color="#666666";
+    paths [label="paths.py 564\n26 importers — vault resolution,\natomic writes, advisory lock", fillcolor="#ddeeff"];
+    workspaces [label="workspaces.py 579\n23 importers"];
+    store [label="store.py 360"];
+    index [label="index.py"];
+    events [label="events.py"];
+    frontmatter [label="frontmatter.py"];
+    vcs [label="vcs.py"];
+    const [label="const.py\n(edges omitted)"];
+    errors [label="errors.py\n(edges omitted)"];
+  }
+
+  // surfaces
+  engine_py -> cli;
+  server_py -> http;
+  mcp_stdio -> cli [label="cmd_* wrappers"];
+  mcp_shim -> http [label="HTTP :8000 (no import)", style=dashed, color="#3366cc"];
+
+  // cli (imports 31 modules)
+  cli -> {agents attest board coordination daemon deliberation dispatch events evidence frontmatter grants goals index knowledge l0 maintenance messaging seats squad store telemetry topology tui vcs workspaces paths};
+  cli -> {invariants models http} [style=dashed];
+
+  // http
+  http -> {agents board coordination daemon deliberation dispatch events goals knowledge l0 maintenance messaging seats squad store workspaces paths};
+  http -> vcs [style=dashed];
+
+  // domain
+  board -> {events index store workspaces paths};
+  board -> {grants deliberation evidence squad telemetry} [style=dashed];
+  coordination -> {board events index store workspaces paths};
+  coordination -> {vcs topology messaging} [style=dashed];
+  dispatch -> {board coordination store workspaces paths agents};
+  dispatch -> {models topology evidence} [style=dashed];
+  evidence -> {attest board events store vcs workspaces paths};
+  evidence -> coordination [style=dashed];
+  knowledge -> {events index l0 store vcs workspaces paths};
+  maintenance -> {coordination index knowledge l0 store vcs workspaces paths};
+  squad -> {board coordination events store workspaces paths};
+  squad -> agents [style=dashed];
+  goals -> {board coordination events store workspaces paths};
+  deliberation -> {board events store telemetry workspaces paths};
+  messaging -> {attest board events topology workspaces frontmatter paths};
+  topology -> {store workspaces paths};
+  topology -> {attest events} [style=dashed];
+  l0 -> {board coordination dispatch store workspaces paths};
+  seats -> {board coordination messaging store topology workspaces};
+  tui -> {board coordination knowledge squad workspaces paths};
+  telemetry -> {board events evidence store workspaces};
+  debate_loop -> {agents coordination board} [style=dashed];
+
+  // kernel + support
+  store -> {frontmatter index workspaces paths};
+  daemon -> {board coordination dispatch workspaces paths};
+  daemon -> squad [style=dashed];
+  events -> {workspaces paths};
+  grants -> {attest paths};
+  grants -> events [style=dashed];
+  index -> {workspaces paths};
+  index -> store [style=dashed];
+  workspaces -> paths;
+  workspaces -> agents [style=dashed];
+  paths -> {workspaces grants} [style=dashed];
+  agents -> {workspaces paths};
+  models -> board;
+  attest -> paths;
+  frontmatter -> paths;
+  vcs -> paths;
+  invariants -> paths;
+
+  // cycle edges (red) — all broken by lazy imports, none at import time
+  edge [color="#cc2222", penwidth=1.6];
+  store -> index [style=dashed];
+  index -> store [style=dashed];
+  paths -> workspaces [style=dashed];
+  workspaces -> paths;
+  workspaces -> agents [style=dashed];
+  agents -> workspaces;
+  paths -> grants [style=dashed];
+  grants -> paths;
+  board -> evidence [style=dashed];
+  evidence -> board;
+  board -> deliberation [style=dashed];
+  deliberation -> board;
+  board -> telemetry [style=dashed];
+  telemetry -> board;
+  board -> squad [style=dashed];
+  squad -> board;
+  coordination -> board;
+  evidence -> coordination [style=dashed];
+}

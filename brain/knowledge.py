@@ -13,6 +13,7 @@ Design decisions worth knowing:
   recall includes. That is how a fact learned in JARVIS stays useful in TITAN.
 """
 
+import os
 import re
 
 from . import const, events, index, l0, store, vcs, workspaces as ws_mod
@@ -90,11 +91,9 @@ def add(text: str, workspace: str = "", status: str = "active", confidence: floa
         else:
             dep_files = []
 
-    # Auto-detect verified_commit if not supplied
-    if not verified_commit:
-        ws_info = ws_mod.entry(slug)
-        repo_dir = cwd or (ws_info.get("path") if ws_info else None) or str(VAULT)
-        verified_commit = vcs.head_commit(repo_dir) or vcs.head_commit() or ""
+    # verified_commit is set only by an explicit caller attestation here. A claim
+    # auto-stamped with HEAD at write time is a false provenance anchor: HEAD cannot
+    # contain the claim that is being written. Unstamped claims say so in the body.
 
     fm = {
         "id": record_id,
@@ -116,8 +115,8 @@ def add(text: str, workspace: str = "", status: str = "active", confidence: floa
     body.append(f"**Evidence:** {evidence.strip() or _clean(source) or '(none attached)'}")
     if dep_files:
         body.append(f"**Depends on:** {', '.join(dep_files)}")
-    if verified_commit:
-        body.append(f"**Verified commit:** `{verified_commit}`")
+    body += ["**Verified commit:** " + (f"`{verified_commit}`" if verified_commit
+                                        else "uncommitted")]
     related = _related_ids(tag_list, exclusive=record_id)
     if related:
         body += ["", "**Related:** " + " ".join(f"[[{r}]]" for r in related)]
@@ -128,7 +127,7 @@ def add(text: str, workspace: str = "", status: str = "active", confidence: floa
                 payload={"id": record_id, "claim": text, "confidence": confidence,
                          "maturity": maturity,
                          "verified_commit": verified_commit, "depends_on": dep_files})
-    return {"id": record_id, "workspace": slug, "path": str(path),
+    return {"id": record_id, "workspace": slug, "path": str(path).replace(os.sep, "/"),
             "maturity": maturity,
             "verified_commit": verified_commit, "depends_on": dep_files}
 
@@ -156,15 +155,13 @@ def revalidate(record_id: str, note: str = "", workspace: str = "", verified_com
         raise NotFound(f"claim {record_id} not found")
     slug, record = found
 
-    ws_info = ws_mod.entry(slug)
-    repo_path = cwd or (ws_info.get("path") if ws_info else None) or str(VAULT)
-    new_commit = verified_commit or vcs.head_commit(repo_path) or vcs.head_commit()
-
     stamp_now = now()
     record["fm"]["status"] = "active"
     record["fm"]["reviewed_at"] = stamp_now
-    if new_commit:
-        record["fm"]["verified_commit"] = new_commit
+    # A commit stamp here is an explicit attestation: HEAD at revalidation time is as false
+    # a provenance anchor as HEAD at creation time when the record itself is uncommitted.
+    new_commit = verified_commit or record["fm"].get("verified_commit") or ""
+    record["fm"]["verified_commit"] = new_commit
 
     old_maturity = record["fm"].get("maturity") or const.DEFAULT_CLAIM_MATURITY
     new_maturity = old_maturity

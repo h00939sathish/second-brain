@@ -89,6 +89,74 @@ class TestSquad(unittest.TestCase):
         self.assertIn("alpha-pod", out)
         self.assertIn("agy", out)
 
+    def test_agent_availability_reports_idle_and_busy(self):
+        from brain import coordination
+        avail = squad.agent_availability(self.slug)
+        self.assertTrue(avail["opencode"]["is_available"])
+        self.assertEqual("idle", avail["opencode"]["state"])
+
+        # Start a session for opencode
+        s = coordination.start(agent="opencode", workspace=self.slug, task="Refactor auth")
+        avail2 = squad.agent_availability(self.slug)
+        self.assertFalse(avail2["opencode"]["is_available"])
+        self.assertIn("busy", avail2["opencode"]["state"])
+        self.assertEqual(1, avail2["opencode"]["active_session_count"])
+        # claude is still idle
+        self.assertTrue(avail2["claude"]["is_available"])
+        self.assertEqual("idle", avail2["claude"]["state"])
+
+    def test_decide_roles_elects_available_agents_when_assignee_is_busy(self):
+        from brain import coordination
+        squad.save_squad({
+            "name": "test-team",
+            "roles": {"lead": "claude", "builder": "opencode", "reviewer": "agy", "qa": "crush"}
+        }, self.slug)
+        # opencode is busy
+        coordination.start(agent="opencode", workspace=self.slug, task="Auditing core")
+        res = squad.decide_roles(self.slug)
+        # Builder should NOT be opencode since opencode is busy
+        self.assertNotEqual("opencode", res["roles"]["builder"])
+        self.assertIn(res["roles"]["builder"], ["claude", "crush", "freebuff", "codex", "gemini", "agy"])
+        self.assertIn("opencode", res["reasons"]["builder"])
+
+    def test_claim_role_updates_and_emits_event(self):
+        res = squad.claim_role("builder", "crush", workspace=self.slug, reason="stepping in")
+        self.assertEqual("crush", res["roles"]["builder"])
+        self.assertEqual("crush", squad.get_agent("builder", self.slug))
+
+    def test_route_stage_auto_balances_when_agent_busy(self):
+        from brain import coordination
+        squad.save_squad({
+            "name": "busy-team",
+            "roles": {"lead": "codex", "builder": "opencode", "reviewer": "agy", "qa": "claude"}
+        }, self.slug)
+        # Initially opencode is idle
+        self.assertEqual("opencode", squad.route_stage("ready", self.slug))
+        # opencode becomes busy
+        coordination.start(agent="opencode", workspace=self.slug, task="Heavy task")
+        routed = squad.route_stage("ready", self.slug)
+        self.assertNotEqual("opencode", routed)
+
+    def test_cli_role_commands(self):
+        # 1. role show
+        code, out, err = h.run("role", "-w", self.slug, expect=0)
+        self.assertIn("Agents available right now", out)
+        self.assertIn("Seat", out)
+        self.assertIn("Role", out)
+
+        # 2. role claim
+        code, out, err = h.run("role", "claim", "builder", "--agent", "claude", "--reason", "taking over", "-w", self.slug, expect=0)
+        self.assertIn("claimed role 'builder'", out)
+
+        # 3. role auto
+        code, out, err = h.run("role", "auto", "-w", self.slug, expect=0)
+        self.assertIn("Autonomous role decision", out)
+
+        # 4. seat table format
+        code, out, err = h.run("seat", "-w", self.slug, expect=0)
+        self.assertIn("SEATS in", out)
+        self.assertIn("Current state", out)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1,0 +1,64 @@
+// second-brain trust & evidence boundary on Windows (nt) — 2026-11-12
+// Current state, not target state. Dashed = not yet built/installed.
+// Red = the bootstrap forgeability gap. Evidence: brain/attest.py,
+// brain/evidence.py:230-299, brain/http.py, live probe 2026-11-12.
+digraph trust_boundary {
+  rankdir=TB;
+  fontname="Helvetica";
+  node [shape=box, style="rounded,filled", fillcolor="#f5f5f5", fontname="Helvetica", fontsize=10];
+  edge [arrowsize=0.8];
+  labelloc="t";
+  label="Trust & evidence flow on nt (2026-11-12) — dashed = unbuilt, red = forgeable in bootstrap";
+
+  subgraph cluster_seats {
+    label="Agent seats (all same Windows account)"; style="rounded";
+    qoder [label="qoder\norchestrator/reviewer"];
+    opencode [label="opencode\nbuilder"];
+    agy [label="agy\nbuilder"];
+    blocked [label="codex / claude\nquota + config blocked\n(human fixes pending)", fillcolor="#eeeeee"];
+  }
+
+  cli [label="engine.py CLI\nseat = $BRAIN_AGENT assertion\nfail-closed dispatch ownership"];
+  http [label="brain.http :8000\nbearer token (.trust/http-token)\nactor = token seat today;\nbody-agent preference in round 2", fillcolor="#fff3cd"];
+  mcp_old [label="mcp/brain_mcp.py (stdio)\nSTILL in Qoder settings.json\n-32603 failures, root cause undiagnosed"];
+  mcp_shim [label="mcp/brain_mcp_http.py\n18/38 mapped, 20 honest MAPPING GAPs\nrepoint on hold until round 2"];
+
+  lock [label="vault .lock (msvcrt)\nCLI timeout 15s / HTTP POST 0.25s\nno holder metadata yet (audit F stale)"];
+  records [label="vault records\nsessions, leases, cards, claims, events"];
+  runtest [label="brain test -> evidence.run_test\nwitness_available() = false on nt"];
+  bootstrap [label="bootstrap path\nsubprocess + attest.seal_to_file", fillcolor="#ffe9e9"];
+  key [label=".trust/attest.key\nAGENT-READABLE in bootstrap\nany seat can mint signatures", fillcolor="#ffcccc"];
+  witness [label="W2 witness service\nNOT INSTALLED (build in flight)\nnamed pipe \\\\.\\pipe\\brain-witness\nkey DACL: service account + SYSTEM", style="rounded,filled,dashed", fillcolor="#eef7ee"];
+  anchor [label="C:\\ProgramData\\second-brain\\attest.fpr\nABSENT — install is a human,\nelevated action", style="rounded,filled,dashed", fillcolor="#ffe9e9"];
+  receipt [label="receipt rcpt_*\nexit code + transcript + attestation\nbootstrap: signed but forgeable"];
+  donegate [label="done gate\nrefuses card->done without finished\nsession + tests/handoff"];
+  pins [label="topology pins\nUNPINNED (W3 blocked on W2)\ndelegates_to edges advisory only", style="rounded,filled,dashed"];
+
+  qoder -> cli; opencode -> cli; agy -> cli;
+  qoder -> http [style=dashed, label="after repoint"];
+  opencode -> http [style=dashed];
+  agy -> http [style=dashed];
+  mcp_old -> cli [label="cmd_* + global lock"];
+  mcp_shim -> http [label="REST, seat in body"];
+
+  cli -> lock;
+  http -> lock [label="503 when contended\n(OBSERVED LIVE 2026-11-12)"];
+  lock -> records;
+  cli -> runtest;
+  runtest -> bootstrap [label="today"];
+  runtest -> witness [style=dashed, label="W2 supplies exec-and-seal"];
+  bootstrap -> key [label="signs with", color="#cc2222"];
+  key -> bootstrap [label="readable by every seat\n=> receipts forgeable", color="#cc2222", style=dotted, dir=back];
+  witness -> anchor [style=dashed, label="install writes root-owned anchor"];
+  bootstrap -> receipt;
+  witness -> receipt [style=dashed];
+  receipt -> donegate;
+  donegate -> records [label="card -> done"];
+  witness -> pins [style=dashed, label="signs topology pins"];
+  pins -> records [style=dashed];
+
+  note1 [shape=note, fillcolor="#ffffcc", label="LIVE EVIDENCE 2026-11-12:\nprobe brain_post via shim landed as\n[operator] = serve token seat, not caller\n(ctx-20261112-d72817)"];
+  note2 [shape=note, fillcolor="#ffffcc", label="LIVE EVIDENCE 2026-11-12:\nHTTP 503 '.lock within 0.25s' under\n3-builder contention; CLI 15s waits\nalso starved (~95s of failures)"];
+  http -> note1 [style=invis];
+  lock -> note2 [style=invis];
+}

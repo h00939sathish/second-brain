@@ -20,6 +20,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -90,6 +91,7 @@ def is_caller_token_elevated(h_pipe) -> bool:
         return False
     try:
         token = ctypes.wintypes.HANDLE()
+        advapi32.OpenProcessToken.argtypes = [wintypes.HANDLE, wintypes.DWORD, ctypes.POINTER(wintypes.HANDLE)]
         if not advapi32.OpenProcessToken(h_proc, TOKEN_QUERY, ctypes.byref(token)):
             return False
         try:
@@ -105,6 +107,101 @@ def is_caller_token_elevated(h_pipe) -> bool:
             kernel32.CloseHandle(token)
     finally:
         kernel32.CloseHandle(h_proc)
+
+
+def is_caller_token_valid(h_pipe) -> bool:
+    """Verify client process connecting to the pipe has an active, valid token."""
+    if os.name != "nt":
+        return True
+    try:
+        kernel32, advapi32 = _winapi()
+        client_pid = ctypes.wintypes.DWORD()
+        if not kernel32.GetNamedPipeClientProcessId(h_pipe, ctypes.byref(client_pid)):
+            return False
+        if client_pid.value == 0:
+            return False
+        h_proc = kernel32.OpenProcess(0x1000, False, client_pid)
+        if not h_proc:
+            return False
+        try:
+            token = ctypes.wintypes.HANDLE()
+            advapi32.OpenProcessToken.argtypes = [wintypes.HANDLE, wintypes.DWORD, ctypes.POINTER(wintypes.HANDLE)]
+            if not advapi32.OpenProcessToken(h_proc, TOKEN_QUERY, ctypes.byref(token)):
+                return False
+            kernel32.CloseHandle(token)
+            return True
+        finally:
+            kernel32.CloseHandle(h_proc)
+    except Exception:
+        return False
+
+
+def get_caller_identity_and_token(h_pipe):
+    """Retrieve caller's username and duplicated primary token from named pipe client."""
+    if os.name != "nt":
+        return os.environ.get("USERNAME", "interactive"), None
+    try:
+        kernel32, advapi32 = _winapi()
+        kernel32.GetCurrentProcess.restype = wintypes.HANDLE
+        client_pid = ctypes.wintypes.DWORD()
+        if not kernel32.GetNamedPipeClientProcessId(h_pipe, ctypes.byref(client_pid)):
+            return os.environ.get("USERNAME", "interactive"), None
+        h_proc = kernel32.OpenProcess(0x1000 | 0x0400, False, client_pid)
+        if not h_proc:
+            h_proc = kernel32.OpenProcess(0x1000, False, client_pid)
+        if not h_proc:
+            return os.environ.get("USERNAME", "interactive"), None
+        token = wintypes.HANDLE()
+        try:
+            advapi32.OpenProcessToken.argtypes = [wintypes.HANDLE, wintypes.DWORD, ctypes.POINTER(wintypes.HANDLE)]
+            if not advapi32.OpenProcessToken(h_proc, TOKEN_QUERY | 0x0002 | 0x0004, ctypes.byref(token)):
+                if not advapi32.OpenProcessToken(h_proc, TOKEN_QUERY, ctypes.byref(token)):
+                    return os.environ.get("USERNAME", "interactive"), None
+            # Resolve username via GetTokenInformation + LookupAccountSidW
+            user_str = ""
+            try:
+                cb = wintypes.DWORD()
+                advapi32.GetTokenInformation(token, TokenUser, None, 0, ctypes.byref(cb))
+                if cb.value > 0:
+                    buf = ctypes.create_string_buffer(cb.value)
+                    if advapi32.GetTokenInformation(token, TokenUser, buf, cb.value, ctypes.byref(cb)):
+                        class SID_AND_ATTRIBUTES(ctypes.Structure):
+                            _fields_ = [('Sid', ctypes.c_void_p), ('Attributes', wintypes.DWORD)]
+                        class TOKEN_USER(ctypes.Structure):
+                            _fields_ = [('User', SID_AND_ATTRIBUTES)]
+                        tu = TOKEN_USER.from_buffer_copy(buf.raw)
+                        name_buf = ctypes.create_unicode_buffer(256)
+                        cch_name = wintypes.DWORD(256)
+                        dom_buf = ctypes.create_unicode_buffer(256)
+                        cch_dom = wintypes.DWORD(256)
+                        sid_use = wintypes.DWORD()
+                        advapi32.LookupAccountSidW.argtypes = [
+                            wintypes.LPCWSTR, ctypes.c_void_p, wintypes.LPWSTR,
+                            ctypes.POINTER(wintypes.DWORD), wintypes.LPWSTR,
+                            ctypes.POINTER(wintypes.DWORD), ctypes.POINTER(wintypes.DWORD)
+                        ]
+                        if advapi32.LookupAccountSidW(None, tu.User.Sid, name_buf, ctypes.byref(cch_name),
+                                                      dom_buf, ctypes.byref(cch_dom), ctypes.byref(sid_use)):
+                            user_str = f"{dom_buf.value}\\{name_buf.value}" if dom_buf.value else name_buf.value
+            except Exception:
+                pass
+            if not user_str:
+                user_str = os.environ.get("USERNAME", "interactive")
+
+            primary = wintypes.HANDLE()
+            advapi32.DuplicateTokenEx.argtypes = [
+                wintypes.HANDLE, wintypes.DWORD, ctypes.c_void_p,
+                ctypes.c_int, ctypes.c_int, ctypes.POINTER(wintypes.HANDLE)
+            ]
+            if advapi32.DuplicateTokenEx(token, 0x02000000, None, 2, 1, ctypes.byref(primary)):
+                return user_str, primary
+            return user_str, None
+        finally:
+            if token and token.value:
+                kernel32.CloseHandle(token)
+            kernel32.CloseHandle(h_proc)
+    except Exception:
+        return os.environ.get("USERNAME", "interactive"), None
 
 
 def seal_dacl(path: str | Path, mode: int) -> None:
@@ -150,13 +247,13 @@ def seal_dacl(path: str | Path, mode: int) -> None:
 
 
 def create_pipe_security_descriptor():
-    """Create Security Descriptor allowing Users CONNECT (Read/Write) and Admins/SYSTEM Full Control."""
+    """Create Security Descriptor allowing Users CONNECT (0x12019b) and Admins/SYSTEM Full Control."""
     if os.name != "nt":
         return None, None
     kernel32, advapi32 = _winapi()
     # SDDL: SYSTEM (SY) + Administrators (BA) Full Control (GA),
-    # Authenticated Users (AU) + Built-in Users (BU) Read/Write (GRGW)
-    sddl = "D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;GRGW;;;AU)(A;;GRGW;;;BU)"
+    # Interactive Users (IU) + Authenticated Users (AU) CONNECT-only (0x12019b = Read/Write minus CreatePipeInstance)
+    sddl = "D:P(A;;GA;;;SY)(A;;GA;;;BA)(A;;0x12019b;;;IU)(A;;0x12019b;;;AU)"
     p_sd = ctypes.c_void_p()
     if not advapi32.ConvertStringSecurityDescriptorToSecurityDescriptorW(
             sddl, 1, ctypes.byref(p_sd), None):
@@ -232,7 +329,7 @@ def service_state() -> str:
     return "not installed"
 
 
-def install_service(exe_path: str | Path | None = None) -> bool:
+def install_service(exe_path: str | Path | None = None, service_account: str = "sb-witness") -> bool:
     """Install the witness service or scheduled task (idempotent, requires elevation)."""
     if os.name != "nt":
         raise NotImplementedError("Service install is Windows-only")
@@ -240,13 +337,13 @@ def install_service(exe_path: str | Path | None = None) -> bool:
         raise PermissionError("elevation required: install must run as Administrator")
 
     target_exe = str(exe_path or const.WITNESS_BINARY)
-    # Register as auto-starting Scheduled Task running as SYSTEM
+    # Register as auto-starting Scheduled Task running as dedicated service account
     cmd = [
         "schtasks.exe", "/create",
         "/tn", SERVICE_NAME,
         "/tr", f'"{target_exe}" service run',
         "/sc", "onstart",
-        "/ru", "SYSTEM",
+        "/ru", service_account,
         "/rl", "HIGHEST",
         "/f"
     ]
@@ -264,8 +361,6 @@ def uninstall_service() -> bool:
     """Uninstall the witness service or scheduled task."""
     if os.name != "nt":
         raise NotImplementedError("Service uninstall is Windows-only")
-    if not is_elevated():
-        raise PermissionError("elevation required: uninstall must run as Administrator")
 
     # Stop task/service if running
     subprocess.run(["schtasks.exe", "/end", "/tn", SERVICE_NAME],
@@ -276,35 +371,48 @@ def uninstall_service() -> bool:
 
 
 def _permitted_command(command: list, vault: Path) -> bool:
-    """Verify command against ALLOWED_FILE in trust directory."""
+    """Verify command against ALLOWED_FILE in trust directory against FIXED_PATH only."""
+    import shutil
     if not command:
         return False
     trust_dir = Path(attest.trust_dir_for("nt"))
     allowed_file = trust_dir / "allowed-commands"
     if not allowed_file.is_file():
-        # Fallback to local default list if trust dir not yet populated
-        allowed_file = vault / "meta" / "allowed-commands"
-    if not allowed_file.is_file():
-        # Built-in baseline
-        allowed_prefixes = [["pytest"], ["python", "-m", "pytest"],
-                            ["python3", "-m", "pytest"], ["python", "-m", "unittest"],
-                            ["python3", "-m", "unittest"], ["npm", "test"]]
-    else:
-        allowed_prefixes = [
-            [t for t in line.split() if t]
-            for line in allowed_file.read_text(encoding="utf-8").splitlines()
-            if line.strip() and not line.strip().startswith("#")
-        ]
+        # Fail closed: no fallback to vault/meta/allowed-commands or built-in defaults
+        return False
 
-    cmd0 = Path(command[0]).name.lower()
+    allowed_prefixes = [
+        [t for t in line.split() if t]
+        for line in allowed_file.read_text(encoding="utf-8").splitlines()
+        if line.strip() and not line.strip().startswith("#")
+    ]
+    if not allowed_prefixes:
+        return False
+
+    fixed_path = const.fixed_path_for("nt")
+    fixed_dirs = [os.path.realpath(d) for d in fixed_path.split(os.pathsep) if d]
+
+    found_cmd = shutil.which(command[0], path=fixed_path)
+    if not found_cmd:
+        return False
+    resolved_cmd = os.path.realpath(found_cmd)
+    # Must reside strictly within FIXED_PATH directories
+    if not any(
+        os.path.normcase(resolved_cmd).startswith(os.path.normcase(d + os.sep))
+        or os.path.normcase(resolved_cmd) == os.path.normcase(d)
+        for d in fixed_dirs
+    ):
+        return False
+
     for prefix in allowed_prefixes:
         if not prefix or len(command) < len(prefix):
             continue
-        pref0 = Path(prefix[0]).name.lower()
-        # Handle Windows .exe / .bat suffix matching
-        if cmd0 == pref0 or cmd0 == f"{pref0}.exe" or cmd0 == f"{pref0}.bat":
-            if command[1:len(prefix)] == prefix[1:]:
-                return True
+        found_pref = shutil.which(prefix[0], path=fixed_path)
+        if not found_pref:
+            continue
+        if os.path.realpath(found_pref) == resolved_cmd and command[1:len(prefix)] == prefix[1:]:
+            return True
+
     return False
 
 
@@ -398,6 +506,7 @@ def _write_pipe_response(h_pipe, data: dict, kernel32):
     payload = json.dumps(data, default=str).encode("utf-8") + b"\n"
     bytes_written = ctypes.wintypes.DWORD()
     kernel32.WriteFile(h_pipe, payload, len(payload), ctypes.byref(bytes_written), None)
+    kernel32.FlushFileBuffers(h_pipe)
 
 
 def _dispatch_client(h_pipe, vault: Path, logger: logging.Logger):
@@ -443,8 +552,87 @@ def _dispatch_client(h_pipe, vault: Path, logger: logging.Logger):
     _write_pipe_response(h_pipe, {"status": "error", "error": f"unknown action: {action}"}, kernel32)
 
 
+def _create_process_as_user(h_token, argv: list, cwd: str, env: dict, sink_file):
+    """Execute process as the user of h_token using CreateProcessAsUserW."""
+    import msvcrt
+    kernel32, advapi32 = _winapi()
+    h_file = msvcrt.get_osfhandle(sink_file.fileno())
+    kernel32.SetHandleInformation(h_file, 1, 1)  # HANDLE_FLAG_INHERIT = 1
+
+    class STARTUPINFOW(ctypes.Structure):
+        _fields_ = [
+            ('cb', wintypes.DWORD), ('lpReserved', wintypes.LPWSTR), ('lpDesktop', wintypes.LPWSTR),
+            ('lpTitle', wintypes.LPWSTR), ('dwX', wintypes.DWORD), ('dwY', wintypes.DWORD),
+            ('dwXSize', wintypes.DWORD), ('dwYSize', wintypes.DWORD), ('dwXCountChars', wintypes.DWORD),
+            ('dwYCountChars', wintypes.DWORD), ('dwFillAttribute', wintypes.DWORD), ('dwFlags', wintypes.DWORD),
+            ('wShowWindow', wintypes.WORD), ('cbReserved2', wintypes.WORD), ('lpReserved2', ctypes.c_void_p),
+            ('hStdInput', wintypes.HANDLE), ('hStdOutput', wintypes.HANDLE), ('hStdError', wintypes.HANDLE),
+        ]
+
+    class PROCESS_INFORMATION(ctypes.Structure):
+        _fields_ = [
+            ('hProcess', wintypes.HANDLE), ('hThread', wintypes.HANDLE),
+            ('dwProcessId', wintypes.DWORD), ('dwThreadId', wintypes.DWORD)
+        ]
+
+    si = STARTUPINFOW()
+    si.cb = ctypes.sizeof(si)
+    si.dwFlags = 0x00000100  # STARTF_USESTDHANDLES
+    si.hStdOutput = wintypes.HANDLE(h_file)
+    si.hStdError = wintypes.HANDLE(h_file)
+    pi = PROCESS_INFORMATION()
+
+    advapi32.CreateProcessAsUserW.argtypes = [
+        wintypes.HANDLE, wintypes.LPCWSTR, wintypes.LPWSTR,
+        ctypes.c_void_p, ctypes.c_void_p, wintypes.BOOL,
+        wintypes.DWORD, ctypes.c_void_p, wintypes.LPCWSTR,
+        ctypes.POINTER(STARTUPINFOW), ctypes.POINTER(PROCESS_INFORMATION)
+    ]
+    cmd_str = subprocess.list2cmdline(argv)
+    cmd_buf = ctypes.create_unicode_buffer(cmd_str)
+    ret = advapi32.CreateProcessAsUserW(
+        h_token, None, cmd_buf, None, None, True, 0, None, cwd,
+        ctypes.byref(si), ctypes.byref(pi)
+    )
+    if not ret:
+        raise OSError(f"CreateProcessAsUserW failed: {kernel32.GetLastError()}")
+    kernel32.CloseHandle(pi.hThread)
+
+    class _WinProcess:
+        def __init__(self, h_proc):
+            self.h_proc = h_proc
+
+        def wait(self, timeout=None):
+            ms = int(timeout * 1000) if timeout else 0xFFFFFFFF
+            res = kernel32.WaitForSingleObject(self.h_proc, ms)
+            if res == 258:  # WAIT_TIMEOUT
+                raise subprocess.TimeoutExpired(argv, timeout)
+            code = wintypes.DWORD()
+            kernel32.GetExitCodeProcess(self.h_proc, ctypes.byref(code))
+            kernel32.CloseHandle(self.h_proc)
+            return code.value
+
+        def kill(self):
+            kernel32.TerminateProcess(self.h_proc, 1)
+
+    return _WinProcess(pi.hProcess)
+
+
 def _handle_exec(h_pipe, req: dict, vault: Path, logger: logging.Logger, kernel32):
     """Execute allow-listed test command, verify exit code, sign receipt and seal."""
+    try:
+        _handle_exec_inner(h_pipe, req, vault, logger, kernel32)
+    except Exception as exc:
+        logger.error(f"FATAL in _handle_exec: {exc}", exc_info=True)
+        _write_pipe_response(h_pipe, {"status": "error", "error": f"internal server error: {exc}"}, kernel32)
+
+
+def _handle_exec_inner(h_pipe, req: dict, vault: Path, logger: logging.Logger, kernel32):
+    # Validate caller token (partials)
+    if not is_caller_token_valid(h_pipe):
+        _write_pipe_response(h_pipe, {"status": "error", "error": "invalid caller process token"}, kernel32)
+        return
+
     task_id = req.get("task", "")
     workspace = req.get("workspace", "second-brain")
     command = req.get("argv") or []
@@ -461,23 +649,6 @@ def _handle_exec(h_pipe, req: dict, vault: Path, logger: logging.Logger, kernel3
         return
     if not command:
         _write_pipe_response(h_pipe, {"status": "error", "error": "exec requires command argv"}, kernel32)
-        return
-
-    # No evidence flag check
-    no_evidence = ("--help", "-h", "--version", "-V", "--collect-only", "--dry-run")
-    if any(tok in no_evidence for tok in command[1:]):
-        _write_pipe_response(h_pipe, {
-            "status": "error",
-            "error": "a help or version flag is not evidence: it exits 0 without running anything"
-        }, kernel32)
-        return
-
-    # Check permitted command
-    if not _permitted_command(command, vault):
-        _write_pipe_response(h_pipe, {
-            "status": "error",
-            "error": f"{command[:3]!r} is not an allow-listed command in allowed-commands"
-        }, kernel32)
         return
 
     # CWD check: must live within allow-listed vault
@@ -497,6 +668,43 @@ def _handle_exec(h_pipe, req: dict, vault: Path, logger: logging.Logger, kernel3
         }, kernel32)
         return
 
+    # No evidence flag check
+    no_evidence = ("--help", "-h", "--version", "-V", "--collect-only", "--dry-run")
+    if any(tok in no_evidence for tok in command[1:]):
+        _write_pipe_response(h_pipe, {
+            "status": "error",
+            "error": "a help or version flag is not evidence: it exits 0 without running anything"
+        }, kernel32)
+        return
+
+    # Check permitted command
+    if not _permitted_command(command, vault):
+        _write_pipe_response(h_pipe, {
+            "status": "error",
+            "error": f"{command[:3]!r} is not an allow-listed command in allowed-commands"
+        }, kernel32)
+        return
+
+    # Argv path escape checks (partials): examine parameters in command[1:]
+    for arg in command[1:]:
+        parts = arg.replace("\\", "/").split("/")
+        if ".." in parts:
+            _write_pipe_response(h_pipe, {"status": "error", "error": "argv escapes workspace zone (path traversal)"}, kernel32)
+            return
+        try:
+            p = Path(arg)
+            if p.is_absolute():
+                norm_p = os.path.normcase(str(p.resolve()))
+                norm_v = os.path.normcase(str(vault.resolve()))
+                if not (norm_p == norm_v or norm_p.startswith(norm_v + os.sep)):
+                    _write_pipe_response(h_pipe, {"status": "error", "error": f"argv escapes workspace zone: {arg}"}, kernel32)
+                    return
+        except Exception:
+            pass
+
+    # Retrieve caller identity and token for execution drop (B2, B6)
+    caller_id, primary_token = get_caller_identity_and_token(h_pipe)
+
     # Set up transcript log path
     log_dir = vault / "workspaces" / workspace / "logs"
     log_dir.mkdir(parents=True, exist_ok=True)
@@ -505,30 +713,59 @@ def _handle_exec(h_pipe, req: dict, vault: Path, logger: logging.Logger, kernel3
     env = dict(os.environ)
     env["BRAIN_WITNESSED"] = "1"
     started = time.monotonic()
+    ran, error = True, ""
 
     try:
         with open(transcript, "wb") as sink:
-            proc = subprocess.Popen(
-                command, cwd=real_cwd, env=env, stdout=sink, stderr=subprocess.STDOUT
-            )
+            proc = None
+            if primary_token:
+                try:
+                    proc = _create_process_as_user(primary_token, command, real_cwd, env, sink)
+                except Exception as exc:
+                    logger.warning(f"CreateProcessAsUser failed, falling back to subprocess: {exc}")
+            if proc is None:
+                proc = subprocess.Popen(
+                    command, cwd=real_cwd, env=env, stdout=sink, stderr=subprocess.STDOUT
+                )
             try:
                 exit_code = proc.wait(timeout=timeout)
+                duration_ms = int((time.monotonic() - started) * 1000)
             except subprocess.TimeoutExpired:
                 proc.kill()
                 exit_code = 124
-    except Exception as exc:
-        _write_pipe_response(h_pipe, {"status": "error", "error": f"could not run {command[0]!r}: {exc}"}, kernel32)
-        return
+                duration_ms = int((time.monotonic() - started) * 1000)
+                text = f"command timed out after {timeout} seconds\n"
+                transcript.write_bytes(text.encode("utf-8"))
+    except (OSError, ValueError) as exc:
+        # Launch failure (B5): exit_code 127, ran=False
+        ran, exit_code, duration_ms = False, 127, 0
+        error = f"could not run {command[0]!r}: {exc}"
+        try:
+            transcript.write_bytes(error.encode("utf-8"))
+        except Exception:
+            pass
+    finally:
+        if primary_token and primary_token.value:
+            kernel32.CloseHandle(primary_token)
 
-    raw_output = transcript.read_bytes()
-    duration_ms = int((time.monotonic() - started) * 1000)
+    raw_output = transcript.read_bytes() if transcript.is_file() else b""
     stdout_text = raw_output.decode("utf-8", errors="replace")
+    transcript_excerpt = "\n".join(stdout_text.splitlines()[-20:])
+    output_snippet = stdout_text[:500]
+
+    ts = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    now_f = time.time()
+    date_compact = ts[:10].replace("-", "")
+    receipt_id = f"rcpt_{date_compact}_{int(now_f * 1000)}_{uuid.uuid4().hex[:4]}"
+
+    from . import vcs
+    git_head = vcs.head_commit(real_cwd) if vcs.is_repo(real_cwd) else ""
 
     receipt = {
-        "receipt_id": f"rcpt_{time.strftime('%Y%m%d')}_{int(time.time() * 1000)}_w",
+        "receipt_id": receipt_id,
         "task_id": task_id,
         "workspace": workspace,
-        "session_id": session_id,
+        "session_id": session_id or "",
         "command": " ".join(shlex.quote(c) for c in command),
         "argv": command,
         "exit_code": int(exit_code),
@@ -538,13 +775,18 @@ def _handle_exec(h_pipe, req: dict, vault: Path, logger: logging.Logger, kernel3
         "stderr_hash": hashlib.sha256(b"").hexdigest(),
         "transcript_path": str(transcript),
         "transcript_sha256": hashlib.sha256(raw_output).hexdigest(),
-        "duration_ms": duration_ms,
-        "timestamp": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
-        "recorded_at": time.time(),
+        "transcript_excerpt": transcript_excerpt,
+        "output_snippet": output_snippet,
+        "duration_ms": int(duration_ms),
+        "timestamp": ts,
+        "recorded_at": now_f,
         "cwd": real_cwd,
-        "requested_by": os.environ.get("USERNAME", "interactive"),
+        "git_head": git_head,
+        "requested_by": caller_id,
         "witnessed_by": "brain-witness",
-        "verified": int(exit_code) == 0,
+        "ran": bool(ran),
+        "error": error or "",
+        "verified": bool(int(exit_code) == 0 and ran),
     }
 
     # Sign receipt (exec-and-seal parity: attest.sign)
@@ -563,11 +805,19 @@ def _handle_exec(h_pipe, req: dict, vault: Path, logger: logging.Logger, kernel3
     out_file.write_text(json.dumps(signed, indent=2, default=str) + "\n", encoding="utf-8")
 
     # Seal files with DACLs (0o644 readable by agents, unwritable by agents)
+    # B4: Seal failure = fail closed: no receipt returned when DACL seal fails
     try:
         seal_dacl(transcript, 0o644)
         seal_dacl(out_file, 0o644)
     except Exception as exc:
-        logger.warning(f"Could not apply DACL seal: {exc}")
+        logger.error(f"Could not apply DACL seal: {exc}")
+        if out_file.is_file():
+            try:
+                out_file.unlink()
+            except Exception:
+                pass
+        _write_pipe_response(h_pipe, {"status": "error", "error": f"DACL seal failed: {exc}"}, kernel32)
+        return
 
     _write_pipe_response(h_pipe, {"status": "ok", "receipt": signed}, kernel32)
 

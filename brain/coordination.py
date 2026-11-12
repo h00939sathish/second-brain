@@ -8,6 +8,7 @@ documented break-glass path.
 """
 
 import time
+from datetime import datetime
 
 from . import board, const, events, index, store, workspaces as ws_mod
 from .errors import BrainError, LeaseConflict, NotFound
@@ -348,6 +349,22 @@ def check_files(files, workspace: str = "", exclude_session: str = "") -> list:
 OPERATOR = board.OPERATOR
 
 
+def _live(session) -> bool:
+    """Does this session still hold authority?
+
+    `list_sessions(active_only=True)` filters on status alone, so a crashed agent's
+    session stayed a "holder" for weeks while its lease protected nothing. Authority
+    ends with the lease, except for the human operator and for a session that leased
+    nothing: those hold no files, but they are still open sessions for their own agent.
+    """
+    if board.resolve_agent(session["fm"].get("agent")) == OPERATOR:
+        return True
+    if not _split(session["fm"].get("files")):
+        return True
+    expires_at = parse_ts(session["fm"].get("lease_expires"))
+    return bool(expires_at) and expires_at > datetime.now(expires_at.tzinfo)
+
+
 def admit(agent: str, files=(), workspace: str = "") -> dict:
     """Decide whether `agent` may mutate files right now, and say why not.
 
@@ -360,7 +377,7 @@ def admit(agent: str, files=(), workspace: str = "") -> dict:
     slug = workspace or ws_mod.detect()
     who = board.resolve_agent(agent) if agent else "unknown"
     files = _split(files)
-    active = list_sessions(workspace=slug, active_only=True)
+    active = [s for s in list_sessions(workspace=slug, active_only=True) if _live(s)]
     decision = {"ok": False, "agent": who, "workspace": slug, "session": None,
                 "files": files, "conflict": [], "reason": ""}
     if not active:

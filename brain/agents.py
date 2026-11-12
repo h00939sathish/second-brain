@@ -6,7 +6,8 @@ Three layers, cheapest first, so any agent that can run a shell command is reach
 
   1. `brain` on PATH — works for every agent, no config file at all
   2. native MCP registration — written automatically into whatever config file each
-     installed agent actually reads (Claude, Codex, opencode, Gemini/Antigravity, Crush)
+     installed agent actually reads (Claude, Codex, opencode, Gemini/Antigravity,
+     Qoder, Crush)
   3. `AGENTS.md` + `brain bootstrap` — a paste-in brief for anything else, including
      hosted or closed agents (Freebuff, cloud IDEs) that cannot read local config
 
@@ -20,6 +21,7 @@ import re
 import shutil
 import stat
 import subprocess
+import tomllib
 from pathlib import Path
 
 from . import const, workspaces as ws_mod
@@ -42,6 +44,12 @@ def find_cli(agent: str):
         found = shutil.which(name)
         if found:
             return found
+    for hint in spec.get("paths", ()):
+        candidate = Path(hint)
+        if not candidate.is_absolute():
+            candidate = HOME / candidate
+        if candidate.is_file() and os.access(candidate, os.X_OK):
+            return str(candidate)
     for name in candidates:
         for directory in (HOME / ".local" / "bin", HOME / "bin", HOME / ".cargo" / "bin"):
             candidate = directory / name
@@ -120,6 +128,56 @@ def _save_json_if_changed(path: Path, data: dict, actions: list, label: str) -> 
 
 # ---- per-agent writers ---------------------------------------------------
 
+# The tool matcher our Claude PreToolUse guard is installed under. Shared by
+# configure_claude (writer) and claude_hook_check (doctor) so the two can never drift.
+CLAUDE_HOOK_MATCHER = "Edit|Write|MultiEdit|NotebookEdit"
+
+
+def claude_hook_check() -> tuple[bool, str]:
+    """Doctor check: is the Claude PreToolUse guard hook present, ours and current?
+
+    PARSES ~/.claude/settings.json with the same matcher configure_claude writes and
+    compares against guard_command("claude") — never a hardcoded string, because the
+    nt and POSIX forms differ. Read-only; never raises on a malformed file.
+    """
+    settings = HOME / ".claude" / "settings.json"
+    if not settings.exists():
+        return (False, f"{settings} not configured — Claude Code creates it on first "
+                       "run; `brain setup` then installs the guard")
+    try:
+        data = _load_json(settings)
+    except (OSError, ValueError) as exc:
+        return (False, f"parse error: {exc}")
+    hooks = data.get("hooks")
+    if not isinstance(hooks, dict) or "PreToolUse" not in hooks:
+        return (False, f"settings.json has no hooks.PreToolUse object "
+                       f"(run `brain setup` to install the guard)")
+    pre = hooks.get("PreToolUse")
+    if not isinstance(pre, list):
+        return (False, f"hooks.PreToolUse is a {type(pre).__name__}, not a list")
+    if not pre:
+        return (False, f"no PreToolUse guard for {CLAUDE_HOOK_MATCHER} "
+                       "(run `brain setup`)")
+    expected = guard_command("claude")
+    actual = []
+    for entry in pre:
+        if not isinstance(entry, dict) or entry.get("matcher") != CLAUDE_HOOK_MATCHER:
+            continue
+        for h in entry.get("hooks") or []:
+            command = str(h.get("command", "")) if isinstance(h, dict) else ""
+            if "guard" in command and "brain" in command:
+                actual.append(command)
+    if not actual:
+        return (False, f"no PreToolUse guard for {CLAUDE_HOOK_MATCHER} "
+                       "(run `brain setup`)")
+    if len(actual) > 1:
+        return (False, f"{len(actual)} PreToolUse guards for {CLAUDE_HOOK_MATCHER} "
+                       f"({actual}) — remove the duplicates by hand; `brain setup` "
+                       "will not (it stops rewriting once one correct entry exists)")
+    if actual[0] != expected:
+        return (False, f"stale guard command {actual[0]} (expected {expected})")
+    return (True, "ok")
+
 
 def configure_claude(actions: list, dry_run: bool = False) -> None:
     config = HOME / ".claude.json"
@@ -145,7 +203,7 @@ def configure_claude(actions: list, dry_run: bool = False) -> None:
             return
         command = guard_command("claude")
         pre = hooks_data.setdefault("hooks", {}).setdefault("PreToolUse", [])
-        matcher = "Edit|Write|MultiEdit|NotebookEdit"
+        matcher = CLAUDE_HOOK_MATCHER
 
         def is_ours(entry) -> bool:
             """Recognise hooks we wrote earlier, including the previous command format.
@@ -176,14 +234,16 @@ def configure_codex(actions: list, dry_run: bool = False) -> None:
     config = HOME / ".codex" / "config.toml"
     node = find_cli("codex")
     entry = mcp_server_entry()
+    # json.dumps renders a valid TOML basic string, including the `\\` a Windows
+    # path needs — an unescaped `C:\Users\...` is a broken TOML file.
     block = (
         "\n[mcp_servers.second-brain]\n"
         "enabled = true\n"
-        f'command = "{entry["command"]}"\n'
-        f'args = [ "{entry["args"][0]}" ]\n'
-        f'cwd = "{VAULT}"\n'
+        f"command = {json.dumps(entry['command'])}\n"
+        f"args = [ {json.dumps(entry['args'][0])} ]\n"
+        f"cwd = {json.dumps(str(VAULT))}\n"
         "\n[mcp_servers.second-brain.env]\n"
-        f'SECOND_BRAIN_VAULT = "{VAULT}"\n'
+        f"SECOND_BRAIN_VAULT = {json.dumps(str(VAULT))}\n"
     )
     if node is None:
         actions.append("codex (MCP): CLI not installed, skipped")
@@ -210,6 +270,13 @@ def configure_codex(actions: list, dry_run: bool = False) -> None:
     if updated.strip() == existing.strip():
         actions.append("codex (MCP): already configured")
         return
+    # Pre-flight, learned the hard way on 2026-11-05: an invalid config.toml bricks
+    # the Codex CLI, so nothing is written until the *whole* finished file parses.
+    try:
+        tomllib.loads(updated)
+    except tomllib.TOMLDecodeError as exc:
+        raise ValueError(f"refusing to write {config}: rendered content is not valid "
+                         f"TOML ({exc}); existing file left untouched") from exc
     backup = _backup(config)
     _write_preserving_mode(config, updated)
     actions.append("codex (MCP): updated" + (f" (backup {Path(backup).name})" if backup else ""))
@@ -293,6 +360,25 @@ def configure_gemini(actions: list, dry_run: bool = False) -> None:
     _save_json_if_changed(config, data, actions, "gemini/agy (MCP)")
 
 
+def configure_qoder(actions: list, dry_run: bool = False) -> None:
+    """Qoder CLI reads MCP servers from ~/.qoder/settings.json (user scope)."""
+    config = HOME / ".qoder" / "settings.json"
+    if not installed("qoder") and not config.exists():
+        actions.append("qoder (MCP): not installed, skipped")
+        return
+    data = _load_json(config) if config.exists() else {}
+    entry = mcp_server_entry()
+    data.setdefault("mcpServers", {})["second-brain"] = {
+        "command": entry["command"],
+        "args": entry["args"],
+        "env": entry["env"],
+    }
+    if dry_run:
+        actions.append(f"qoder (MCP): would register second-brain in {config}")
+        return
+    _save_json_if_changed(config, data, actions, "qoder (MCP)")
+
+
 def configure_crush(actions: list, dry_run: bool = False) -> None:
     config = HOME / ".config" / "crush" / "crush.json"
     if not installed("crush") and not config.exists():
@@ -370,6 +456,7 @@ CONFIGURERS = {
     "opencode": configure_opencode,
     "gemini": configure_gemini,
     "agy": configure_gemini,
+    "qoder": configure_qoder,
     "crush": configure_crush,
 }
 
@@ -415,6 +502,13 @@ def shim_path() -> Path:
     return HOME / ".local" / "bin" / ("brain.cmd" if os.name == "nt" else "brain")
 
 
+def shim_paths() -> list:
+    """Every shim file this host needs: `.cmd` for cmd.exe, `.ps1` for PowerShell."""
+    if os.name == "nt":
+        return [HOME / ".local" / "bin" / "brain.cmd", HOME / ".local" / "bin" / "brain.ps1"]
+    return [HOME / ".local" / "bin" / "brain"]
+
+
 def shim_body() -> str:
     engine = VAULT / "engine.py"
     if os.name == "nt":
@@ -431,20 +525,50 @@ def shim_body() -> str:
     )
 
 
+def ps1_body() -> str:
+    """PowerShell twin of the .cmd shim: `brain.ps1 <args>` from any pwsh prompt."""
+    engine = VAULT / "engine.py"
+    return (
+        "# Second Brain shim for PowerShell.\r\n"
+        f'$env:SECOND_BRAIN_VAULT = "{VAULT}"\r\n'
+        f'& python "{engine}" @args\r\n'
+        "exit $LASTEXITCODE\r\n"
+    )
+
+
 def install_shim(dry_run: bool = False) -> list:
-    target = shim_path()
-    body = shim_body()
-    if target.exists() and read_text(target) == body:
-        return [f"shim: already installed at {target}"]
-    if dry_run:
-        return [f"shim: would write {target}"]
-    target.parent.mkdir(parents=True, exist_ok=True)
-    _write_preserving_mode(target, body)
-    os.chmod(target, 0o755)
-    actions = [f"shim: installed at {target}"]
-    if str(target.parent) not in os.environ.get("PATH", "").split(os.pathsep):
-        actions.append(f"NOTE: add {target.parent} to PATH")
+    actions = []
+    for target in shim_paths():
+        body = ps1_body() if target.suffix == ".ps1" else shim_body()
+        # read_text applies universal newlines, so compare newline-normalised or a
+        # CRLF body never reads back equal and every run rewrites the shim.
+        if target.exists() and read_text(target) == body.replace("\r\n", "\n"):
+            actions.append(f"shim: already installed at {target}")
+            continue
+        if dry_run:
+            actions.append(f"shim: would write {target}")
+            continue
+        target.parent.mkdir(parents=True, exist_ok=True)
+        _write_preserving_mode(target, body)
+        os.chmod(target, 0o755)
+        actions.append(f"shim: installed at {target}")
+    actions.extend(path_note())
     return actions
+
+
+def path_note() -> list:
+    """One copy-pasteable command when the bin dir is not on PATH — not a vague
+    'add it to PATH'."""
+    bin_dir = str(shim_path().parent)
+    if bin_dir.lower() in (p.lower() for p in os.environ.get("PATH", "").split(os.pathsep)):
+        return []
+    if os.name == "nt":
+        cmd = ('[Environment]::SetEnvironmentVariable("Path", '
+               f'[Environment]::GetEnvironmentVariable("Path", "User") + ";{bin_dir}", '
+               '"User")')
+    else:
+        cmd = f"echo 'export PATH=\"{bin_dir}:$PATH\"' >> ~/.profile"
+    return [f"NOTE: {bin_dir} is not on PATH; run this once: {cmd}"]
 
 
 def shim_on_path() -> bool:
@@ -464,8 +588,11 @@ def guard_command(agent: str = "") -> str:
     # `--stdin-json`: the client pipes the tool payload in, so the guard can refuse the
     # exact file that is leased by somebody else instead of blocking every write.
     tail = f"guard --agent {who} --stdin-json"
+    # Fail open when the shim is missing, on either platform: a shell conditional
+    # that never invokes the guard exits 0, so a not-yet-installed brain cannot
+    # block every tool call.
     if os.name == "nt":
-        return f'"{shim}" {tail}'
+        return f'if exist "{shim}" "{shim}" {tail}'
     return f'if [ -x "{shim}" ]; then "{shim}" {tail}; fi'
 
 
@@ -541,9 +668,10 @@ def skill_body() -> str:
     """A `SKILL.md` that makes the brain self-announcing.
 
     Skills are the one integration point that needs no config file, no restart and no
-    per-agent wiring: Freebuff/Codebuff, Claude Code and anything else following the
-    convention scan `.agents/skills/` and `~/.agents/skills/` on their own and let the
-    model load a skill by name when the description matches. So this file is written
+    per-agent wiring: Freebuff/Codebuff, Claude Code, Qoder and anything else following
+    the convention scan `.agents/skills/`, `~/.agents/skills/` and their own skill
+    directories on their own and let the model load a skill by name when the description
+    matches. So this file is written
     for the model to read, in the model's own vocabulary, and the description is
     loaded with the triggers that mean "this task is about shared state".
     """
@@ -560,7 +688,7 @@ description: >-
 
 # Second Brain — shared memory for coding agents
 
-Every agent on this machine (Codex, Claude Code, opencode, Antigravity, Freebuff, …)
+Every agent on this machine (Codex, Claude Code, opencode, Antigravity, Qoder, Freebuff, …)
 reads and writes one vault. What one agent proves, the next one recalls instead of
 re-discovering. Vault: `{VAULT}`
 
@@ -633,8 +761,10 @@ def skill_dirs(project_root: str = "") -> list:
     dirs = []
     if project_root:
         root = Path(project_root).expanduser()
-        dirs += [root / ".agents" / "skills", root / ".claude" / "skills"]
-    dirs += [HOME / ".agents" / "skills", HOME / ".claude" / "skills"]
+        dirs += [root / ".agents" / "skills", root / ".claude" / "skills",
+                 root / ".qoder" / "skills"]
+    dirs += [HOME / ".agents" / "skills", HOME / ".claude" / "skills",
+             HOME / ".qoder" / "skills"]
     return [d / SKILL_NAME for d in dirs]
 
 
@@ -690,8 +820,8 @@ Vault: `{VAULT}`  |  Generated {now()} by `brain setup`; do not edit by hand.
 
 There is nothing to configure. One of these brought you here:
 
-* the `second-brain` **skill** in `.agents/skills/` or `~/.agents/skills/` — your client
-  discovered it on its own
+* the `second-brain` **skill** in `.agents/skills/`, `~/.agents/skills/`, `~/.qoder/skills/`
+  or your client's own skill directory — your client discovered it on its own
 * the **MCP** server `second-brain`
 * the `brain` command on `PATH`
 * this file, because it was pasted in
@@ -734,8 +864,8 @@ Your brief prints them as two labelled sections. Detected workspace: `{detected}
 
 ## MCP (if your agent supports it)
 
-`brain setup` writes the server entry into Claude, Codex, opencode, Gemini/Antigravity
-and Crush configs automatically, and installs the skill everywhere it is discovered.
+`brain setup` writes the server entry into Claude, Codex, opencode, Gemini/Antigravity,
+Qoder and Crush configs automatically, and installs the skill everywhere it is discovered.
 The server is `second-brain` and is started with:
 
 ```

@@ -40,6 +40,11 @@ if os.name == "posix":
     # before reaching `permitted()`, and what tests/test_attest.py pins against.
     import pwd
 
+if getattr(sys, "frozen", False):
+    # In frozen exe, strip relative/cwd paths from sys.path so we never import
+    # agent-writable code from any vault directory.
+    sys.path = [p for p in sys.path if p and p != "." and p != os.getcwd()]
+
 
 def _program_data() -> str:
     """The machine-global ProgramData directory, read through the shell's
@@ -627,13 +632,21 @@ def cmd_service(argv: list) -> int:
     """Run the Windows witness named-pipe service daemon."""
     flags, rest = parse_flags(argv)
     sub = rest[0] if rest else (argv[0] if argv else "run")
+    if sub in ("check", "probe"):
+        try:
+            from brain import service as svc_mod
+            print("witness service module loaded successfully")
+            return 0
+        except ImportError as exc:
+            die(f"brain.service not available: {exc}")
     if sub == "run":
+        require_root()
         try:
             from brain import service as svc_mod
             svc_mod.run_pipe_server(vault_dir=vault_root())
             return 0
-        except ImportError:
-            die("brain.service not available to run service")
+        except ImportError as exc:
+            die(f"brain.service not available to run service: {exc}")
     die(f"unknown service subcommand {sub!r}")
 
 
@@ -645,7 +658,6 @@ def main(argv: list) -> int:
     command = argv[1]
 
     if command == "service":
-        require_root()
         return cmd_service(argv[2:])
 
     if os.name == "nt" and not can_sign_directly():

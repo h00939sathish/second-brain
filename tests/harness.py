@@ -26,6 +26,9 @@ from brain.errors import BrainError, LeaseConflict, NotFound, ReviewGate  # noqa
 from brain.paths import VAULT  # noqa: E402
 
 assert str(VAULT) == str(_TMP), "harness failed to redirect the vault"
+# Stub seat CLIs must never pay the real 60s stall window per background dispatch;
+# tests of the window itself pass first_output_seconds explicitly.
+os.environ["BRAIN_DISPATCH_WINDOW"] = "0"
 
 
 def reset_vault():
@@ -40,6 +43,30 @@ def reset_vault():
     os.environ.pop("SECOND_BRAIN_WORKSPACE", None)
     ws_mod._CACHE.clear()
     run("init")
+
+
+def drain(server):
+    """Join every handler thread `server` started that has not finished.
+
+    A handler can still be finishing a mutation (holding the vault .lock)
+    after the client already has its response. Call after every HTTP test
+    and before teardown, so the next setUp resets a holder-free vault.
+    `server._threads` is the stdlib block_on_close registry, filled because
+    TrackedHTTPServer sets daemon_threads = False.
+    """
+    server._threads.join()
+
+
+class TrackedHTTPServer(http.ThreadingHTTPServer):
+    """http.ThreadingHTTPServer with joinable handler threads.
+
+    The stdlib server marks its handler threads daemon, so server_close()
+    returns while a handler can still be inside a mutation that holds the
+    vault .lock; on Windows the next reset_vault() then cannot unlink that
+    open handle (WinError 32).
+    """
+
+    daemon_threads = False
 
 
 def run(*argv, expect=0):

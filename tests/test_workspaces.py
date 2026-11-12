@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """Workspaces are how JARVIS work stays out of TITAN work."""
 
+import subprocess
 import tempfile
 import unittest
 from pathlib import Path
@@ -73,6 +74,56 @@ class Scoping(unittest.TestCase):
             self.assertTrue(marker.is_file())
             self.assertEqual(marker.read_text().strip(), slug)
             self.assertTrue(any("marker" in a for a in actions))
+
+
+class BindGitConfig(unittest.TestCase):
+    """bind_directory must only write git config when the target IS a repo root.
+
+    Every fixture here lives inside an explicit `git init` repo: Windows temp dirs
+    sit under the home directory, which is itself a git repo, so git writes on a
+    bare temp path would poison the home repo's config.
+    """
+
+    def setUp(self):
+        h.reset_vault()
+        self.slug = h.fresh_workspace("gitbind")
+
+    def _repo(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        root = Path(tmp.name).resolve()
+        subprocess.run(["git", "init", str(root)], capture_output=True, timeout=30, check=True)
+        return root
+
+    def _git_get(self, cwd):
+        return subprocess.run(["git", "config", "--get", "brain.workspace"],
+                              cwd=str(cwd), capture_output=True, text=True, timeout=30)
+
+    def test_subdirectory_does_not_write_ancestor_repo(self):
+        root = self._repo()
+        child = root / "child"
+        child.mkdir()
+        actions = ws_mod.bind_directory(self.slug, str(child), set_git_config=True)
+        self.assertNotEqual(self._git_get(root).returncode, 0)
+        self.assertTrue(any("skipped" in a for a in actions), actions)
+        self.assertEqual((child / const.WORKSPACE_MARKER).read_text().strip(), self.slug)
+
+    def test_repo_root_gets_git_config(self):
+        root = self._repo()
+        actions = ws_mod.bind_directory(self.slug, str(root), set_git_config=True)
+        proc = self._git_get(root)
+        self.assertEqual(proc.returncode, 0)
+        self.assertEqual(proc.stdout.strip(), self.slug)
+        self.assertTrue(any("git config" in a and "skipped" not in a for a in actions), actions)
+
+    def test_sibling_directory_not_poisoned(self):
+        root = self._repo()
+        child = root / "child"
+        child.mkdir()
+        ws_mod.bind_directory(self.slug, str(child), set_git_config=True)
+        sibling = root / "sibling"
+        sibling.mkdir()
+        self.assertEqual(ws_mod.detect(cwd=sibling), ws_mod.default_workspace())
 
 
 if __name__ == "__main__":

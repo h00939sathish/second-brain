@@ -1,14 +1,14 @@
 # Second Brain — agent integration
 
 Shared memory + task board + coordination for every coding agent on this machine.
-Vault: `/mnt/shared/projects/second-brain`  |  Generated 2026-09-24T12:14:04Z by `brain setup`; do not edit by hand.
+Vault: `D:\projects\second-brain`  |  Generated 2026-11-05T09:43:26Z by `brain setup`; do not edit by hand.
 
 ## If you are reading this you are already connected
 
 There is nothing to configure. One of these brought you here:
 
-* the `second-brain` **skill** in `.agents/skills/` or `~/.agents/skills/` — your client
-  discovered it on its own
+* the `second-brain` **skill** in `.agents/skills/`, `~/.agents/skills/`, `~/.qoder/skills/`
+  or your client's own skill directory — your client discovered it on its own
 * the **MCP** server `second-brain`
 * the `brain` command on `PATH`
 * this file, because it was pasted in
@@ -25,7 +25,7 @@ brain end <session-id> --summary "..." --test-status "pytest: 12 passed"
 ```
 
 If `brain` is not on PATH, call the engine directly:
-`python3 /mnt/shared/projects/second-brain/engine.py <command>`.
+`python3 D:\projects\second-brain\engine.py <command>`.
 
 ## The protocol (5 lines, enforced not suggested)
 
@@ -51,12 +51,12 @@ Your brief prints them as two labelled sections. Detected workspace: `auto-detec
 
 ## MCP (if your agent supports it)
 
-`brain setup` writes the server entry into Claude, Codex, opencode, Gemini/Antigravity
-and Crush configs automatically, and installs the skill everywhere it is discovered.
+`brain setup` writes the server entry into Claude, Codex, opencode, Gemini/Antigravity,
+Qoder and Crush configs automatically, and installs the skill everywhere it is discovered.
 The server is `second-brain` and is started with:
 
 ```
-"/mnt/shared/projects/second-brain/mcp/brain_mcp.py"
+"D:\\projects\\second-brain\\mcp\\brain_mcp.py"
 ```
 
 `brain doctor` verifies all of the above end to end.

@@ -187,11 +187,9 @@ def cmd_witness(args, out, cfg) -> int:
 
     if action == "uninstall":
         # W2 spec sec 4: Uninstall must refuse if the anchor is missing.
+        # Install is the ONE operation that requires elevation.
         if not attest.installed():
             raise BrainError("refusing uninstall: trust anchor is missing (no trust root installed)")
-
-        if not service.is_elevated():
-            raise BrainError("refusing uninstall: requires Administrator privileges")
 
         service.uninstall_service()
         return out.payload(

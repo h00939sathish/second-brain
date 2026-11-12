@@ -15,7 +15,7 @@ def seat_id(agent: str, workspace: str = "") -> str:
     """Derive stable seat ID: {agent}-{role}@{workspace}."""
     slug = workspace or ws_mod.default_workspace()
     canonical = board.resolve_agent(agent) or agent
-    role = board.role_of(canonical)
+    role = board.role_of(canonical, workspace=slug)
     return f"{canonical}-{role}@{slug}"
 
 
@@ -31,16 +31,16 @@ def parse_seat_id(seat_identifier: str) -> tuple[str, str, str]:
     target = seat_identifier
     if "@" in target:
         target, workspace = target.split("@", 1)
-    
+
     agent = target
     role = ""
     if "-" in target:
         parts = target.split("-", 1)
         agent, role = parts[0], parts[1]
-    
+
     canonical = board.resolve_agent(agent) or agent
-    role = role or board.role_of(canonical)
     workspace = workspace or ws_mod.default_workspace()
+    role = role or board.role_of(canonical, workspace=workspace)
     return canonical, role, workspace
 
 
@@ -48,7 +48,7 @@ def get_seat(agent: str, workspace: str = "") -> dict:
     """Inspect the status of a specific seat."""
     slug = workspace or ws_mod.default_workspace()
     canonical = board.resolve_agent(agent) or agent
-    role = board.role_of(canonical)
+    role = board.role_of(canonical, workspace=slug)
     s_id = seat_id(canonical, slug)
 
     # Active sessions for this agent in workspace
@@ -56,6 +56,15 @@ def get_seat(agent: str, workspace: str = "") -> dict:
         s for s in coordination.list_sessions(workspace=slug, active_only=True)
         if board.resolve_agent(s["fm"].get("agent", "")) == canonical
     ]
+
+    if active_sessions:
+        count = len(active_sessions)
+        session_word = "session" if count == 1 else "sessions"
+        task_info = active_sessions[0]["fm"].get("task") or active_sessions[0]["fm"].get("task_id") or ""
+        task_str = f" — {task_info}" if task_info else ""
+        state = f"busy — {count} {session_word}{task_str}"
+    else:
+        state = "idle"
 
     # Topology edges if available
     topo = topology.load(slug)
@@ -71,6 +80,7 @@ def get_seat(agent: str, workspace: str = "") -> dict:
         "agent": canonical,
         "role": role,
         "workspace": slug,
+        "state": state,
         "active_sessions": [s["id"] for s in active_sessions],
         "active_session_count": len(active_sessions),
         "unread_messages": unread,
@@ -83,12 +93,9 @@ def list_seats(workspace: str = "") -> list[dict]:
     slug = workspace or ws_mod.default_workspace()
     topo = topology.load(slug)
 
-    agents = set()
+    agents = set(["opencode", "agy", "gemini", "codex", "claude", "crush", "freebuff", "hermes"])
     if topo and "seats" in topo:
         agents.update(topo["seats"].keys())
-    else:
-        # Default fallback to standard known agent roles
-        agents.update(const.AGENT_ROLES.keys())
 
     seats = []
     for ag in sorted(agents):

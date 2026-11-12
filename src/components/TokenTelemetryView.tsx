@@ -53,7 +53,7 @@ export const TokenTelemetryView: React.FC<TokenTelemetryViewProps> = ({
             {' • '}
             {vaultStatus?.index?.engine ? 'SQLite FTS5 Active' : 'index unavailable'}
             {' • '}
-            daemon?.active ? 'daemon active' : 'daemon stopped'
+            {daemon?.active ? 'daemon active' : 'daemon stopped'}
           </p>
         </div>
 

@@ -51,6 +51,10 @@ _READ_ONLY = {
     cli.cmd_status, cli.cmd_doctor, cli.cmd_whoami, cli.cmd_brief, cli.cmd_bootstrap,
     cli.cmd_recall, cli.cmd_related, cli.cmd_verify, cli.cmd_tasks, cli.cmd_specs,
     cli.cmd_sessions, cli.cmd_read, cli.cmd_workspaces, cli.cmd_runs, cli.cmd_guard,
+    cli.cmd_models,
+    # Must stay lock-free: it blocks for `timeout` seconds, and holding the vault lock
+    # meanwhile both starves every agent and stops the awaited note from being posted.
+    cli.cmd_wait,
 }
 # Handlers whose arguments do not exist in the shared default set.
 _DEFAULTS = {
@@ -370,10 +374,29 @@ def brain_runs(limit: int = 10, workspace: str = "") -> str:
 
 @mcp.tool()
 def brain_squad(action: str = "show", role: str = "", agent: str = "", name: str = "",
-                workspace: str = "") -> str:
+                reason: str = "", force: bool = False, workspace: str = "") -> str:
     """View or manage the workspace agent squad (roles: lead, builder, reviewer, qa).
-    Action can be 'show', 'init', or 'set'."""
-    return _run(cli.cmd_squad, action=action, role=role, agent=agent, name=name, workspace=workspace)
+    Action can be 'show', 'init', 'set', 'auto' (autonomously balance roles by availability), or 'claim'."""
+    return _run(cli.cmd_squad, action=action, role=role, agent=agent, name=name,
+                reason=reason, force=force, workspace=workspace)
+
+
+@mcp.tool()
+def brain_role(action: str = "show", role: str = "", agent: str = "", reason: str = "",
+               force: bool = False, workspace: str = "") -> str:
+    """Inspect or autonomously negotiate agent roles based on live availability.
+    Action can be 'show' (display seats and availability), 'claim' (agent claims a role),
+    or 'auto' (agents negotiate and balance roles among themselves based on availability)."""
+    return _run(cli.cmd_role, action=action, role=role, agent=agent, reason=reason,
+                force=force, workspace=workspace)
+
+
+@mcp.tool()
+def brain_models(action: str = "list", agent: str = "", prompt: str = "", role: str = "",
+                 files: str = "") -> str:
+    """Discover available AI models for agent CLIs or recommend the best model for a task.
+    Action can be 'list' (list models per agent CLI) or 'recommend' (recommend optimal model based on complexity and role)."""
+    return _run(cli.cmd_models, action=action, agent=agent, prompt=prompt, role=role, files=files)
 
 
 # ---- maintenance ---------------------------------------------------------

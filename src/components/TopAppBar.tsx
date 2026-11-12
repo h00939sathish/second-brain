@@ -1,5 +1,5 @@
 import React from 'react';
-import { ASSETS } from '../data/initialData';
+import { ASSETS } from '../data/assets';
 import { NavigationTab } from '../types';
 
 interface TopAppBarProps {

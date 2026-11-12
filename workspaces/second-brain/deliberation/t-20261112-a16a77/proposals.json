@@ -1,0 +1,28 @@
+[
+  {
+    "proposal_id": "prop_01",
+    "task_id": "t-20261112-a16a77",
+    "round": 1,
+    "agent": "agy",
+    "timestamp": "2026-11-12T15:45:31Z",
+    "plan": [
+      "1. Define typed event and state vocabulary in brain/events.py and brain/models.py",
+      "2. Define capability advertisement for provider/executor adapters",
+      "3. Document canonical event model in docs/EVENT_MODEL.md",
+      "4. Add test_contracts.py verifying state transitions and schema validation"
+    ],
+    "files_expected": [
+      "brain/models.py",
+      "brain/events.py",
+      "brain/seats.py",
+      "docs/EVENT_MODEL.md",
+      "tests/test_contracts.py"
+    ],
+    "risks": [
+      "Breaking backward compatibility with existing events",
+      "missing legacy field mappings"
+    ],
+    "questions": [],
+    "status": "PROPOSED"
+  }
+]

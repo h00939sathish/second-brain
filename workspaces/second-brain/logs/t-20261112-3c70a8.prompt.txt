@@ -1,0 +1,25 @@
+You have been dispatched by the Second Brain board.
+
+Task:    t-20261112-3c70a8 — P0: Enforce trust boundary and Windows evidence release gate
+Status:  [planning]        Role: reviewer (agy)
+Project: mission-control  Workspace: second-brain
+Files:   brain/evidence.py,brain/attest.py,brain/board.py,brain/service.py,tests/hostile,tests/test_evidence.py,docs/TRUST_MODEL.md
+
+## Protocol
+
+Your session was already opened for you; it holds this card's file leases, so other
+agents will refuse to touch those files until you finish. Do not edit files outside
+your lease — reserve more with `"C:\Python314\python.exe" "D:\projects\second-brain\engine.py" -w second-brain reserve <session-id> --files ...`.
+
+Next actions:
+
+  1. "C:\Python314\python.exe" "D:\projects\second-brain\engine.py" -w second-brain start --agent agy --task-id t-20261112-3c70a8
+  2. audit the diff against the spec, run the suite
+  3. "C:\Python314\python.exe" "D:\projects\second-brain\engine.py" -w second-brain post "verification report" --project mission-control
+  4. "C:\Python314\python.exe" "D:\projects\second-brain\engine.py" -w second-brain move t-20261112-3c70a8 --status done --tests "pytest: N passed"
+
+Notes for other agents: `"C:\Python314\python.exe" "D:\projects\second-brain\engine.py" -w second-brain post "..."` (visible immediately) or
+`"C:\Python314\python.exe" "D:\projects\second-brain\engine.py" -w second-brain claim "..." --source "..."` if you proved something durable. Do not edit the
+vault by hand; use `brain`.
+
+Begin now.

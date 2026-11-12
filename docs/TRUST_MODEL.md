@@ -259,5 +259,18 @@ is `p1` — identity, §8.1. The honest suite reads `Ran 259 tests ... OK
 (expected failures=1)`, and that one expected failure is the same probe. A unit suite going
 green means the code does what it says when used honestly.
 
+## 10. Mission Control (HTTP) surfaces and their credentials
+
+| Surface | Credential | What the CSRF check actually does |
+|---|---|---|
+| Mutations with no `Origin` — CLI, MCP, curl, scripts | bearer token from `.trust/http-token` | n/a, no browser involved |
+| Served dashboard (`brain serve`, one origin) | session cookie `brain_session`, served only to loopback clients via `GET /api/session` or the served `index.html`; `HttpOnly`, `SameSite=Strict`; value lives for one server process | foreign `Origin` → 403 **before** any credential comparison; `Origin == Host` is accepted because a page on evil.com cannot make the browser claim a 127.0.0.1 origin |
+| Vite dev flow (`:3000` → API) | token injected into proxy headers by `vite.config.ts` at dev-config load | dev origins are the explicit allow-list; more via `BRAIN_HTTP_ALLOWED_ORIGINS` |
+
+The token value is never printed; `brain serve --print-token-path` prints the path
+only. The session cookie adds nothing beyond this process's lifetime and loopback
+clients — the same trust domain as §1, so it is a convenience for the dashboard, not a
+new boundary.
+
 Related: `INVARIANTS.md` (the constitutional rules), `EVENT_MODEL.md` (the log schema),
 `STATE_MACHINES.md`, `CONTROL_PLANE_AUDIT.md` (how the code was found), `ROADMAP.md`.

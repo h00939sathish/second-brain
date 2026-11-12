@@ -21,7 +21,7 @@ export const CreateTaskModal: React.FC<CreateTaskModalProps> = ({
 
   useEffect(() => {
     if (isOpen) {
-      fetch('/api/specs')
+      fetch('/api/specs?all=1')
         .then((res) => res.json())
         .then((data) => {
           if (Array.isArray(data)) {
@@ -56,11 +56,9 @@ export const CreateTaskModal: React.FC<CreateTaskModalProps> = ({
       title,
       status: 'backlog',
       assignee: daemonMap[daemon],
-      uptime: 'Just created',
       tags: [tag],
       specLink: specLink || undefined,
       description,
-      tokenCost: 0.012,
       createdAt: new Date().toISOString(),
     };
 

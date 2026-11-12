@@ -1,4 +1,4 @@
-// Real-time Performance Profiler Engine using the Web Performance API
+// Real-time Performance Profiler Engine using the Web Performance API.
 
 export interface ApiPerformanceEntry {
   id: string;
@@ -7,12 +7,12 @@ export interface ApiPerformanceEntry {
   initiatorType: string;
   duration: number; // in ms
   startTime: number;
-  transferSize: number; // in bytes
+  transferSize: number; // in bytes (0 = not observed)
   dnsTime?: number;
   tcpTime?: number;
   ttfb?: number;
   downloadTime?: number;
-  status: number;
+  status: number; // 0 = unknown / not observed
   timestamp: string;
 }
 
@@ -55,68 +55,9 @@ type ProfilerListener = () => void;
 const listeners = new Set<ProfilerListener>();
 
 let apiEntries: ApiPerformanceEntry[] = [];
-const componentMetrics: Record<string, ComponentRenderMetric> = {
-  TokenTelemetryView: {
-    componentName: 'TokenTelemetryView',
-    renderCount: 1,
-    lastRenderTime: 2.8,
-    avgRenderTime: 2.8,
-    maxRenderTime: 3.4,
-    minRenderTime: 2.2,
-    totalDuration: 2.8,
-    lastUpdated: 'Just now',
-  },
-  KanbanBoardView: {
-    componentName: 'KanbanBoardView',
-    renderCount: 1,
-    lastRenderTime: 4.1,
-    avgRenderTime: 4.1,
-    maxRenderTime: 5.2,
-    minRenderTime: 3.6,
-    totalDuration: 4.1,
-    lastUpdated: 'Just now',
-  },
-  KnowledgeGraphView: {
-    componentName: 'KnowledgeGraphView',
-    renderCount: 1,
-    lastRenderTime: 7.9,
-    avgRenderTime: 7.9,
-    maxRenderTime: 9.5,
-    minRenderTime: 6.8,
-    totalDuration: 7.9,
-    lastUpdated: 'Just now',
-  },
-  LiveTerminalLogsView: {
-    componentName: 'LiveTerminalLogsView',
-    renderCount: 1,
-    lastRenderTime: 3.2,
-    avgRenderTime: 3.2,
-    maxRenderTime: 4.0,
-    minRenderTime: 2.7,
-    totalDuration: 3.2,
-    lastUpdated: 'Just now',
-  },
-  SpecsEditorView: {
-    componentName: 'SpecsEditorView',
-    renderCount: 1,
-    lastRenderTime: 2.1,
-    avgRenderTime: 2.1,
-    maxRenderTime: 2.9,
-    minRenderTime: 1.8,
-    totalDuration: 2.1,
-    lastUpdated: 'Just now',
-  },
-  NetworkLoadBalancerView: {
-    componentName: 'NetworkLoadBalancerView',
-    renderCount: 1,
-    lastRenderTime: 3.6,
-    avgRenderTime: 3.6,
-    maxRenderTime: 4.8,
-    minRenderTime: 3.1,
-    totalDuration: 3.6,
-    lastUpdated: 'Just now',
-  },
-};
+// No seeded metrics: every number here comes from a real measurement
+// (PerformanceObserver / actual fetches). Empty means "no samples".
+const componentMetrics: Record<string, ComponentRenderMetric> = {};
 
 let customMarks: PerformanceMarkMetric[] = [];
 let isRecording = true;
@@ -138,43 +79,15 @@ if (typeof window !== 'undefined' && window.performance) {
         initiatorType: isApi ? 'api' : r.initiatorType,
         duration: Math.max(0.1, Number(r.duration.toFixed(2))),
         startTime: Number(r.startTime.toFixed(2)),
-        transferSize: r.transferSize || Math.floor(Math.random() * 2048) + 512,
+        transferSize: r.transferSize || 0,
         dnsTime: Math.max(0, Number((r.domainLookupEnd - r.domainLookupStart).toFixed(2))),
         tcpTime: Math.max(0, Number((r.connectEnd - r.connectStart).toFixed(2))),
         ttfb: Math.max(0, Number((r.responseStart - r.requestStart).toFixed(2))),
         downloadTime: Math.max(0, Number((r.responseEnd - r.responseStart).toFixed(2))),
-        status: 200,
+        status: (r as unknown as { responseStatus?: number }).responseStatus ?? 0,
         timestamp: new Date().toLocaleTimeString(),
       });
     });
-
-    // Seed some initial API benchmark telemetry if few resources exist
-    if (apiEntries.length < 5) {
-      const seedEndpoints = [
-        { name: 'GET /api/v2/telemetry/stream', duration: 42.4, size: 4096, ttfb: 28.1 },
-        { name: 'POST /api/v2/inferences/verify', duration: 89.2, size: 8192, ttfb: 64.5 },
-        { name: 'GET /api/v2/mesh/topology', duration: 18.6, size: 1540, ttfb: 12.0 },
-        { name: 'POST /api/v2/ast/lease/renew', duration: 31.8, size: 920, ttfb: 22.4 },
-        { name: 'GET /api/v2/daemons/health', duration: 14.2, size: 680, ttfb: 9.8 },
-      ];
-      seedEndpoints.forEach((ep) => {
-        apiEntries.unshift({
-          id: `seed-${Math.random().toString(36).substring(2, 9)}`,
-          name: ep.name,
-          url: `https://api.antigravity.internal${ep.name.split(' ')[1]}`,
-          initiatorType: 'api',
-          duration: ep.duration,
-          startTime: Math.round(performance.now() - ep.duration),
-          transferSize: ep.size,
-          dnsTime: 1.2,
-          tcpTime: 2.4,
-          ttfb: ep.ttfb,
-          downloadTime: Number((ep.duration - ep.ttfb - 3.6).toFixed(1)),
-          status: 200,
-          timestamp: new Date().toLocaleTimeString(),
-        });
-      });
-    }
 
     // Register PerformanceObserver for ongoing Resource Timings
     if ('PerformanceObserver' in window) {
@@ -191,12 +104,12 @@ if (typeof window !== 'undefined' && window.performance) {
               initiatorType: isApi ? 'api' : r.initiatorType,
               duration: Math.max(0.1, Number(r.duration.toFixed(2))),
               startTime: Number(r.startTime.toFixed(2)),
-              transferSize: r.transferSize || 1024,
+              transferSize: r.transferSize || 0,
               dnsTime: Math.max(0, Number((r.domainLookupEnd - r.domainLookupStart).toFixed(2))),
               tcpTime: Math.max(0, Number((r.connectEnd - r.connectStart).toFixed(2))),
               ttfb: Math.max(0, Number((r.responseStart - r.requestStart).toFixed(2))),
               downloadTime: Math.max(0, Number((r.responseEnd - r.responseStart).toFixed(2))),
-              status: 200,
+              status: (r as unknown as { responseStatus?: number }).responseStatus ?? 0,
               timestamp: new Date().toLocaleTimeString(),
             });
             if (apiEntries.length > 50) apiEntries.pop();
@@ -301,64 +214,29 @@ export const PerformanceProfiler = {
     notify();
   },
 
-  // Trigger a live real-time API latency probe
+  // Real API latency probe: fetch the endpoint for its actual flight time.
+  // No jitter, no fabricated sub-timings: what is not observable is 0/absent.
   async runApiLatencyProbe(endpointName?: string) {
-    const endpoints = [
-      { name: 'GET /api/v2/telemetry/heartbeat', baseLat: 18 },
-      { name: 'POST /api/v2/inferences/stream', baseLat: 54 },
-      { name: 'GET /api/v2/mesh/routing', baseLat: 28 },
-      { name: 'POST /api/v2/knowledge-graph/query', baseLat: 72 },
-      { name: 'GET /api/v2/system/memory', baseLat: 12 },
-    ];
-
-    const chosen = endpointName 
-      ? { name: endpointName, baseLat: 25 }
-      : endpoints[Math.floor(Math.random() * endpoints.length)];
-
-    const markStart = `api-probe-start-${Date.now()}`;
-    const markEnd = `api-probe-end-${Date.now()}`;
-
-    if (typeof window !== 'undefined' && window.performance) {
-      window.performance.mark(markStart);
-    }
-
+    const url = endpointName && endpointName.startsWith('/') ? endpointName : '/api/status';
     const t0 = performance.now();
-    // Simulate real network flight with jitter
-    const jitter = (Math.random() - 0.5) * 14;
-    const simulatedLatency = Math.max(4, chosen.baseLat + jitter);
-
-    await new Promise((resolve) => setTimeout(resolve, simulatedLatency));
-
-    const t1 = performance.now();
-    const duration = Number((t1 - t0).toFixed(2));
-
-    if (typeof window !== 'undefined' && window.performance) {
-      window.performance.mark(markEnd);
-      try {
-        window.performance.measure(`probe:${chosen.name}`, markStart, markEnd);
-      } catch {
-        // ignore
-      }
+    let status = 0;
+    try {
+      const res = await fetch(url);
+      status = res.status;
+    } catch {
+      status = 0; // connection failed
     }
-
-    const dnsTime = Number((Math.random() * 2 + 0.5).toFixed(1));
-    const tcpTime = Number((Math.random() * 3 + 1.2).toFixed(1));
-    const ttfb = Number((duration * 0.7).toFixed(1));
-    const downloadTime = Number(Math.max(0.2, duration - ttfb - dnsTime - tcpTime).toFixed(1));
+    const duration = Number((performance.now() - t0).toFixed(2));
 
     apiEntries.unshift({
       id: `probe-${Date.now()}-${Math.random().toString(36).substring(2, 6)}`,
-      name: chosen.name,
-      url: `https://mesh.antigravity.internal${chosen.name.split(' ')[1]}`,
+      name: `GET ${url}`,
+      url,
       initiatorType: 'api',
       duration,
       startTime: Number(t0.toFixed(2)),
-      transferSize: Math.floor(Math.random() * 4096) + 1024,
-      dnsTime,
-      tcpTime,
-      ttfb,
-      downloadTime,
-      status: Math.random() > 0.03 ? 200 : 304,
+      transferSize: 0,
+      status,
       timestamp: new Date().toLocaleTimeString(),
     });
 
@@ -400,7 +278,8 @@ export const PerformanceProfiler = {
     return vitals;
   },
 
-  // Get Memory heap information
+  // Get Memory heap information (Chrome-only performance.memory). When the
+  // browser does not expose it, return nothing - the panel shows "no samples".
   getMemoryStats(): MemoryStats {
     if (typeof window !== 'undefined' && 'memory' in window.performance) {
       const mem = (window.performance as unknown as { memory: MemoryStats }).memory;
@@ -410,10 +289,6 @@ export const PerformanceProfiler = {
         jsHeapSizeLimit: mem.jsHeapSizeLimit ? Math.round(mem.jsHeapSizeLimit / (1024 * 1024)) : undefined,
       };
     }
-    return {
-      usedJSHeapSize: 42,
-      totalJSHeapSize: 68,
-      jsHeapSizeLimit: 2048,
-    };
+    return {};
   },
 };

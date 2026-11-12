@@ -164,7 +164,8 @@ class TestGoals(unittest.TestCase):
         }).encode("utf-8")
 
         handler = Handler.__new__(Handler)
-        handler.headers = {"Content-Length": str(len(valid_payload))}
+        handler.headers = {"Content-Length": str(len(valid_payload)),
+                           "Authorization": "Bearer test-bearer-token"}
         handler.rfile = MockRFile(valid_payload)
         handler.wfile = MockWFile()
         handler.path = "/api/goals"
@@ -176,6 +177,10 @@ class TestGoals(unittest.TestCase):
         handler.send_response = mock_send_response
         handler.send_header = lambda k, v: None
         handler.end_headers = lambda: None
+
+        trust = h.VAULT / ".trust"
+        trust.mkdir(parents=True, exist_ok=True)
+        (trust / "http-token").write_text("test-bearer-token\n", encoding="utf-8")
 
         handler.do_POST()
         self.assertEqual(status_code[-1], 200)
@@ -193,7 +198,8 @@ class TestGoals(unittest.TestCase):
             ],
         }).encode("utf-8")
 
-        handler.headers = {"Content-Length": str(len(cyclic_payload))}
+        handler.headers = {"Content-Length": str(len(cyclic_payload)),
+                           "Authorization": "Bearer test-bearer-token"}
         handler.rfile = MockRFile(cyclic_payload)
         handler.wfile = MockWFile()
         handler.do_POST()

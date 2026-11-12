@@ -1,0 +1,29 @@
+[
+  {
+    "proposal_id": "prop_01",
+    "task_id": "t-20261112-3c70a8",
+    "round": 1,
+    "agent": "agy",
+    "timestamp": "2026-11-12T15:47:45Z",
+    "plan": [
+      "1. Enforce fail-closed gate when trust is bootstrap or agent-readable",
+      "2. Require active session and reason on --force",
+      "3. Add deterministic Windows openssl path resolution",
+      "4. Add test_evidence.py fixture matrix covering paths, execution boundaries, and receipts"
+    ],
+    "files_expected": [
+      "brain/evidence.py",
+      "brain/attest.py",
+      "brain/board.py",
+      "brain/service.py",
+      "tests/test_evidence.py",
+      "docs/TRUST_MODEL.md"
+    ],
+    "risks": [
+      "Breaking existing bootstrap tests",
+      "ensure explicit error messaging"
+    ],
+    "questions": [],
+    "status": "PROPOSED"
+  }
+]

@@ -12,24 +12,101 @@ Differences from the previous server worth calling out:
 * every list endpoint accepts `?workspace=`; `/api/workspaces` describes the scopes.
 """
 
+import hmac
 import json
 import mimetypes
 import os
+import secrets
 import sys
 from datetime import datetime, timezone
-from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+from http.cookies import SimpleCookie
+from http.server import SimpleHTTPRequestHandler
+from http.server import ThreadingHTTPServer as _BaseHTTPServer
 from urllib.parse import parse_qs, urlparse
 
-from . import (agents, board, const, coordination, daemon, deliberation, dispatch, goals,
-               knowledge, l0, maintenance, squad, store, workspaces as ws_mod)
+from . import (agents, board, const, coordination, daemon, deliberation, dispatch, events,
+               goals, knowledge, l0, maintenance, messaging, seats, squad, store,
+               workspaces as ws_mod)
 from .errors import (BrainError, CycleDetectedError, DeliberationGate, LeaseConflict, NotFound,
                     ReviewGate)
-from .paths import VAULT, now, stdout_utf8
+from .paths import VAULT, lock, lock_status, now, parse_ts, seal_private, stdout_utf8
 
 PORT = int(os.environ.get("PORT", "8000"))
 HOST = os.environ.get("BRAIN_HOST", "127.0.0.1")
 DIST_DIR = VAULT / "dist"
 VERBOSE = os.environ.get("BRAIN_HTTP_VERBOSE") == "1"
+TOKEN_NAME = "http-token"
+SESSION_NAME = "http-session"
+DEFAULT_ALLOWED_ORIGINS = ("http://localhost:3000", "http://127.0.0.1:3000")
+HTTP_LOCK_TIMEOUT = float(os.environ.get("BRAIN_HTTP_LOCK_TIMEOUT", "0.25"))
+SESSION_COOKIE = "brain_session"
+SESSION_MAX_AGE = 43200  # served dashboard lives for this long after page load
+
+
+def _persisted_secret(name: str) -> str:
+    """The engine's private secret at .trust/<name>: owned exclusively by the
+    current user, and re-sealed on every read.
+
+    W1d: the seal is a real DACL on nt (os.chmod is a no-op there), applied
+    idempotently on the existing path as well as on create — a file created
+    by an older engine version stays leaked forever otherwise, and this vault
+    already had all of its secrets on disk. Fails closed: if the DACL cannot
+    be applied, the error stops the request; a file that pretends to be
+    protected is worse than no file.
+    """
+    path = VAULT / ".trust" / name
+    while True:
+        try:
+            value = path.read_text(encoding="utf-8").strip()
+        except OSError:
+            value = ""
+        if value:
+            seal_private(path)
+            return value
+        path.parent.mkdir(parents=True, exist_ok=True)
+        value = secrets.token_urlsafe(32)
+        try:
+            fd = os.open(str(path), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+        except FileExistsError:
+            if path.read_text(encoding="utf-8").strip():
+                continue  # the concurrent creator landed its value; re-read
+            try:
+                path.unlink()  # a create that was interrupted before the secret landed
+            except OSError:
+                pass  # its owner still holds the handle; its write wins shortly
+            continue
+        # Seal while the file has no secret yet — the no-secret window inherits
+        # the vault's DACL and says nothing a copy could use — then write into
+        # the sealed DACL.
+        try:
+            seal_private(path)
+        finally:
+            os.close(fd)
+        with open(path, "w", encoding="utf-8") as fh:
+            fh.write(value + "\n")
+        return value
+
+
+def token_path():
+    return VAULT / ".trust" / TOKEN_NAME
+
+
+def ensure_token() -> str:
+    """Create one local-only bearer token without ever rendering it to output."""
+    return _persisted_secret(TOKEN_NAME)
+
+
+def session_value() -> str:
+    """The dashboard cookie secret is persisted like the bearer token, so any
+    serve process on the port honours what any other process issued."""
+    return _persisted_secret(SESSION_NAME)
+
+
+def allowed_origins() -> tuple:
+    raw = os.environ.get("BRAIN_HTTP_ALLOWED_ORIGINS", "")
+    if not raw:
+        return DEFAULT_ALLOWED_ORIGINS
+    return tuple(origin.strip() for origin in raw.split(",") if origin.strip())
 
 
 def _int(value, default=0):
@@ -37,6 +114,32 @@ def _int(value, default=0):
         return int(value)
     except (TypeError, ValueError):
         return default
+
+
+def _flag(value):
+    return str(value if value is not None else "").lower() in ("1", "true", "yes")
+
+
+class ThreadingHTTPServer(_BaseHTTPServer):
+    """One port, one listener — and no tracebacks for browsers that hang up.
+
+    stdlib sets SO_REUSEADDR, which on nt lets a second bind steal the port
+    instead of failing, so the OSError branch in main() never runs and two
+    serves coexist silently. Keep reuse only where it means TIME_WAIT
+    tolerance, and swallow the connection errors an aborting browser raises.
+    """
+
+    allow_reuse_address = sys.platform != "win32"
+    QUIET_CLIENT_ERRORS = (ConnectionAbortedError, ConnectionResetError,
+                           BrokenPipeError)
+
+    def handle_error(self, request, client_address):
+        exc = sys.exc_info()[1]
+        if isinstance(exc, self.QUIET_CLIENT_ERRORS):
+            print(f"{client_address[0]}: client disconnected mid-response "
+                  f"({type(exc).__name__})", file=sys.stderr)
+            return
+        super().handle_error(request, client_address)
 
 
 class Handler(SimpleHTTPRequestHandler):
@@ -49,15 +152,104 @@ class Handler(SimpleHTTPRequestHandler):
         if VERBOSE:
             sys.stderr.write("[http] " + (fmt % args) + "\n")
 
+    def _loopback_client(self) -> bool:
+        return self.client_address[0] in ("127.0.0.1", "::1")
+
+    def _origin_allowed(self, origin: str) -> bool:
+        """A browser is same-origin when its Origin matches the Host we are serving.
+
+        evil.com cannot make the browser claim a 127.0.0.1 origin, so Host
+        equality is the standard CSRF check; the explicit allow-list covers the
+        Vite dev proxy whose port differs from ours.
+        """
+        if origin in allowed_origins():
+            return True
+        host = (self.headers.get("Host") or "").strip().lower()
+        if not host:
+            return False
+        try:
+            parsed = urlparse(origin)
+            if parsed.scheme not in ("http", "https") or not parsed.hostname:
+                return False
+            host_parsed = urlparse("//" + host)
+            if not host_parsed.hostname:
+                return False
+        except ValueError:
+            return False
+        origin_port = parsed.port or (443 if parsed.scheme == "https" else 80)
+        host_port = host_parsed.port or 80
+        return (parsed.hostname.lower() == host_parsed.hostname.lower()
+                and origin_port == host_port)
+
+    def _session_ok(self) -> bool:
+        cookie = SimpleCookie(self.headers.get("Cookie", ""))
+        supplied = cookie.get(SESSION_COOKIE)
+        return bool(supplied) and hmac.compare_digest(supplied.value, session_value())
+
+    def _set_session_cookie(self):
+        # The cookie is only handed to loopback clients; the server binds
+        # loopback by default and the served page is the only consumer.
+        if not self._loopback_client():
+            return
+        self.send_header(
+            "Set-Cookie",
+            f"{SESSION_COOKIE}={session_value()}; Path=/; HttpOnly; "
+            f"SameSite=Strict; Max-Age={SESSION_MAX_AGE}")
+
     def end_headers(self):
-        self.send_header("Access-Control-Allow-Origin", "*")
+        origin = self.headers.get("Origin")
+        if origin and self._origin_allowed(origin):
+            self.send_header("Access-Control-Allow-Origin", origin)
+            self.send_header("Vary", "Origin")
         self.send_header("Access-Control-Allow-Methods", "GET, POST, DELETE, OPTIONS")
-        self.send_header("Access-Control-Allow-Headers", "Content-Type")
+        self.send_header("Access-Control-Allow-Headers", "Authorization, Content-Type")
         super().end_headers()
 
     def do_OPTIONS(self):
+        origin = self.headers.get("Origin")
+        if origin and not self._origin_allowed(origin):
+            return self._error(BrainError("origin is not allowed"), status=403)
         self.send_response(204)
         self.end_headers()
+
+    def _mutation_authorized(self):
+        """Reject browser CSRF first, then verify a local credential.
+
+        A foreign Origin is refused before any credential is compared. Browser
+        pages served by `brain serve` may authenticate with the loopback session
+        cookie; CLI, MCP and curl callers keep using the bearer token exactly
+        as before.
+        """
+        origin = self.headers.get("Origin")
+        if origin and not self._origin_allowed(origin):
+            self._error(BrainError("origin is not allowed"), status=403)
+            return False
+        if origin and self._session_ok():
+            return True
+        supplied = self.headers.get("Authorization", "")
+        prefix = "Bearer "
+        message = ("browser session or bearer token required" if origin
+                   else "bearer token required")
+        if not supplied.startswith(prefix) or not hmac.compare_digest(
+                supplied[len(prefix):], ensure_token()):
+            self._error(BrainError(message), status=401)
+            return False
+        return True
+
+    def _token_actor(self, body=None):
+        """A body can name a target agent; the token's serving seat is the actor.
+
+        Amendment 1 (msg-20261112080539Z-qoder): while trust is bootstrap, an
+        explicit agent named in the request body wins over the serving seat —
+        parity with the CLI's BRAIN_AGENT assertion, so a proxy write lands as
+        the caller, not the token's seat. An unresolvable name falls back to
+        the serving seat rather than inventing an identity.
+        """
+        seat = board.resolve_agent(os.environ.get("BRAIN_AGENT", "")) or "operator"
+        explicit = board.resolve_agent(str((body or {}).get("agent") or ""))
+        if explicit and explicit != "unknown":
+            return f"agent:{explicit}", explicit
+        return f"seat:{seat}", seat
 
     def _send(self, payload, status=200, content_type="application/json; charset=utf-8"):
         if isinstance(payload, (dict, list)):
@@ -72,6 +264,16 @@ class Handler(SimpleHTTPRequestHandler):
 
     def _error(self, exc, status=400):
         self._send({"error": str(exc), "type": type(exc).__name__}, status=status)
+
+    def _busy(self, exc):
+        body = json.dumps({"error": str(exc), "type": type(exc).__name__,
+                           "holder": lock_status()["owner"]}).encode("utf-8")
+        self.send_response(503)
+        self.send_header("Content-Type", "application/json; charset=utf-8")
+        self.send_header("Content-Length", str(len(body)))
+        self.send_header("Retry-After", "1")
+        self.end_headers()
+        self.wfile.write(body)
 
     def _body(self):
         length = _int(self.headers.get("Content-Length"), 0)
@@ -93,6 +295,18 @@ class Handler(SimpleHTTPRequestHandler):
         query = query if query is not None else self._query()
         return str(query.get("all", "")).lower() in ("1", "true", "yes")
 
+    def _require_scope(self, query):
+        """A scoped list must be asked a scoped question, never answered with a
+        silent default-workspace subset."""
+        if "workspace" not in query and not self._all_workspaces(query):
+            raise BrainError("workspace parameter is required: pass "
+                             "workspace=<slug> for one workspace or all=1 for "
+                             "every workspace")
+
+    def _mutation_lock(self, method, path, workspace=""):
+        return lock(timeout=HTTP_LOCK_TIMEOUT, command=f"HTTP {method} {path}",
+                    workspace=workspace)
+
     # ---- GET ----
 
     def do_GET(self):
@@ -101,6 +315,19 @@ class Handler(SimpleHTTPRequestHandler):
         try:
             if path == "/api/health":
                 return self._send({"ok": True, "vault": str(VAULT), "time": now()})
+            if path == "/api/session":
+                # Loopback handshake for the served dashboard: the browser picks
+                # up its mutation credential here (or from the served index.html).
+                body = json.dumps({"session": True}).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json; charset=utf-8")
+                self.send_header("Content-Length", str(len(body)))
+                self._set_session_cookie()
+                self.end_headers()
+                self.wfile.write(body)
+                return
+            if path == "/api/lock":
+                return self._send(lock_status())
             if path == "/agent/bootstrap":
                 return self._send(
                     agents.bootstrap_brief(agent=query.get("agent", ""),
@@ -116,27 +343,42 @@ class Handler(SimpleHTTPRequestHandler):
             if path == "/api/runs":
                 return self._send(dispatch.all_run_records(self._workspace(query)))
             if path == "/api/tasks":
+                self._require_scope(query)
                 return self._send(self._tasks(query))
+            if path == "/api/agents":
+                self._require_scope(query)
+                return self._send(self._agents(query))
             if path == "/api/specs":
+                self._require_scope(query)
                 return self._send(self._specs(query))
             if path == "/api/goals":
+                self._require_scope(query)
                 return self._send(self._goals(query))
             if path == "/api/claims":
+                self._require_scope(query)
                 return self._send(self._claims(query))
             if path == "/api/recall":
+                self._require_scope(query)
                 return self._send(self._recall(query))
             if path == "/api/graph":
+                self._require_scope(query)
                 return self._send(self._graph(query))
             if path == "/api/leases":
                 return self._send(self._leases(query))
             if path == "/api/handoffs":
                 return self._send(self._handoffs(query))
             if path == "/api/context":
+                self._require_scope(query)
                 return self._send(self._context(query))
             if path == "/api/notes":
+                self._require_scope(query)
                 return self._send(self._notes(query))
             if path == "/api/squad":
+                self._require_scope(query)
                 return self._send(squad.squad_status(self._workspace(query)))
+            if path in ("/api/seats", "/api/seat"):
+                self._require_scope(query)
+                return self._send(seats.list_seats(self._workspace(query)))
             if path == "/api/deliberation":
                 task_id = query.get("task") or query.get("task_id", "")
                 if not task_id:
@@ -144,6 +386,34 @@ class Handler(SimpleHTTPRequestHandler):
                 return self._send(deliberation.get_room(task_id, self._workspace(query)))
             if path == "/api/logs":
                 return self._send(self._logs(query))
+            if path == "/api/sessions":
+                self._require_scope(query)
+                return self._send(self._sessions(query))
+            if path == "/api/check-files":
+                return self._send(self._check_files(query))
+            if path == "/api/whoami":
+                return self._send(self._whoami(query))
+            if path == "/api/doctor":
+                return self._send(self._doctor())
+            if path == "/api/next":
+                self._require_scope(query)
+                return self._send(board.next_action(
+                    query.get("agent", ""), workspace=query.get("workspace", ""),
+                    project=query.get("project", "")))
+            if path == "/api/route":
+                self._require_scope(query)
+                return self._send(board.route(
+                    query.get("agent", ""), query.get("prompt", ""),
+                    workspace=query.get("workspace", ""),
+                    project=query.get("project", "")))
+            if path == "/api/models":
+                return self._send(self._models(query))
+            if path == "/api/verify":
+                return self._send(self._verify(query))
+            if path == "/api/related":
+                self._require_scope(query)
+                return self._send(knowledge.related(
+                    query.get("claim_id", ""), workspace=query.get("workspace", "")))
         except BrainError as exc:
             return self._error(exc, 409 if isinstance(exc, (LeaseConflict, ReviewGate, CycleDetectedError, DeliberationGate)) else 400)
         except Exception as exc:  # never take the dashboard down
@@ -157,6 +427,28 @@ class Handler(SimpleHTTPRequestHandler):
 
     def _workspaces(self):
         return [ws_mod.describe(explicit=slug) for slug in ws_mod.all_slugs()]
+
+    def _workspaces_write(self, body):
+        action = body.get("action", "")
+        name = body.get("name", "")
+        path = body.get("path", "")
+        if action == "add":
+            if not name:
+                raise BrainError("workspace name required")
+            slug = ws_mod.register(name, path=path,
+                                   description=body.get("description", ""),
+                                   make_default=bool(body.get("default")))
+            actions = ws_mod.bind_directory(slug, path) if path else []
+            return {"slug": slug, "actions": actions}
+        if action == "bind":
+            slug = ws_mod.resolve_alias(name) if name else ws_mod.detect(path)
+            actions = ws_mod.bind_directory(slug, path)
+            return {"slug": slug, "actions": actions}
+        if action == "remove":
+            if not name:
+                raise BrainError("workspace name required")
+            return {"removed": ws_mod.unregister(name)}
+        raise BrainError(f"unknown workspaces action {action!r}")
 
     def _status(self):
         # Reads only: atomic writes mean no lock is needed, and holding one here
@@ -233,6 +525,165 @@ class Handler(SimpleHTTPRequestHandler):
                 entry["files"] = fm["files"]
             out.append(entry)
         return out
+
+    def _agents(self, query):
+        slug = query.get("workspace", "")
+        all_workspaces = self._all_workspaces(query)
+        slugs = ws_mod.all_slugs() if all_workspaces else ws_mod.read_scope(
+            slug or ws_mod.default_workspace())
+        entries = {}
+
+        def ensure(workspace, agent):
+            canonical = board.resolve_agent(agent)
+            if not canonical or canonical == "unknown":
+                return None
+            key = (workspace, canonical)
+            if key not in entries:
+                meta = board.agent_meta(canonical)
+                entries[key] = {
+                    "id": canonical,
+                    "name": meta["name"],
+                    "code": meta["code"],
+                    "color": meta["color"],
+                    "workspace": workspace,
+                    "status": "idle",
+                    "currentTask": None,
+                    "tasks": [],
+                    "leases": [],
+                    "unreadCount": 0,
+                    "lastEventAt": "",
+                    "sessions": [],
+                    "messages": [],
+                    "_activeSessions": [],
+                }
+            return entries[key]
+
+        tasks = board.list_tasks(workspace=slug, all_workspaces=all_workspaces)
+        for task in tasks:
+            fm = task["fm"]
+            entry = ensure(task["workspace"], fm.get("agent"))
+            if entry is None:
+                continue
+            entry["tasks"].append({
+                "id": task["id"],
+                "title": fm.get("title", "Untitled task"),
+                "status": fm.get("status", "backlog"),
+                "updatedAt": fm.get("updated", ""),
+            })
+            entry["lastEventAt"] = max(entry["lastEventAt"], str(fm.get("updated") or ""))
+
+        sessions = coordination.list_sessions(workspace=slug, all_workspaces=all_workspaces)
+        for session in sessions:
+            fm = session["fm"]
+            entry = ensure(session["workspace"], fm.get("agent"))
+            if entry is None:
+                continue
+            summary = {
+                "id": session["id"],
+                "status": fm.get("status", ""),
+                "task": fm.get("task", ""),
+                "taskId": fm.get("task_id", ""),
+                "started": fm.get("started", ""),
+                "updated": fm.get("updated", ""),
+                "ended": fm.get("ended", ""),
+            }
+            entry["sessions"].append(summary)
+            if fm.get("status") == coordination.ACTIVE:
+                entry["_activeSessions"].append(summary)
+            entry["lastEventAt"] = max(
+                entry["lastEventAt"], str(fm.get("updated") or fm.get("started") or ""))
+
+        for workspace in slugs:
+            messages_root = ws_mod.workspace_dir(workspace) / messaging.MESSAGES_DIR
+            if not messages_root.is_dir():
+                continue
+            for inbox in messages_root.glob("inbox-*"):
+                if not inbox.is_dir():
+                    continue
+                agent = inbox.name[len("inbox-"):]
+                entry = ensure(workspace, agent)
+                if entry is None:
+                    continue
+                messages = messaging.read_inbox(agent, workspace, unread_only=False)
+                entry["unreadCount"] = sum(not message["read"] for message in messages)
+                for message in messages:
+                    entry["messages"].append({
+                        "id": message["id"],
+                        "from": message["from"],
+                        "kind": message["kind"],
+                        "taskId": message["task_id"],
+                        "read": message["read"],
+                        "created": message["created"],
+                        "body": message["body"],
+                    })
+                    entry["lastEventAt"] = max(entry["lastEventAt"], message["created"])
+
+        for target, info in store.build_locks().items():
+            if info["workspace"] not in slugs:
+                continue
+            entry = ensure(info["workspace"], info.get("agent"))
+            if entry is not None:
+                entry["leases"].append(target)
+
+        recent_events = events.read_events(workspace=slug, all_workspaces=all_workspaces,
+                                           reverse=True, limit=0)
+        for event in recent_events:
+            actor = str(event.get("actor") or "")
+            if not actor.startswith("agent:"):
+                continue
+            entry = ensure(event.get("workspace") or slug, actor[len("agent:"):])
+            if entry is not None:
+                entry["lastEventAt"] = max(entry["lastEventAt"],
+                                           str(event.get("timestamp") or ""))
+
+        task_priority = {"running": 0, "blocked": 1, "review": 2, "coordinating": 3,
+                         "planning": 4, "ready": 5, "backlog": 6}
+        result = []
+        for entry in entries.values():
+            entry["tasks"].sort(key=lambda task: task["updatedAt"], reverse=True)
+            entry["sessions"].sort(key=lambda session: session["started"], reverse=True)
+            entry["messages"].sort(key=lambda message: message["created"], reverse=True)
+            entry["leases"].sort()
+            active_sessions = entry.pop("_activeSessions")
+            tasks_by_id = {task["id"]: task for task in entry["tasks"]}
+            for session in active_sessions:
+                if session["taskId"] in tasks_by_id:
+                    entry["currentTask"] = tasks_by_id[session["taskId"]]
+                    break
+                if session["taskId"] or session["task"]:
+                    entry["currentTask"] = {
+                        "id": session["taskId"],
+                        "title": session["task"] or session["taskId"],
+                        "status": "running",
+                        "updatedAt": session["updated"],
+                    }
+                    break
+            if entry["currentTask"] is None:
+                candidates = [task for task in entry["tasks"] if task["status"] != "done"]
+                candidates.sort(key=lambda task: (
+                    task_priority.get(task["status"], 10), task["updatedAt"]))
+                if candidates:
+                    entry["currentTask"] = candidates[0]
+
+            task_states = {task["status"] for task in entry["tasks"]}
+            last_event = parse_ts(entry["lastEventAt"])
+            is_stale = (last_event is not None and
+                        (datetime.now(timezone.utc) - last_event).total_seconds() > 86400)
+            if active_sessions:
+                entry["status"] = "running"
+            elif "blocked" in task_states:
+                entry["status"] = "blocked"
+            elif "review" in task_states:
+                entry["status"] = "review"
+            elif is_stale:
+                entry["status"] = "stale"
+            entry["sessions"] = entry["sessions"][:6]
+            entry["messages"] = entry["messages"][:6]
+            result.append(entry)
+
+        status_priority = {"running": 0, "blocked": 1, "review": 2, "idle": 3, "stale": 4}
+        return sorted(result, key=lambda entry: (
+            status_priority.get(entry["status"], 5), entry["workspace"], entry["id"]))
 
     def _specs(self, query):
         specs = board.list_specs(workspace=query.get("workspace", ""),
@@ -421,18 +872,109 @@ class Handler(SimpleHTTPRequestHandler):
                     })
         return entries
 
+    def _sessions(self, query):
+        rows = coordination.list_sessions(
+            agent=query.get("agent", ""), workspace=query.get("workspace", ""),
+            project=query.get("project", ""),
+            active_only=_flag(query.get("active")),
+            all_workspaces=self._all_workspaces(query))
+        out = []
+        for session in rows:
+            fm = session["fm"]
+            out.append({
+                "id": session["id"],
+                "agent": fm.get("agent", ""),
+                "status": fm.get("status", ""),
+                "task": fm.get("task", ""),
+                "task_id": fm.get("task_id", ""),
+                "project": fm.get("project", ""),
+                "files": fm.get("files"),
+                "lease_expires": fm.get("lease_expires", ""),
+                "started": fm.get("started", ""),
+                "updated": fm.get("updated", ""),
+                "ended": fm.get("ended", ""),
+                "target_agent": fm.get("target_agent", ""),
+                "test_status": fm.get("test_status", ""),
+                "workspace": session["workspace"],
+            })
+        return out
+
+    def _check_files(self, query):
+        files = query.get("files", "")
+        conflicts = coordination.check_files(files, workspace=query.get("workspace", ""))
+        return {"ok": not conflicts, "files": files,
+                "conflicts": [{"file": target, **info} for target, info in conflicts]}
+
+    def _whoami(self, query):
+        agent = board.resolve_agent(query.get("agent", "")) or "operator"
+        slug = ws_mod.detect(explicit=query.get("workspace", ""))
+        active = [s for s in coordination.list_sessions(workspace=slug, active_only=True)
+                  if board.resolve_agent(s["fm"].get("agent")) == agent]
+        raw_files = active[0]["fm"].get("files") if active else []
+        if isinstance(raw_files, list):
+            leases = raw_files
+        else:
+            leases = [f.strip() for f in str(raw_files).split(",") if f.strip()]
+        return {
+            "agent": agent,
+            "role": board.role_of(agent),
+            "workspace": slug,
+            "workspace_path": ws_mod.entry(slug).get("path", ""),
+            "vault": str(VAULT),
+            "session": active[0]["id"] if active else None,
+            "leases": leases,
+        }
+
+    def _doctor(self):
+        # doctor's check logic lives in the CLI; reuse it verbatim rather than
+        # duplicating the checks here.
+        import io
+        from contextlib import redirect_stdout
+        from types import SimpleNamespace
+        from .cli import Out, cmd_doctor
+        buffer = io.StringIO()
+        with redirect_stdout(buffer):
+            cmd_doctor(SimpleNamespace(), Out(as_json=True), None)
+        return json.loads(buffer.getvalue())
+
+    def _models(self, query):
+        from . import models
+        action = query.get("action", "") or "list"
+        agent = query.get("agent", "")
+        if action == "recommend":
+            return models.recommend_model(
+                agent, prompt=query.get("prompt", ""), role=query.get("role", ""),
+                files=[f.strip() for f in (query.get("files", "") or "").split(",")
+                       if f.strip()])
+        return models.list_all_models(agent)
+
+    def _verify(self, query):
+        claim_id = query.get("id", "")
+        problems = knowledge.verify(claim_id, deep=True)
+        pending = [] if claim_id else knowledge.unreviewed(
+            query.get("workspace", ""), all_workspaces=True)
+        return {"ok": not problems, "problems": problems,
+                "unreviewed": len(pending), "unreviewed_examples": pending[:5]}
+
     # ---- POST / DELETE ----
 
     def do_POST(self):
         path = urlparse(self.path).path
+        if not self._mutation_authorized():
+            return
+        mutation_lock = None
         try:
             body = self._body()
+            mutation_lock = self._mutation_lock("POST", path,
+                                                body.get("workspace", "") or self._workspace())
+            mutation_lock.__enter__()
+            actor, actor_seat = self._token_actor(body)
             if path == "/api/tasks":
                 result = board.create_task(
                     title=body.get("title", ""), workspace=body.get("workspace", ""),
                     project=body.get("project", ""), spec_id=body.get("spec_id", ""),
                     agent=body.get("agent", ""), phase=body.get("phase", ""),
-                    files=body.get("files", ""))
+                    files=body.get("files", ""), actor=actor)
                 return self._send({"success": True, **{k: str(v) for k, v in result.items()}})
             if path.startswith("/api/tasks/") and path.endswith("/move"):
                 task_id = path.split("/")[3]
@@ -440,11 +982,11 @@ class Handler(SimpleHTTPRequestHandler):
                                     workspace=body.get("workspace", ""),
                                     agent=body.get("agent", ""), notes=body.get("notes", ""),
                                     force=bool(body.get("force")),
-                                    tests=body.get("tests", ""))
+                                    tests=body.get("tests", ""), actor=actor)
                 return self._send({"success": True, **result})
             if path.startswith("/api/tasks/") and path.endswith("/terminate"):
                 task_id = path.split("/")[3]
-                return self._send({"success": True, **self._terminate(task_id, body)})
+                return self._send({"success": True, **self._terminate(task_id, body, actor)})
             if path == "/api/dispatch":
                 result = dispatch.dispatch(body.get("task_id", ""), agent=body.get("agent", ""),
                                            workspace=body.get("workspace", ""),
@@ -465,7 +1007,7 @@ class Handler(SimpleHTTPRequestHandler):
                 return self._send({"success": True, **coordination.post(
                     text=body.get("text", ""), workspace=body.get("workspace", ""),
                     project=body.get("project", ""), tags=body.get("tags", ""),
-                    agent=body.get("agent", "operator"), topic=body.get("topic", ""))})
+                    agent=actor_seat, topic=body.get("topic", ""))})
             if path == "/api/squad":
                 return self._send({"success": True, **squad.save_squad(
                     body, body.get("workspace") or self._workspace(self._query()))})
@@ -474,6 +1016,17 @@ class Handler(SimpleHTTPRequestHandler):
                     role=body.get("role", ""),
                     agent=body.get("agent", ""),
                     workspace=body.get("workspace") or self._workspace(self._query()))})
+            if path == "/api/squad/auto":
+                return self._send({"success": True, **squad.decide_roles(
+                    workspace=body.get("workspace") or self._workspace(self._query()),
+                    force=bool(body.get("force", False)),
+                    actor=actor)})
+            if path == "/api/squad/claim":
+                return self._send({"success": True, **squad.claim_role(
+                    role=body.get("role", ""),
+                    agent=body.get("agent", ""),
+                    workspace=body.get("workspace") or self._workspace(self._query()),
+                    reason=body.get("reason", ""))})
             if path == "/api/deliberation/open":
                 return self._send({"success": True, **deliberation.open_room(
                     task_id=body.get("task_id") or body.get("task", ""),
@@ -483,11 +1036,11 @@ class Handler(SimpleHTTPRequestHandler):
                     participants=body.get("participants"),
                     domains=body.get("domains"),
                     max_rounds=_int(body.get("max_rounds"), 3),
-                    actor=body.get("actor", "control-plane"))})
+                    actor=actor)})
             if path == "/api/deliberation/post":
                 return self._send({"success": True, **deliberation.post_message(
                     task_id=body.get("task_id") or body.get("task", ""),
-                    sender=body.get("sender") or body.get("agent", "operator"),
+                    sender=actor_seat,
                     msg_type=body.get("type", "MESSAGE"),
                     body=body.get("body") or body.get("text", ""),
                     recipient=body.get("recipient", ""),
@@ -498,7 +1051,7 @@ class Handler(SimpleHTTPRequestHandler):
                 result = deliberation.adjudicate(
                     task_id=body.get("task_id") or body.get("task", ""),
                     workspace=body.get("workspace") or self._workspace(self._query()),
-                    actor=body.get("actor", "control-plane"),
+                    actor=actor,
                     force=bool(body.get("force")))
                 return self._send(result, status=200 if result.get("ok") else 409)
             if path == "/api/sweep":
@@ -513,23 +1066,83 @@ class Handler(SimpleHTTPRequestHandler):
                     spec=body.get("spec"),
                     workspace=body.get("workspace", ""),
                     project=body.get("project", ""),
-                    actor=body.get("actor", "agent:jarvis"),
+                    actor=actor,
                 )
                 return self._send(result)
             if path == "/api/setup":
                 return self._send({"success": True,
                                    "actions": agents.configure(dry_run=bool(body.get("dry_run")))})
+            if path == "/api/sessions":
+                return self._send({"success": True, **coordination.start(
+                    agent=body.get("agent", "") or actor_seat,
+                    workspace=body.get("workspace", ""),
+                    project=body.get("project", ""), task=body.get("task", ""),
+                    task_id=body.get("task_id", ""), files=body.get("files", ""),
+                    branch=body.get("branch", ""), worktree=body.get("worktree", ""),
+                    lease_mins=_int(body.get("lease_mins")),
+                    force=bool(body.get("force")))})
+            if path.startswith("/api/sessions/") and path.endswith("/update"):
+                return self._send({"success": True, **coordination.update(
+                    path.split("/")[3], progress=body.get("progress", ""),
+                    files=body.get("files", ""),
+                    extend_lease=_int(body.get("extend_lease_mins")),
+                    workspace=body.get("workspace", ""))})
+            if path.startswith("/api/sessions/") and path.endswith("/reserve"):
+                return self._send({"success": True, **coordination.reserve(
+                    path.split("/")[3], body.get("files", ""),
+                    lease_mins=_int(body.get("lease_mins")),
+                    workspace=body.get("workspace", ""),
+                    force=bool(body.get("force")))})
+            if path.startswith("/api/sessions/") and path.endswith("/end"):
+                return self._send({"success": True, **coordination.end(
+                    path.split("/")[3], summary=body.get("summary", ""),
+                    target_agent=body.get("target_agent", ""),
+                    next_steps=body.get("next_steps", ""),
+                    modified_files=body.get("modified_files", ""),
+                    test_status=body.get("test_status", ""),
+                    workspace=body.get("workspace", ""))})
+            if path.startswith("/api/claims/") and path.endswith("/elevate"):
+                return self._send({"success": True, **knowledge.elevate(
+                    path.split("/")[3], maturity=body.get("maturity", "canonical"),
+                    workspace=body.get("workspace", ""), note=body.get("note", ""))})
+            if path.startswith("/api/claims/") and path.endswith("/review"):
+                return self._send({"success": True, **knowledge.review(
+                    path.split("/")[3], workspace=body.get("workspace", ""),
+                    note=body.get("note", ""))})
+            if path.startswith("/api/claims/") and path.endswith("/dispute"):
+                return self._send({"success": True, **knowledge.dispute(
+                    path.split("/")[3], reason=body.get("reason", ""),
+                    by=body.get("by", ""))})
+            if path.startswith("/api/claims/") and path.endswith("/supersede"):
+                return self._send({"success": True, **knowledge.supersede(
+                    path.split("/")[3], body.get("new_claim_id", ""))})
+            if path == "/api/promote":
+                return self._send({"success": True, **knowledge.promote(
+                    body.get("context_id", ""), workspace=body.get("workspace", ""),
+                    confidence=body.get("confidence", 0.9), tags=body.get("tags", ""))})
+            if path == "/api/specs":
+                return self._send({"success": True, **board.create_spec(
+                    title=body.get("title", ""), spec=body.get("spec", ""),
+                    workspace=body.get("workspace", ""),
+                    project=body.get("project", ""), phases=body.get("phases", ""))})
+            if path == "/api/workspaces":
+                return self._send({"success": True, **self._workspaces_write(body)})
         except (ReviewGate, LeaseConflict, CycleDetectedError, DeliberationGate) as exc:
             return self._error(exc, 409)
         except NotFound as exc:
             return self._error(exc, 404)
+        except TimeoutError as exc:
+            return self._busy(exc)
         except BrainError as exc:
             return self._error(exc, 400)
         except Exception as exc:
             return self._error(exc, 500)
+        finally:
+            if mutation_lock is not None:
+                mutation_lock.__exit__(None, None, None)
         return self._send({"error": f"unknown endpoint {path}"}, status=404)
 
-    def _terminate(self, task_id, body):
+    def _terminate(self, task_id, body, actor):
         slug = body.get("workspace", "")
         found = board.get_task(task_id, slug)
         if not found:
@@ -540,11 +1153,16 @@ class Handler(SimpleHTTPRequestHandler):
                 coordination.end(session["id"], summary="terminated by operator",
                                  workspace=slug)
         return board.move(task_id, "done", workspace=slug, agent="operator",
-                          notes="terminated by operator")
+                          notes="terminated by operator", actor=actor)
 
     def do_DELETE(self):
         path = urlparse(self.path).path
+        if not self._mutation_authorized():
+            return
+        mutation_lock = None
         try:
+            mutation_lock = self._mutation_lock("DELETE", path, self._workspace())
+            mutation_lock.__enter__()
             if path.startswith("/api/tasks/"):
                 task_id = path.split("/")[3]
                 slug = self._query().get("workspace", "")
@@ -559,7 +1177,24 @@ class Handler(SimpleHTTPRequestHandler):
                 return self._send({"success": True, "deleted": task_id, "workspace": slug})
         except BrainError as exc:
             return self._error(exc, 400)
+        except TimeoutError as exc:
+            return self._busy(exc)
+        finally:
+            if mutation_lock is not None:
+                mutation_lock.__exit__(None, None, None)
         return self._send({"error": f"unknown endpoint {path}"}, status=404)
+
+    def do_PATCH(self):
+        if not self._mutation_authorized():
+            return
+        mutation_lock = self._mutation_lock("PATCH", urlparse(self.path).path, self._workspace())
+        try:
+            mutation_lock.__enter__()
+            return self._send({"error": "PATCH is not supported"}, status=405)
+        except TimeoutError as exc:
+            return self._busy(exc)
+        finally:
+            mutation_lock.__exit__(None, None, None)
 
     # ---- static ----
 
@@ -581,6 +1216,8 @@ class Handler(SimpleHTTPRequestHandler):
         self.send_response(200)
         self.send_header("Content-Type", mime or "application/octet-stream")
         self.send_header("Content-Length", str(len(content)))
+        if target.name == "index.html":
+            self._set_session_cookie()
         self.end_headers()
         self.wfile.write(content)
 
@@ -597,6 +1234,7 @@ def _human(stamp: str) -> str:
 
 def main(port: int = PORT, host: str = HOST) -> int:
     stdout_utf8()
+    ensure_token()
     l0.write("")
     try:
         server = ThreadingHTTPServer((host, port), Handler)

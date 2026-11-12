@@ -1,12 +1,11 @@
 import React, { useState, useEffect } from 'react';
 import { QueueTask, DaemonLoadInfo } from '../types';
+import { useReducedMotion } from 'motion/react';
 import { useTrackComponentRender } from '../hooks/usePerformanceProfiler';
 
 interface NetworkLoadBalancerViewProps {
   daemonLoads: DaemonLoadInfo[];
   queueTasks: QueueTask[];
-  onOpenDeployModal: () => void;
-  onAddQueueTask?: (task: QueueTask) => void;
 }
 
 const hexToRgba = (hex: string, alpha: number) => {
@@ -20,12 +19,12 @@ const hexToRgba = (hex: string, alpha: number) => {
 export const NetworkLoadBalancerView: React.FC<NetworkLoadBalancerViewProps> = ({
   daemonLoads,
   queueTasks,
-  onOpenDeployModal,
 }) => {
   useTrackComponentRender('NetworkLoadBalancerView');
   const [tasksList, setTasksList] = useState<QueueTask[]>(queueTasks);
   const [activeTab, setActiveTab] = useState<'overview' | 'regions'>('overview');
   const [liveLoads, setLiveLoads] = useState<DaemonLoadInfo[]>(daemonLoads);
+  const shouldReduceMotion = useReducedMotion();
 
   useEffect(() => {
     setLiveLoads(daemonLoads);
@@ -60,20 +59,6 @@ export const NetworkLoadBalancerView: React.FC<NetworkLoadBalancerViewProps> = (
     );
   };
 
-  const simulateBurst = () => {
-    setLiveLoads((prev) =>
-      prev.map((d) => {
-        const boost = Math.floor(Math.random() * 4) + 2;
-        const newThreads = Math.min(15, d.activeThreads + boost);
-        return {
-          ...d,
-          activeThreads: newThreads,
-          loadPercent: Math.min(98, Math.round(newThreads * 9 + 15)),
-        };
-      })
-    );
-  };
-
   const resetLoads = () => {
     setLiveLoads(daemonLoads);
   };
@@ -87,8 +72,11 @@ export const NetworkLoadBalancerView: React.FC<NetworkLoadBalancerViewProps> = (
             <h1 className="text-2xl md:text-3xl font-light tracking-tight text-white">
               System Load Balancer
             </h1>
-            <span className="font-code-sm text-xs px-2.5 py-0.5 rounded-full bg-[#4ADE80]/15 text-[#4ADE80] border border-[#4ADE80]/30 font-medium">
-              HEALTHY
+            <span
+              className="font-code-sm text-xs px-2.5 py-0.5 rounded-full bg-white/5 text-white/50 border border-white/10 font-medium"
+              title="No load-balancer or mesh telemetry is reported by the backend"
+            >
+              no live mesh data
             </span>
           </div>
           <p className="font-code-sm text-xs text-white/40 mt-1">
@@ -97,14 +85,8 @@ export const NetworkLoadBalancerView: React.FC<NetworkLoadBalancerViewProps> = (
         </div>
 
         <div className="flex items-center gap-2">
-          <button
-            onClick={simulateBurst}
-            className="px-3.5 py-2 bg-white/5 hover:bg-white/10 text-white/80 hover:text-white border border-white/10 rounded-full font-code-sm text-xs flex items-center gap-1.5 transition-all cursor-pointer"
-            title="Simulate load burst to see pulse acceleration"
-          >
-            <span className="material-symbols-outlined text-[15px] text-[#E5A93C]">bolt</span>
-            Simulate Traffic Spike
-          </button>
+          {/* The former "Simulate Traffic Spike" button grew daemon threads from
+              Math.random() - removed; no random telemetry is generated here. */}
           <button
             onClick={resetLoads}
             className="p-2 bg-white/5 hover:bg-white/10 text-white/60 hover:text-white border border-white/10 rounded-full font-code-sm text-xs transition-all cursor-pointer"
@@ -112,18 +94,26 @@ export const NetworkLoadBalancerView: React.FC<NetworkLoadBalancerViewProps> = (
           >
             <span className="material-symbols-outlined text-[15px]">restart_alt</span>
           </button>
+          {/* No agent-creation endpoint exists; the control is disabled and
+              labelled instead of pretending to deploy. */}
           <button
-            onClick={onOpenDeployModal}
-            className="px-4 py-2 bg-[#C9A86A] hover:bg-[#dfc188] text-black font-semibold rounded-full font-code-sm text-xs flex items-center gap-1.5 transition-all shadow-[0_0_12px_rgba(201,168,106,0.25)] cursor-pointer"
+            disabled
+            title="Not implemented: no backend endpoint creates agent daemons"
+            className="px-4 py-2 bg-white/5 text-white/40 border border-white/10 rounded-full font-code-sm text-xs flex items-center gap-1.5 cursor-not-allowed"
           >
             <span className="material-symbols-outlined text-[16px]">add_circle</span>
-            Deploy Agent
+            Deploy unavailable
           </button>
         </div>
       </div>
 
       {/* Daemon Load Capacities Cards with Dynamic Visual Pulse Animation */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+        {liveLoads.length === 0 && (
+          <div className="sm:col-span-2 lg:col-span-4 h-24 border border-dashed border-white/10 rounded-2xl flex items-center justify-center text-white/30 font-code-sm text-xs">
+            No daemon load data reported by the backend.
+          </div>
+        )}
         {liveLoads.map((d) => {
           const isHigh = d.loadPercent > 80;
           const threads = Math.max(0, d.activeThreads);
@@ -148,7 +138,9 @@ export const NetworkLoadBalancerView: React.FC<NetworkLoadBalancerViewProps> = (
             <div
               key={d.name}
               style={{
-                animation: `daemon-card-pulse ${pulseDuration.toFixed(2)}s ease-in-out infinite`,
+                animation: shouldReduceMotion
+                  ? undefined
+                  : `daemon-card-pulse ${pulseDuration.toFixed(2)}s ease-in-out infinite`,
                 ['--daemon-border-idle' as string]: borderIdle,
                 ['--daemon-border-pulse' as string]: borderActive,
                 ['--daemon-pulse-color-idle' as string]: glowIdle,
@@ -178,7 +170,9 @@ export const NetworkLoadBalancerView: React.FC<NetworkLoadBalancerViewProps> = (
                         className="absolute inline-flex h-full w-full rounded-full opacity-75"
                         style={{
                           backgroundColor: d.color,
-                          animation: `daemon-beacon-ring ${pulseDuration.toFixed(2)}s cubic-bezier(0, 0, 0.2, 1) infinite`,
+                          animation: shouldReduceMotion
+                            ? undefined
+                            : `daemon-beacon-ring ${pulseDuration.toFixed(2)}s cubic-bezier(0, 0, 0.2, 1) infinite`,
                         }}
                       />
                       <span
@@ -204,8 +198,10 @@ export const NetworkLoadBalancerView: React.FC<NetworkLoadBalancerViewProps> = (
                             style={{
                               backgroundColor: d.color,
                               height: `${Math.max(25, Math.min(100, (threads / 6) * 100 * multiplier))}%`,
-                              animation: `daemon-thread-spark ${pulseDuration.toFixed(2)}s ease-in-out infinite`,
-                              animationDelay: `${barIdx * 0.12}s`,
+                              animation: shouldReduceMotion
+                                ? undefined
+                                : `daemon-thread-spark ${pulseDuration.toFixed(2)}s ease-in-out infinite`,
+                              animationDelay: shouldReduceMotion ? undefined : `${barIdx * 0.12}s`,
                             }}
                           />
                         ))}
@@ -322,7 +318,7 @@ export const NetworkLoadBalancerView: React.FC<NetworkLoadBalancerViewProps> = (
                     <span
                       className={`px-2 py-0.5 rounded-full text-[9px] font-medium ${
                         q.status === 'Processing'
-                          ? 'bg-[#C9A86A]/15 text-[#C9A86A] animate-pulse'
+                          ? `bg-[#C9A86A]/15 text-[#C9A86A] ${shouldReduceMotion ? '' : 'animate-pulse'}`
                           : 'bg-white/10 text-white/40'
                       }`}
                     >
@@ -343,6 +339,11 @@ export const NetworkLoadBalancerView: React.FC<NetworkLoadBalancerViewProps> = (
                 </div>
               );
             })}
+            {tasksList.length === 0 && (
+              <div className="h-20 border border-dashed border-white/10 rounded-xl flex items-center justify-center text-white/30 text-xs">
+                No in-flight requests.
+              </div>
+            )}
           </div>
         </div>
 
@@ -353,44 +354,13 @@ export const NetworkLoadBalancerView: React.FC<NetworkLoadBalancerViewProps> = (
               <span className="text-[10px] text-white/60 uppercase tracking-[0.2em] font-medium">
                 Traffic Distribution
               </span>
-              <span className="font-code-sm text-xs text-[#C9A86A]">1,204 Req/min</span>
+              <span className="font-code-sm text-[9px] px-2 py-0.5 rounded-full bg-white/5 text-white/40 border border-white/5">demo</span>
             </div>
 
-            {/* Donut representation */}
-            <div className="relative flex items-center justify-center my-4">
-              <div className="w-32 h-32 rounded-full border-8 border-[#C9A86A] flex items-center justify-center relative shadow-[0_0_15px_rgba(201,168,106,0.2)]">
-                <div className="text-center font-code-sm">
-                  <div className="text-xl font-light text-white">1.2k</div>
-                  <div className="text-[9px] text-white/40 uppercase tracking-widest">RPS Blend</div>
-                </div>
-              </div>
-            </div>
-
-            <div className="space-y-2 font-code-sm text-xs">
-              <div className="flex justify-between items-center text-white/80">
-                <span className="flex items-center gap-2">
-                  <span className="w-2 h-2 rounded-full bg-[#C9A86A]"></span> Antigravity (45%)
-                </span>
-                <span className="font-medium">541 req/m</span>
-              </div>
-              <div className="flex justify-between items-center text-white/80">
-                <span className="flex items-center gap-2">
-                  <span className="w-2 h-2 rounded-full bg-white"></span> Claude (30%)
-                </span>
-                <span className="font-medium">361 req/m</span>
-              </div>
-              <div className="flex justify-between items-center text-white/80">
-                <span className="flex items-center gap-2">
-                  <span className="w-2 h-2 rounded-full bg-white/60"></span> Codex (18%)
-                </span>
-                <span className="font-medium">216 req/m</span>
-              </div>
-              <div className="flex justify-between items-center text-white/80">
-                <span className="flex items-center gap-2">
-                  <span className="w-2 h-2 rounded-full bg-[#4ADE80]"></span> opencode (7%)
-                </span>
-                <span className="font-medium">86 req/m</span>
-              </div>
+            {/* No traffic-mix endpoint exists; showing a donut of invented
+                percentages was removed. */}
+            <div className="h-40 border border-dashed border-white/10 rounded-2xl flex items-center justify-center text-white/30 font-code-sm text-xs text-center px-6">
+              No traffic distribution data is reported by the backend.
             </div>
           </div>
         </div>
@@ -400,10 +370,10 @@ export const NetworkLoadBalancerView: React.FC<NetworkLoadBalancerViewProps> = (
       <div className="bg-[#090909] border border-white/10 rounded-3xl p-5 crt-overlay">
         <div className="flex items-center justify-between pb-3 mb-3 border-b border-white/10 relative z-10 font-code-sm">
           <span className="text-xs text-[#C9A86A] font-semibold uppercase tracking-wider flex items-center gap-1.5">
-            <span className="material-symbols-outlined text-[16px] animate-pulse">radar</span>
+            <span className={`material-symbols-outlined text-[16px] ${shouldReduceMotion ? '' : 'animate-pulse'}`}>radar</span>
             LATENCY_MAP & Endpoint Topology
           </span>
-          <span className="text-[11px] text-[#4ADE80]">Mesh Synced: 0.4ms</span>
+          <span className="text-[11px] text-white/40">static demo values - not measured</span>
         </div>
 
         {/* Heat Map Grid */}

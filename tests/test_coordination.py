@@ -200,6 +200,16 @@ class GuardHook(unittest.TestCase):
         self.assertTrue(decision["ok"])
         self.assertTrue(decision["session"])
 
+    def test_expired_session_no_longer_clears_the_guard(self):
+        """INV-001: authority ends with the lease. An expired session is not a holder."""
+        session = coordination.start(agent="opencode", workspace=self.slug, files="src/a.py")
+        record = store.read_record("sessions", session["id"], self.slug)
+        record["fm"]["lease_expires"] = stamp(minutes=-5)
+        store.update_record("sessions", record, workspace=self.slug)
+        decision = coordination.admit("opencode", files="src/a.py", workspace=self.slug)
+        self.assertFalse(decision["ok"])
+        self.assertIn("no active session", decision["reason"])
+
     def test_guard_reads_files_from_a_hook_json_payload(self):
         """Claude Code pipes `{tool_input:{file_path}}` on stdin; the guard has to use it
         or every edit in a workspace someone else is using gets blocked."""

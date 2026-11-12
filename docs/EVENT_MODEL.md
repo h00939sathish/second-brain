@@ -98,3 +98,73 @@ Every event is serialized as a single-line JSON object within `workspaces/<works
 2. **Synchronous Sequence Ordering:** The `EventWriter` serializes events under the vault's advisory lock (`.lock`), ensuring sequences are strictly gapless and monotonic.
 3. **Write Precedence:** The event must be flushed and fsynced to disk **before** any materialized projection (e.g. updating `tasks/task-104.md`) is written.
 4. **Crash Recovery:** If a crash occurs between the event append and the projection update, replaying the event log reconciles the materialized view.
+
+---
+
+## 5. Canonical State Vocabularies & Transition Machine (Task 1)
+
+Mission Control projections and provider adapters must strictly adhere to the authoritative backend state vocabulary. No UI projection may invent, infer, or display states that lack durable backend backing.
+
+### A. State Vocabularies
+
+| Category | Canonical States | Meaning / Invariants |
+|---|---|---|
+| **Task** | `backlog`, `blocked`, `planning`, `coordinating`, `ready`, `running`, `review`, `done` | Authoritative task board statuses. `done` is terminal. |
+| **DAG Node** | `unmet_prerequisites`, `ready`, `in_progress`, `satisfied`, `failed` | Derived dependency execution state. |
+| **Worker Session** | `active`, `ended`, `stale`, `interrupted` | Active or historical worker lease session. |
+| **Lease** | `granted`, `contested`, `released`, `expired`, `denied` | Exclusive filesystem write lock state. |
+| **Claim** | `provisional`, `established`, `canonical`, `needs_revalidation`, `superseded`, `disputed`, `expired` | Epistemic knowledge maturity state. |
+| **Evidence** | `unattested`, `bootstrap_verified`, `witness_verified`, `forged`, `tampered`, `rejected` | Machine-execution proof state. |
+| **Attestation** | `none`, `bootstrap`, `installed`, `unavailable` | Cryptographic trust mode backing receipts. |
+| **Review** | `unreviewed`, `pending_evidence`, `peer_reviewed`, `approved`, `rejected` | ReviewGate audit decision. |
+| **Health** | `healthy`, `degraded`, `failing`, `offline`, `unauthorized`, `unavailable` | Empirical worker and service health. |
+| **Error** | `unauthorized`, `unavailable`, `conflict`, `stale_lease`, `gate_refused`, `timeout` | Explicit failure classifications. |
+
+### B. Valid Task State Transitions
+
+```
+[backlog] -------> [planning] / [coordinating] / [ready] / [blocked]
+[planning] ------> [ready] / [running] / [blocked] / [backlog]
+[coordinating] --> [ready] / [planning] / [blocked] / [backlog]
+[ready] ---------> [running] / [blocked] / [backlog]
+[running] -------> [review] / [ready] / [blocked]
+[blocked] -------> [backlog] / [planning] / [coordinating] / [ready]
+[review] --------> [done] (with evidence receipt) / [running] / [blocked]
+[done] ----------> TERMINAL (reopening requires audited operator reset)
+```
+
+Direct jumps from `backlog` to `done`, or closing cards without review receipts and active sessions, are rejected by `events.validate_task_transition` and `board.move`.
+
+---
+
+## 6. Provider/Executor Capability Advertisement Matrix
+
+Adapters must advertise their actual capabilities rather than allowing the UI to assume feature parity. Unavailable or platform-quarantined capabilities are returned explicitly with reasons.
+
+| Capability | Local Process | Windows Witness Service | HTTP Control Surface | MCP Stdio Surface |
+|---|---|---|---|---|
+| `supports_streaming_logs` | Yes | No | Yes | No |
+| `supports_pty_terminal` | No (Windows nt) | No | No | No |
+| `supports_browser_verification` | Yes | No | No | No |
+| `supports_diff_inspection` | Yes | No | Yes | Yes |
+| `supports_filesystem_lease` | Yes | Yes | Yes | Yes |
+| `supports_attestation` | Yes | Yes (if root installed) | Yes | Yes |
+| `supports_cancellation` | Yes | No | Yes | No |
+| `auth_mode` | `local_process` | `named_pipe` | `http_bearer` | `mcp_stdio` |
+
+---
+
+## 7. Legacy & Speculative Field Migration
+
+To prevent speculative UI states, the following field mapping is enforced:
+
+* **Deprecated / Unsupported (Cut from UI):**
+  - `speculative_progress` (No fake progress bars or animated estimations)
+  - `fake_health_percent` (No unbacked health gauges)
+  - `auto_handshake` (No bearer-only or fabricated handshakes)
+  - `decorative_telemetry` (No telemetry without cryptographic/audit provenance)
+  - `autonomous_handoff` (No unbacked autonomous reassignments)
+  - `bearer_only_remote` (No remote control without local process/seat attribution)
+* **Canonical Fields:**
+  - `task_id`, `status`, `agent`, `leases`, `receipt_id`, `test_status`, `spec_id`, `phase`, `depends_on`
+

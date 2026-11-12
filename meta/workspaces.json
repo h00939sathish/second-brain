@@ -12,7 +12,7 @@
     },
     "second-brain": {
       "name": "second-brain",
-      "path": "/mnt/shared/projects/second-brain",
+      "path": "D:\\projects\\second-brain",
       "description": "The brain itself: engine, MCP, dashboard, agent setup",
       "aliases": [
         "brain-vault",
@@ -54,7 +54,7 @@
     },
     "titan": {
       "name": "Project TITAN",
-      "path": "/mnt/shared/projects/Trading/Project-TITAN",
+      "path": "D:\\projects\\Project TITAN",
       "description": "Project TITAN quantitative trading platform",
       "aliases": [
         "project titan",

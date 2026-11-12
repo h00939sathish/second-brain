@@ -366,12 +366,30 @@ def detect(cwd=None, explicit: str = "") -> str:
     )
 
 
+def registered_path_problem(slug: str) -> str:
+    """Why a workspace's registered path is not live on *this* host, or "" if it is.
+
+    The registry is shared across hosts, so it can hold paths from another OS
+    (e.g. WSL `/mnt/...`) that no subprocess here can work in. Printing such a
+    path as if it were live is the lie run_test used to act on.
+    """
+    path = str(entry(slug).get("path") or "")
+    if not path:
+        return "no path bound"
+    if not os.path.isdir(path):
+        return f"path does not exist on this host: {path}"
+    return ""
+
+
 def describe(cwd=None, explicit: str = "") -> dict:
     slug = detect(cwd=cwd, explicit=explicit)
     info = dict(entry(slug))
     info["slug"] = slug
     info["dir"] = str(workspace_dir(slug))
     info["is_default"] = slug == default_workspace()
+    problem = registered_path_problem(slug)
+    info["path_ok"] = not problem
+    info["path_problem"] = problem
     return info
 
 
@@ -410,10 +428,11 @@ def add_pointer(slug: str, directory: str, skill: bool = True,
     CLAUDE.md, and only creates BRAIN.md when neither exists. Never rewrites the file:
     the block is appended, delimited by a heading, and skipped if already present.
 
-    Also drops `.agents/skills/second-brain/SKILL.md` in the project. Markdown pointers
-    are passive — a hosted agent with no local config never reads them unless its model
-    happens to open the file. A skill is *discovered* by the client itself, so this is
-    what makes an agent we have never configured work the brain on its first task.
+    Also drops the skill into every directory an agent client scans in the project
+    (`.agents/skills`, `.claude/skills`, `.qoder/skills`). Markdown pointers are passive —
+    a hosted agent with no local config never reads them unless its model happens to open
+    the file. A skill is *discovered* by the client itself, so this is what makes an agent
+    we have never configured work the brain on its first task.
     """
     root = Path(directory).expanduser()
     if not root.is_dir():
@@ -483,10 +502,21 @@ def bind_directory(slug: str, directory: str, write_marker: bool = True,
         except OSError as exc:
             actions.append(f"marker skipped ({exc})")
     if set_git_config:
+        # `git config` resolves the nearest enclosing repo, so writing from a
+        # non-root subdirectory would poison an ancestor repo's config for every
+        # directory under it. Only write when the target is itself the repo root.
         try:
-            subprocess.run(["git", "config", "brain.workspace", slug],
-                           cwd=directory, capture_output=True, timeout=3)
-            actions.append(f"git config brain.workspace = {slug}")
+            proc = subprocess.run(["git", "rev-parse", "--show-toplevel"],
+                                  cwd=directory, capture_output=True, text=True, timeout=3)
+            toplevel = Path(proc.stdout.strip()).resolve() \
+                if proc.returncode == 0 and proc.stdout.strip() else None
+            if toplevel == Path(directory):
+                subprocess.run(["git", "config", "brain.workspace", slug],
+                               cwd=directory, capture_output=True, timeout=3)
+                actions.append(f"git config brain.workspace = {slug}")
+            else:
+                actions.append(f"git config skipped ({directory} is not a git "
+                               "repository root; .brain-workspace marker is authoritative)")
         except (OSError, subprocess.SubprocessError):
             actions.append("git config skipped")
     if pointer or skill:
@@ -516,7 +546,8 @@ def exclude_locally(directory: str) -> list:
     # discover the brain on their own. It is machine-local state, so keep it out of
     # `git status` here rather than editing a .gitignore we do not own.
     wanted = [const.WORKSPACE_MARKER, "BRAIN.md",
-              ".agents/skills/second-brain/", ".claude/skills/second-brain/"]
+              ".agents/skills/second-brain/", ".claude/skills/second-brain/",
+              ".qoder/skills/second-brain/"]
     try:
         existing = read_text(exclude) if exclude.exists() else ""
     except OSError:

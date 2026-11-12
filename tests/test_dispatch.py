@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """Dispatch must be platform-neutral, and must never spawn a real agent in tests."""
 
+import sys
 import unittest
 from unittest import mock
 
@@ -74,14 +75,20 @@ class Prompt(unittest.TestCase):
 
 
 class DispatchFlow(unittest.TestCase):
-    """`cat` stands in for an agent CLI: it consumes the prompt and exits."""
+    """A stand-in interpreter stands in for an agent CLI: it consumes the prompt
+    from stdin and exits 0, exactly what `cat` did on the unix host. It must be
+    launchable on whatever host runs this file (`/bin/cat` made the whole flow
+    unlaunchable on Windows), but the probes stay honest-path: they assert a
+    good run works.""" 
 
     def setUp(self):
         h.reset_vault()
         self.slug = h.fresh_workspace("flow")
         self.card = board.create_task(title="Do work", workspace=self.slug, agent="opencode",
                                      files="a.py")
-        self.patcher = mock.patch.object(dispatch, "cli_argv", return_value=["/bin/cat"])
+        self.patcher = mock.patch.object(
+            dispatch, "cli_argv",
+            return_value=[sys.executable, "-c", "import sys; sys.stdin.read()"])
         self.patcher.start()
         self.addCleanup(self.patcher.stop)
 

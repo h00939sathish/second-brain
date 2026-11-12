@@ -83,7 +83,7 @@ export const ChatroomDeliberationView: React.FC<ChatroomDeliberationViewProps> =
   const fetchSquad = useCallback(async () => {
     try {
       setSquadLoading(true);
-      const scope = workspace ? `?workspace=${encodeURIComponent(workspace)}` : '';
+      const scope = workspace ? `?workspace=${encodeURIComponent(workspace)}` : '?all=1';
       const res = await fetch(`/api/squad${scope}`);
       if (res.ok) {
         const data = await res.json();

@@ -6,11 +6,12 @@ import {
   ContextStreamMessage,
   KanbanStatus,
 } from '../types';
+import { useReducedMotion } from 'motion/react';
 import { useTrackComponentRender } from '../hooks/usePerformanceProfiler';
 
 interface KanbanBoardViewProps {
   tasks: KanbanTask[];
-  onUpdateTasks: (tasks: KanbanTask[]) => void;
+  onMoveTask: (taskId: string, newStatus: KanbanStatus) => Promise<string | null>;
   fileLeases: FileLease[];
   handoffs: AgentHandoff[];
   contextMessages: ContextStreamMessage[];
@@ -19,11 +20,17 @@ interface KanbanBoardViewProps {
   onTerminateTask?: (taskId: string) => void;
   onDeleteTask?: (taskId: string) => void;
   onDispatchTask?: (taskId: string) => void;
+  // True when the backend poll has definitively failed (apiOnline === false
+  // in App.tsx). Distinguishes "no cards here" from "cards failed to load".
+  dataUnavailable?: boolean;
+  // True before the first poll has answered (apiOnline === null in App.tsx).
+  // Until then no data has been observed, so empty columns must not claim it.
+  dataLoading?: boolean;
 }
 
 export const KanbanBoardView: React.FC<KanbanBoardViewProps> = ({
   tasks,
-  onUpdateTasks,
+  onMoveTask,
   fileLeases,
   handoffs,
   contextMessages,
@@ -32,9 +39,14 @@ export const KanbanBoardView: React.FC<KanbanBoardViewProps> = ({
   onTerminateTask,
   onDeleteTask,
   onDispatchTask,
+  dataUnavailable = false,
+  dataLoading = false,
 }) => {
   useTrackComponentRender('KanbanBoardView');
   const [draggedTaskId, setDraggedTaskId] = useState<string | null>(null);
+  const [movePending, setMovePending] = useState(false);
+  const [moveError, setMoveError] = useState<string | null>(null);
+  const shouldReduceMotion = useReducedMotion();
 
   const columns: { id: KanbanStatus; label: string }[] = [
     { id: 'backlog', label: 'Backlog' },
@@ -45,6 +57,7 @@ export const KanbanBoardView: React.FC<KanbanBoardViewProps> = ({
   ];
 
   const handleDragStart = (id: string) => {
+    if (movePending) return;
     setDraggedTaskId(id);
   };
 
@@ -52,36 +65,37 @@ export const KanbanBoardView: React.FC<KanbanBoardViewProps> = ({
     e.preventDefault();
   };
 
+  // Mutations are honest (spec-20261105-91a7f6): the move is accepted by the
+  // backend first, applied to local state only on success, and on failure the
+  // card stays where it was and the error is shown.
+  const moveTaskToStatus = async (taskId: string, status: KanbanStatus) => {
+    if (movePending) return;
+    setMovePending(true);
+    setDraggedTaskId(null);
+    try {
+      const error = await onMoveTask(taskId, status);
+      if (error) setMoveError(`Card not moved: ${error}`);
+      else setMoveError(null);
+    } finally {
+      setMovePending(false);
+    }
+  };
+
   const handleDrop = (status: KanbanStatus) => {
     if (!draggedTaskId) return;
-    const updated = tasks.map((t) => (t.id === draggedTaskId ? { ...t, status } : t));
-    onUpdateTasks(updated);
-    fetch(`/api/tasks/${draggedTaskId}/move`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ status }),
-    }).catch(() => null);
-    setDraggedTaskId(null);
+    moveTaskToStatus(draggedTaskId, status);
   };
 
   const moveTask = (taskId: string, direction: 'left' | 'right', e: React.MouseEvent) => {
     e.stopPropagation();
+    if (movePending) return;
     const task = tasks.find((t) => t.id === taskId);
     if (!task) return;
     const colOrder: KanbanStatus[] = ['backlog', 'planning', 'running', 'review', 'done'];
     const currentIndex = colOrder.indexOf(task.status);
     const newIndex = direction === 'left' ? currentIndex - 1 : currentIndex + 1;
     if (newIndex >= 0 && newIndex < colOrder.length) {
-      const newStatus = colOrder[newIndex];
-      const updated = tasks.map((t) =>
-        t.id === taskId ? { ...t, status: newStatus } : t
-      );
-      onUpdateTasks(updated);
-      fetch(`/api/tasks/${taskId}/move`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ status: newStatus }),
-      }).catch(() => null);
+      moveTaskToStatus(taskId, colOrder[newIndex]);
     }
   };
 
@@ -89,65 +103,42 @@ export const KanbanBoardView: React.FC<KanbanBoardViewProps> = ({
 
   return (
     <div className="space-y-6 pb-12">
-      {/* Top Status / Telemetry Bar */}
-      <div className="grid grid-cols-2 md:grid-cols-5 gap-3 p-4 bg-[#111111] border border-white/10 rounded-3xl">
-        {/* KPI 1 */}
-        <div className="flex flex-col">
-          <span className="text-[10px] text-white/40 uppercase tracking-[0.2em]">
-            Active Agents
-          </span>
-          <div className="flex items-center gap-1.5 mt-1">
-            <span className="text-lg font-light text-white">1/4</span>
-            <span className="font-code-sm text-[10px] text-[#C9A86A]">(Codex active)</span>
-          </div>
-        </div>
-
-        {/* KPI 2 */}
+      {/* Top Status Bar: only values this page can measure. Cost, agent
+          counts and system resources have no reporting endpoint, so they are
+          not shown at all. */}
+      <div className="grid grid-cols-2 gap-3 p-4 bg-[#111111] border border-white/10 rounded-3xl">
         <div className="flex flex-col">
           <span className="text-[10px] text-white/40 uppercase tracking-[0.2em]">
             Tasks
           </span>
           <div className="flex items-center gap-1.5 mt-1">
             <span className="text-lg font-light text-white">{tasks.length}</span>
-            <span className="font-code-sm text-[10px] text-[#4ADE80]">({runningCount} Active)</span>
-          </div>
-        </div>
-
-        {/* KPI 3 */}
-        <div className="flex flex-col">
-          <span className="text-[10px] text-white/40 uppercase tracking-[0.2em]">
-            Token Burn
-          </span>
-          <div className="flex items-center gap-1.5 mt-1">
-            <span className="text-lg font-light text-white">42.5k</span>
-            <span className="font-code-sm text-[10px] text-white/40">($0.18)</span>
-          </div>
-        </div>
-
-        {/* KPI 4 */}
-        <div className="flex flex-col">
-          <span className="text-[10px] text-white/40 uppercase tracking-[0.2em]">
-            Vault Health
-          </span>
-          <div className="flex items-center gap-2 mt-1.5">
-            <div className="w-16 bg-white/10 h-1.5 rounded-full overflow-hidden">
-              <div className="bg-[#4ADE80] h-full rounded-full" style={{ width: '94%' }}></div>
-            </div>
-            <span className="font-code-sm text-[10px] text-[#4ADE80]">2066/2200B</span>
-          </div>
-        </div>
-
-        {/* KPI 5 */}
-        <div className="flex flex-col col-span-2 md:col-span-1">
-          <span className="text-[10px] text-white/40 uppercase tracking-[0.2em]">
-            System Resources
-          </span>
-          <div className="flex items-center gap-2 mt-1">
-            <span className="font-code-sm text-[10px] text-white/60">CPU: <strong className="text-[#C9A86A]">24%</strong></span>
-            <span className="font-code-sm text-[10px] text-white/60">RAM: <strong className="text-white">14.2G/32G</strong></span>
+            <span className="font-code-sm text-[10px] text-[#4ADE80]">({runningCount} running)</span>
           </div>
         </div>
       </div>
+
+      {moveError && (
+        <div
+          role="alert"
+          className="flex items-center gap-2 px-4 py-2 font-code-sm text-xs bg-[#f87171]/10 border border-[#f87171]/40 text-[#f87171] rounded-2xl"
+        >
+          <span className="material-symbols-outlined text-[15px]">error</span>
+          <span className="flex-1">{moveError}</span>
+          <button
+            onClick={() => setMoveError(null)}
+            className="px-2.5 py-0.5 rounded-full border border-[#f87171]/40 hover:bg-[#f87171]/20 font-semibold cursor-pointer"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
+      {movePending && (
+        <div className="font-code-sm text-[10px] text-white/40 flex items-center gap-1.5 px-1">
+          <span className="material-symbols-outlined text-[13px]">sync</span>
+          Waiting for the backend to confirm the move…
+        </div>
+      )}
 
       {/* Main Kanban & Right Rail Container */}
       <div className="grid grid-cols-1 xl:grid-cols-4 gap-6">
@@ -197,6 +188,10 @@ export const KanbanBoardView: React.FC<KanbanBoardViewProps> = ({
                         <div
                           key={task.id}
                           draggable
+                          tabIndex={0}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter') onOpenTaskModal(task);
+                          }}
                           onDragStart={() => handleDragStart(task.id)}
                           onClick={() => onOpenTaskModal(task)}
                           className={`p-3.5 bg-[#161616] rounded-xl border cursor-grab active:cursor-grabbing hover:border-white/30 transition-all group relative ${
@@ -233,12 +228,12 @@ export const KanbanBoardView: React.FC<KanbanBoardViewProps> = ({
                             {task.title}
                           </p>
 
-                          {/* Running Progress Bar */}
-                          {isRunning && (
+                          {/* Running progress bar (only when the backend reports one) */}
+                          {isRunning && typeof task.progressPercent === 'number' && (
                             <div className="w-full bg-white/10 h-1.5 rounded-full overflow-hidden mb-3">
                               <div
                                 className="bg-[#C9A86A] h-full rounded-full transition-all duration-500 shadow-[0_0_8px_#C9A86A]"
-                                style={{ width: `${task.progressPercent || 45}%` }}
+                                style={{ width: `${task.progressPercent}%` }}
                               ></div>
                             </div>
                           )}
@@ -325,7 +320,21 @@ export const KanbanBoardView: React.FC<KanbanBoardViewProps> = ({
                     })}
 
                     {colTasks.length === 0 && (
-                      <div className="h-28 border border-dashed border-white/10 rounded-xl flex flex-col items-center justify-center text-white/20 font-code-sm text-xs">
+                      <div
+                        data-testid={`kanban-column-empty-${col.id}`}
+                        className="h-28 border border-dashed border-white/10 rounded-xl flex flex-col items-center justify-center gap-1 text-white/20 font-code-sm text-xs"
+                      >
+                        {dataLoading ? (
+                          <span data-testid="kanban-data-loading" className="text-white/40">
+                            Loading cards…
+                          </span>
+                        ) : dataUnavailable ? (
+                          <span data-testid="kanban-data-unavailable" className="text-white/40">
+                            Card data unavailable — API offline
+                          </span>
+                        ) : (
+                          <span data-testid="kanban-no-cards">No cards in {col.label}</span>
+                        )}
                         <span>Drop Zone</span>
                       </div>
                     )}
@@ -404,10 +413,10 @@ export const KanbanBoardView: React.FC<KanbanBoardViewProps> = ({
           <div className="bg-[#0c0c0c] border border-white/10 rounded-2xl p-4 relative overflow-hidden crt-overlay">
             <div className="flex items-center justify-between pb-2 mb-3 border-b border-white/10 relative z-10">
               <span className="text-[10px] text-[#C9A86A] uppercase tracking-[0.2em] font-medium flex items-center gap-1.5">
-                <span className="material-symbols-outlined text-[14px] animate-pulse">terminal</span>
+                <span className={`material-symbols-outlined text-[14px] ${shouldReduceMotion ? '' : 'animate-pulse'}`}>terminal</span>
                 Shared Context Stream
               </span>
-              <span className="w-2 h-2 rounded-full bg-[#C9A86A] animate-ping"></span>
+              <span className={`w-2 h-2 rounded-full bg-[#C9A86A] ${shouldReduceMotion ? '' : 'animate-ping'}`}></span>
             </div>
 
             <div className="space-y-1.5 relative z-10 max-h-48 overflow-y-auto pr-1">

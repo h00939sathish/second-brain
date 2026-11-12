@@ -124,17 +124,17 @@ Four layers, cheapest first, so anything that can run a command works. One
 
 1. **`brain` on PATH** — the shim is written to `~/.local/bin/brain` and needs no
    configuration at all. Any agent that can run a shell command can use the brain.
-2. **The skill** — `SKILL.md` is written to `~/.agents/skills/second-brain/` and
-   `~/.claude/skills/second-brain/`, and into each bound project's `.agents/skills/`
-   and `.claude/skills/`. This is the layer that needs no wiring whatsoever: Freebuff,
-   Claude Code and anything else following the `SKILL.md` convention *discover* the
-   skill themselves and load it when the task calls for shared state. It is also the
-   only layer that works for a hosted agent we cannot configure, because the client
-   does the discovery.
+2. **The skill** — `SKILL.md` is written to `~/.agents/skills/second-brain/`,
+   `~/.claude/skills/second-brain/` and `~/.qoder/skills/second-brain/`, and into each
+   bound project's `.agents/skills/`, `.claude/skills/` and `.qoder/skills/`. This is
+   the layer that needs no wiring whatsoever: Freebuff, Claude Code, Qoder and anything
+   else following the `SKILL.md` convention *discover* the skill themselves and load it
+   when the task calls for shared state. It is also the only layer that works for a
+   hosted agent we cannot configure, because the client does the discovery.
 3. **MCP** — `brain setup` writes the server entry into whatever config file each
    installed agent actually reads: `~/.claude.json` (+ a `PreToolUse` guard hook),
    `~/.codex/config.toml`, `~/.config/opencode/opencode.json`, `~/.gemini/config/mcp_config.json`,
-   `~/.config/crush/crush.json`, and the vault's `.mcp.json`.
+   `~/.qoder/settings.json`, `~/.config/crush/crush.json`, and the vault's `.mcp.json`.
    Every write is idempotent, backs the original up first, and preserves its mode.
 4. **Paste-in brief** — for anything left over:
 
@@ -150,9 +150,9 @@ brain workspaces bind jarvis ~/Work/JARVIS/voice-assistant --skill
 ```
 
 That writes `.brain-workspace`, appends the pointer to `AGENTS.md`/`CLAUDE.md` if they
-exist, drops the skill into `.agents/skills/` and `.claude/skills/`, and registers the
-marker plus both skill directories in `.git/info/exclude` — machine-local state, so
-`git status` in a repository the brain does not own stays clean.
+exist, drops the skill into `.agents/skills/`, `.claude/skills/` and `.qoder/skills/`,
+and registers the marker plus those skill directories in `.git/info/exclude` —
+machine-local state, so `git status` in a repository the brain does not own stays clean.
 
 `brain doctor` reports whether the skill and the shim are actually in place.
 
@@ -217,6 +217,26 @@ with the reason, so the UI can show *why* a card cannot move.
 The dashboard reports only measured values: `daemon_active` comes from the daemon
 heartbeat, log timestamps come from the log file's mtime, and there is no invented
 per-task token cost.
+
+### Auth on the API
+
+Mutations (`POST`, `DELETE`, `PATCH`) need a local credential, and a browser `Origin`
+is checked before any credential is compared. Three surfaces, three credentials:
+
+- **Served dashboard** (`brain serve`, API and SPA on one origin): the page picks up
+  its credential automatically — loading `index.html` or calling `GET /api/session`
+  sets an `HttpOnly`, `SameSite=Strict` session cookie on loopback connections, and
+  the SPA's same-origin requests carry it. No token in the browser, nothing to paste.
+- **Non-browser clients** (CLI, MCP, curl, scripts): send
+  `Authorization: Bearer <token>`. The token lives in `.trust/http-token`;
+  `brain serve --print-token-path` prints that path only, never the value.
+- **Vite dev flow** (`:3000` proxying to the API): the dev proxy injects the token
+  (vite.config.ts) and the dev origins are allow-listed; extra origins can be added
+  with `BRAIN_HTTP_ALLOWED_ORIGINS`.
+
+A request whose `Origin` is neither the server's own host:port nor on that allow-list
+is refused **403 before any token or cookie is looked at**, so a cross-site page
+cannot mutate the vault even with a stolen or absent credential.
 
 ---
 

@@ -50,9 +50,11 @@ class ConfigWriters(unittest.TestCase):
         self.assertEqual(data["env"]["ANTHROPIC_BASE_URL"], "http://x")
         self.assertEqual(data["theme"], "dark")
         command = data["hooks"]["PreToolUse"][0]["hooks"][0]["command"]
+        # A missing shim must not block every tool call (the conditional form:
+        # the shell/`if exist` variant, whichever the host runs).
         self.assertIn("guard --agent claude", command)
-        # A missing shim must not block every tool call.
-        self.assertTrue(command.startswith("if [ -x "))
+        self.assertTrue(command.startswith('if exist "') if os.name == "nt"
+                        else command.startswith("if [ -x "))
 
     def test_codex_section_replacement_leaves_no_duplicate_table(self):
         self.write(".codex/config.toml", 'model = "gpt"\n'
@@ -68,11 +70,48 @@ class ConfigWriters(unittest.TestCase):
         self.assertEqual(config.count("[mcp_servers.second-brain]"), 1)
         self.assertEqual(config.count("[mcp_servers.second-brain.env]"), 1)
         self.assertNotIn("/old/path", config)
-        self.assertIn(str(h.VAULT), config)
-
         import tomllib
+        # The writer quotes paths through json.dumps, so a Windows path appears
+        # backslash-escaped in the text; the parsed value is the contract.
         parsed = tomllib.loads(config)
+        self.assertEqual(str(h.VAULT), parsed["mcp_servers"]["second-brain"]["cwd"])
+        self.assertEqual(str(h.VAULT),
+                         parsed["mcp_servers"]["second-brain"]["env"]["SECOND_BRAIN_VAULT"])
         self.assertEqual(list(parsed["mcp_servers"]), ["other", "second-brain"])
+
+    def test_codex_preflight_refuses_a_broken_block_and_leaves_the_file_untouched(self):
+        """The incident of 2026-11-05: brain setup wrote unescaped Windows paths into
+        codex config.toml, reported success, and the file bricked the Codex CLI. The
+        writer must validate what it is about to write with tomllib and refuse loudly,
+        leaving the existing file byte-identical."""
+        config = self.write(".codex/config.toml", 'model = "gpt"\n')
+        original = config.read_bytes()
+        broken = unittest.mock.patch.object(
+            agents.json, "dumps", return_value='"D:\\projects"')  # unescaped, invalid TOML
+        with broken, unittest.mock.patch.object(agents, "find_cli",
+                                                return_value="/bin/codex"):
+            with self.assertRaises(ValueError):
+                agents.configure_codex([])
+        self.assertEqual(config.read_bytes(), original)
+
+    def test_codex_writer_roundtrips_hostile_windows_paths(self):
+        """Space, trailing backslash, embedded quote and non-ASCII: whatever the vault
+        path is, the written TOML must parse back to the exact same values."""
+        import tomllib
+        cases = [r"C:\Users\a b", "C:\\", r'C:\Users\quo"te', r"D:\Vaults\ünïcode-путь"]
+        for case in cases:
+            with self.subTest(case=case):
+                with unittest.mock.patch.object(agents, "VAULT", Path(case)), \
+                     unittest.mock.patch.object(agents, "find_cli",
+                                                return_value="/bin/codex"):
+                    agents.configure_codex([])
+                parsed = tomllib.loads(
+                    (self.home / ".codex" / "config.toml").read_text(encoding="utf-8"))
+                entry = parsed["mcp_servers"]["second-brain"]
+                self.assertEqual(entry["cwd"], case)
+                self.assertEqual(entry["env"]["SECOND_BRAIN_VAULT"], case)
+                self.assertEqual(entry["args"], [str(Path(case) / "mcp" / "brain_mcp.py")])
+                self.assertEqual(entry["command"], agents.mcp_server_entry()["command"])
 
     def test_opencode_rewrites_stale_instruction_paths(self):
         config = self.write(".config/opencode/opencode.json", json.dumps({
@@ -87,6 +126,30 @@ class ConfigWriters(unittest.TestCase):
         self.assertEqual(stale, [])
         self.assertEqual(len(data["instructions"]), len(set(data["instructions"])))
         self.assertIn("second-brain", data["mcp"])
+
+    def test_qoder_settings_keep_plugins_and_gain_mcp(self):
+        config = self.write(".qoder/settings.json", json.dumps({
+            "enabledPlugins": {"qoder-context@qoderapp-bundler": True},
+        }))
+        actions = []
+        agents.configure_qoder(actions)
+        data = json.loads(config.read_text())
+        self.assertTrue(data["enabledPlugins"]["qoder-context@qoderapp-bundler"])
+        self.assertEqual(data["mcpServers"]["second-brain"]["command"],
+                         agents.mcp_server_entry()["command"])
+        self.assertTrue(any("updated" in a for a in actions), actions)
+
+        actions = []
+        agents.configure_qoder(actions)
+        self.assertTrue(any("already configured" in a for a in actions), actions)
+
+    def test_qoder_is_found_in_its_install_dir(self):
+        exe = self.home / ".qoder" / "bin" / "qodercli" / "qodercli.exe"
+        exe.parent.mkdir(parents=True)
+        exe.write_text("", encoding="utf-8")
+        exe.chmod(0o755)
+        with unittest.mock.patch.object(agents.shutil, "which", return_value=None):
+            self.assertEqual(agents.find_cli("qoder"), str(exe))
 
     def test_guard_plugin_is_generated_and_refreshable(self):
         self.write(".config/opencode/opencode.json", "{}")
@@ -147,7 +210,9 @@ class Skill(unittest.TestCase):
         for rel in ((".agents",), (".claude",)):
             target = self.home / rel[0] / "skills" / "second-brain" / "SKILL.md"
             self.assertTrue(target.is_file(), target)
-            self.assertEqual(target.read_text(), agents.skill_body())
+            # The file is written utf-8 (the vault's atomic_write); the skill
+            # body carries em-dashes, so a locale-default read would be mojibake.
+            self.assertEqual(target.read_text(encoding="utf-8"), agents.skill_body())
         self.assertTrue(agents.skill_installed())
 
         actions = []
@@ -159,10 +224,18 @@ class Skill(unittest.TestCase):
         project.mkdir(parents=True)
         actions = []
         agents.install_skill(actions, project_root=str(project))
-        self.assertTrue((project / ".agents" / "skills" / "second-brain" / "SKILL.md")
-                        .is_file())
+        for convention in (".agents", ".qoder"):
+            self.assertTrue((project / convention / "skills" / "second-brain" / "SKILL.md")
+                            .is_file(), convention)
         first = next(a for a in actions if a.startswith("project skill"))
         self.assertIn("JARVIS", first)
+
+    def test_installs_into_qoder_skills_dir(self):
+        actions = []
+        agents.install_skill(actions)
+        target = self.home / ".qoder" / "skills" / "second-brain" / "SKILL.md"
+        self.assertTrue(target.is_file(), target)
+        self.assertIn(target, agents.skill_targets())
 
     def test_an_unrelated_skill_file_is_not_touched(self):
         target = self.home / ".agents" / "skills" / "other" / "SKILL.md"
@@ -217,10 +290,155 @@ class Skill(unittest.TestCase):
         actions = agents.configure([])   # no CLIs in the patched HOME
         self.assertTrue(any(a.startswith("skill:") for a in actions), actions)
         shim_actions = agents.install_shim()
-        shim = self.home / ".local" / "bin" / "brain"
+        # The shim is whatever extension the host needs (.cmd on Windows).
+        shim = agents.shim_path()
         self.assertTrue(shim.is_file())
         self.assertTrue(os.access(shim, os.X_OK))
         self.assertTrue(any("installed" in a for a in shim_actions), shim_actions)
+
+
+class DoctorConfigChecks(unittest.TestCase):
+    """doctor must PARSE the agent configs (tomllib / json), not grep them, and
+    report the parse error or the exact stale field — never a vague 'stale or
+    missing entry'."""
+
+    def setUp(self):
+        self.home = Path(tempfile.mkdtemp(prefix="brain-home-"))
+        self._original = agents.HOME
+        agents.HOME = self.home
+        self.addCleanup(lambda: setattr(agents, "HOME", self._original))
+
+    def write(self, rel, text):
+        path = self.home / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+        return path
+
+    def checks(self):
+        from brain import cli
+        return {label: (ok, detail) for label, ok, detail in cli.api_checks()}
+
+    def test_codex_toml_is_parsed_and_the_exact_stale_field_is_reported(self):
+        self.write(".codex/config.toml",
+                   'model = "gpt"\n'
+                   "\n[mcp_servers.second-brain]\n"
+                   'command = "/old/python"\n'
+                   "\n[mcp_servers.second-brain.env]\n"
+                   'SECOND_BRAIN_VAULT = "/old/vault"\n')
+        ok, detail = self.checks()["codex MCP config"]
+        self.assertFalse(ok)
+        self.assertIn("SECOND_BRAIN_VAULT", detail)
+        self.assertIn("/old/vault", detail)
+        self.assertIn(str(h.VAULT), detail)
+
+    def test_a_toml_parse_error_is_reported_verbatim(self):
+        self.write(".codex/config.toml", 'command = "D:\\never-escaped\n')
+        ok, detail = self.checks()["codex MCP config"]
+        self.assertFalse(ok)
+        self.assertIn("parse error", detail)
+
+    def test_claude_json_is_parsed_and_the_exact_stale_field_is_reported(self):
+        self.write(".claude.json", json.dumps(
+            {"mcpServers": {"second-brain": {"command": "x", "args": ["/old/brain_mcp.py"],
+                                             "env": {"SECOND_BRAIN_VAULT": "/old/vault"}}}}))
+        ok, detail = self.checks()["claude MCP config"]
+        self.assertFalse(ok)
+        self.assertIn("SECOND_BRAIN_VAULT", detail)
+        self.assertIn("/old/vault", detail)
+
+    def test_a_stale_guard_command_is_reported_with_both_exact_strings(self):
+        stale = f"{self.home / '.local' / 'bin' / 'brain.cmd'} guard --agent claude --stdin-json"
+        self.write(".claude/settings.json", json.dumps({"hooks": {"PreToolUse": [
+            {"matcher": "Edit|Write|MultiEdit|NotebookEdit",
+             "hooks": [{"type": "command", "command": stale}]},
+        ]}}))
+        ok, detail = self.checks()["claude guard hook"]
+        self.assertFalse(ok)
+        self.assertIn(stale, detail)
+        self.assertIn(agents.guard_command("claude"), detail)
+
+    def test_a_current_guard_command_passes(self):
+        self.write(".claude/settings.json", json.dumps({"hooks": {"PreToolUse": [
+            {"matcher": "Edit|Write|MultiEdit|NotebookEdit",
+             "hooks": [{"type": "command",
+                        "command": agents.guard_command("claude")}]},
+        ]}}))
+        ok, detail = self.checks()["claude guard hook"]
+        self.assertTrue(ok, detail)
+        self.assertEqual(detail, "ok")
+
+    def test_a_missing_settings_file_names_the_path(self):
+        ok, detail = self.checks()["claude guard hook"]
+        self.assertFalse(ok)
+        self.assertIn("settings.json", detail)
+
+    def test_an_invalid_settings_file_reports_the_parse_error(self):
+        self.write(".claude/settings.json", "{not json")
+        ok, detail = self.checks()["claude guard hook"]
+        self.assertFalse(ok)
+        self.assertIn("parse error", detail)
+
+    def test_settings_without_a_pretooluse_guard_is_reported(self):
+        self.write(".claude/settings.json", json.dumps({"other": True}))
+        self.assertFalse(self.checks()["claude guard hook"][0])
+        self.write(".claude/settings.json", json.dumps({"hooks": {"PreToolUse": []}}))
+        ok, detail = self.checks()["claude guard hook"]
+        self.assertFalse(ok)
+        self.assertIn("no PreToolUse guard", detail)
+
+    def test_a_current_codex_and_claude_entry_passes(self):
+        entry = agents.mcp_server_entry()
+        self.write(".claude.json", json.dumps({"mcpServers": {"second-brain": {
+            "command": entry["command"], "args": entry["args"], "env": entry["env"]}}}))
+        self.write(".codex/config.toml",
+                   "[mcp_servers.second-brain]\n"
+                   f'command = {json.dumps(entry["command"])}\n'
+                   f"args = [ {json.dumps(entry['args'][0])} ]\n"
+                   f"cwd = {json.dumps(str(h.VAULT))}\n"
+                   "\n[mcp_servers.second-brain.env]\n"
+                   f'SECOND_BRAIN_VAULT = {json.dumps(str(h.VAULT))}\n')
+        checks = self.checks()
+        for label in ("claude MCP config", "codex MCP config"):
+            self.assertTrue(checks[label][0], (label, checks[label][1]))
+
+
+class Shim(unittest.TestCase):
+    """The shim is access layer 1: every agent that can run a shell command."""
+
+    def setUp(self):
+        self.home = Path(tempfile.mkdtemp(prefix="brain-home-"))
+        self._original = agents.HOME
+        agents.HOME = self.home
+        self.addCleanup(lambda: setattr(agents, "HOME", self._original))
+
+    def test_install_writes_the_shims_the_host_needs(self):
+        actions = agents.install_shim()
+        bin_dir = self.home / ".local" / "bin"
+        if os.name == "nt":
+            names = ("brain.cmd", "brain.ps1")
+            body = (bin_dir / "brain.ps1").read_text(encoding="utf-8")
+            self.assertIn(str(h.VAULT), body)
+            self.assertIn("engine.py", body)
+            self.assertIn("@args", body)
+        else:
+            names = ("brain",)
+        for name in names:
+            self.assertTrue((bin_dir / name).is_file(), name)
+        self.assertTrue(any("installed" in a for a in actions), actions)
+
+    def test_when_the_bin_dir_is_off_path_the_note_is_copy_pasteable(self):
+        with unittest.mock.patch.dict(os.environ, {"PATH": ""}):
+            actions = agents.install_shim()
+        note = next(a for a in actions if a.startswith("NOTE:"))
+        self.assertIn(str(self.home / ".local" / "bin"), note)
+        self.assertIn("SetEnvironmentVariable" if os.name == "nt" else "export PATH", note)
+
+    def test_install_is_idempotent(self):
+        agents.install_shim()
+        with unittest.mock.patch.dict(os.environ, {"PATH": ""}):
+            actions = agents.install_shim()
+        self.assertTrue(all("already installed" in a or a.startswith("NOTE:")
+                            for a in actions), actions)
 
 
 if __name__ == "__main__":
