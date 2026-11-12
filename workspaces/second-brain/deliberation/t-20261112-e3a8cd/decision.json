@@ -1,0 +1,26 @@
+{
+  "decision_id": "dec_20261112_e3a8cd",
+  "task_id": "t-20261112-e3a8cd",
+  "status": "AUTHORIZED",
+  "timestamp": "2026-11-12T17:35:10Z",
+  "round": 1,
+  "participants": [
+    "claude",
+    "codex",
+    "opencode"
+  ],
+  "agreed_plan": [
+    "Remove speculative unbacked controls",
+    "Connect Mission Control to /api/mission-control/state and /api/workspace/cockpit",
+    "Render Pixel Agents-style Office overview and focused detail drawer",
+    "Ensure TypeScript build and verification passes"
+  ],
+  "authorized_files": [
+    "src/App.tsx",
+    "src/components/",
+    "src/types.ts"
+  ],
+  "resolved_objections": [],
+  "unresolved_objections": [],
+  "adjudicator": "codex"
+}

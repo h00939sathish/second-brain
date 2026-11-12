@@ -1,0 +1,23 @@
+[
+  {
+    "proposal_id": "prop_01",
+    "task_id": "t-20261112-e3a8cd",
+    "round": 1,
+    "agent": "codex",
+    "timestamp": "2026-11-12T17:35:09Z",
+    "plan": [
+      "Remove speculative unbacked controls",
+      "Connect Mission Control to /api/mission-control/state and /api/workspace/cockpit",
+      "Render Pixel Agents-style Office overview and focused detail drawer",
+      "Ensure TypeScript build and verification passes"
+    ],
+    "files_expected": [
+      "src/App.tsx",
+      "src/types.ts",
+      "src/components/"
+    ],
+    "risks": [],
+    "questions": [],
+    "status": "PROPOSED"
+  }
+]
