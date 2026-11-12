@@ -46,8 +46,8 @@ const EMPTY_PIPELINE: WorkflowPipeline = {
 };
 
 export const App: React.FC = () => {
-  // Navigation & Brand state
-  const [currentTab, setCurrentTab] = useState<NavigationTab>('kanban');
+  // Navigation & Brand state - default to Pixel Agents-style Office overview
+  const [currentTab, setCurrentTab] = useState<NavigationTab>('floor');
   const [brandVariant, setBrandVariant] = useState<'secondBrain' | 'antigravity'>('secondBrain');
 
   // Scope: '' means "everything" (the API's ?all=1 view). Reported by the backend,
@@ -353,10 +353,23 @@ export const App: React.FC = () => {
           )}
 
           {currentTab === 'workflow' && (
-            <WorkflowOrchestratorView
-              pipeline={pipeline}
-              onUpdatePipeline={setPipeline}
-            />
+            <div className="p-8 max-w-2xl mx-auto text-center mt-12 bg-[#111111] border border-white/10 rounded-2xl">
+              <div className="w-12 h-12 rounded-full bg-[#E5A93C]/10 border border-[#E5A93C]/30 flex items-center justify-center text-[#E5A93C] mx-auto mb-4 text-xl">
+                ⚠️
+              </div>
+              <h2 className="text-base font-semibold text-white uppercase tracking-wider mb-2 font-code-sm">
+                Workflow Orchestrator Deferred
+              </h2>
+              <p className="text-white/60 text-xs leading-relaxed mb-6 font-code-sm">
+                Speculative drag-to-form team orchestration, autonomous handoffs, and unbacked pipelines have been removed per the Mission Control Rebuild Plan (spec-20261112-1f8063). Real execution order is authoritative in Second Brain DAG dependencies.
+              </p>
+              <button
+                onClick={() => setCurrentTab('floor')}
+                className="px-5 py-2 rounded-full bg-[#C9A86A] text-black font-semibold text-xs tracking-wider uppercase hover:bg-[#dfc188] transition-all cursor-pointer"
+              >
+                Return to Office Overview
+              </button>
+            </div>
           )}
 
           {currentTab === 'kanban' && (
@@ -385,11 +398,23 @@ export const App: React.FC = () => {
           )}
 
           {currentTab === 'telemetry' && (
-            <TokenTelemetryView
-              consumptionData={consumptionData}
-              inferences={inferences}
-              vaultPath={vaultPath}
-            />
+            <div className="p-8 max-w-2xl mx-auto text-center mt-12 bg-[#111111] border border-white/10 rounded-2xl">
+              <div className="w-12 h-12 rounded-full bg-[#E5A93C]/10 border border-[#E5A93C]/30 flex items-center justify-center text-[#E5A93C] mx-auto mb-4 text-xl">
+                ⚠️
+              </div>
+              <h2 className="text-base font-semibold text-white uppercase tracking-wider mb-2 font-code-sm">
+                Token Telemetry Deferred
+              </h2>
+              <p className="text-white/60 text-xs leading-relaxed mb-6 font-code-sm">
+                Decorative token cost charts and unbacked consumption graphs have been removed per the Rebuild Plan. Real telemetry requires durable cryptographic provenance anchors from local process executors.
+              </p>
+              <button
+                onClick={() => setCurrentTab('floor')}
+                className="px-5 py-2 rounded-full bg-[#C9A86A] text-black font-semibold text-xs tracking-wider uppercase hover:bg-[#dfc188] transition-all cursor-pointer"
+              >
+                Return to Office Overview
+              </button>
+            </div>
           )}
 
           {currentTab === 'graph' && (
@@ -411,10 +436,23 @@ export const App: React.FC = () => {
           )}
 
           {currentTab === 'network' && (
-            <NetworkLoadBalancerView
-              queueTasks={queueTasks}
-              daemonLoads={daemonLoads}
-            />
+            <div className="p-8 max-w-2xl mx-auto text-center mt-12 bg-[#111111] border border-white/10 rounded-2xl">
+              <div className="w-12 h-12 rounded-full bg-[#E5A93C]/10 border border-[#E5A93C]/30 flex items-center justify-center text-[#E5A93C] mx-auto mb-4 text-xl">
+                ⚠️
+              </div>
+              <h2 className="text-base font-semibold text-white uppercase tracking-wider mb-2 font-code-sm">
+                Network Load Balancer Deferred
+              </h2>
+              <p className="text-white/60 text-xs leading-relaxed mb-6 font-code-sm">
+                Speculative remote worker balancing has been quarantined. Local multi-agent topology routing is governed by meta/topology.yaml and Second Brain deliberation records.
+              </p>
+              <button
+                onClick={() => setCurrentTab('floor')}
+                className="px-5 py-2 rounded-full bg-[#C9A86A] text-black font-semibold text-xs tracking-wider uppercase hover:bg-[#dfc188] transition-all cursor-pointer"
+              >
+                Return to Office Overview
+              </button>
+            </div>
           )}
         </main>
       </div>

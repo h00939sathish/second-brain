@@ -41,8 +41,9 @@ export const SideNavBar: React.FC<SideNavBarProps> = ({
   const navItems = [
     {
       tab: 'floor' as NavigationTab,
-      label: 'Agent Floor',
+      label: 'Office Overview',
       icon: Building,
+      badge: 'Pixel',
     },
     {
       tab: 'kanban' as NavigationTab,
@@ -55,34 +56,37 @@ export const SideNavBar: React.FC<SideNavBarProps> = ({
       icon: MessageSquare,
     },
     {
-      tab: 'workflow' as NavigationTab,
-      label: 'Workflow Orchestrator',
-      icon: GitBranch,
-    },
-    {
-      tab: 'telemetry' as NavigationTab,
-      label: 'Token Telemetry',
-      icon: TrendingUp,
-    },
-    {
       tab: 'graph' as NavigationTab,
       label: 'Knowledge Graph',
       icon: Share2,
     },
     {
       tab: 'logs' as NavigationTab,
-      label: 'Live Terminal Logs',
+      label: 'Execution Logs',
       icon: Terminal,
     },
     {
       tab: 'specs' as NavigationTab,
-      label: 'Specs',
+      label: 'Specifications',
       icon: FileText,
     },
     {
+      tab: 'workflow' as NavigationTab,
+      label: 'Workflow (Planned)',
+      icon: GitBranch,
+      planned: true,
+    },
+    {
+      tab: 'telemetry' as NavigationTab,
+      label: 'Telemetry (Planned)',
+      icon: TrendingUp,
+      planned: true,
+    },
+    {
       tab: 'network' as NavigationTab,
-      label: 'Network',
+      label: 'Network (Planned)',
       icon: Globe,
+      planned: true,
     },
   ];
 
@@ -148,15 +152,27 @@ export const SideNavBar: React.FC<SideNavBarProps> = ({
               className={`w-full flex items-center gap-3.5 px-4 py-2.5 rounded-full text-[10px] uppercase tracking-[0.2em] transition-all text-left group cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C9A86A] ${
                 isActive
                   ? 'bg-white/10 text-white border border-white/20 font-medium shadow-sm backdrop-blur-md'
+                  : item.planned
+                  ? 'text-white/25 hover:text-white/50 hover:bg-white/5 border border-transparent'
                   : 'text-white/40 hover:text-white hover:bg-white/5 border border-transparent'
               }`}
             >
               <ItemIcon
                 className={`w-[18px] h-[18px] shrink-0 transition-colors ${
-                  isActive ? 'text-[#C9A86A]' : 'text-white/40 group-hover:text-white'
+                  isActive ? 'text-[#C9A86A]' : item.planned ? 'text-white/25' : 'text-white/40 group-hover:text-white'
                 }`}
               />
-              <span>{item.label}</span>
+              <span className="truncate">{item.label}</span>
+              {item.badge && !isActive && (
+                <span className="ml-auto text-[8px] px-1.5 py-0.5 rounded bg-[#C9A86A]/20 text-[#C9A86A] font-semibold border border-[#C9A86A]/30">
+                  {item.badge}
+                </span>
+              )}
+              {item.planned && !isActive && (
+                <span className="ml-auto text-[8px] px-1.5 py-0.5 rounded bg-white/5 text-white/30 border border-white/10">
+                  Planned
+                </span>
+              )}
               {isActive && (
                 <span className="ml-auto w-1.5 h-1.5 rounded-full bg-[#C9A86A] shadow-[0_0_6px_#C9A86A]"></span>
               )}
