@@ -281,8 +281,23 @@ export const App: React.FC = () => {
               workspaces={workspaces}
               onSelectWorkspace={setWorkspace}
               onNavigateToTask={(task) => {
-                setCurrentTab('kanban');
-                setSelectedTask(kanbanTasks.find((t) => t.id === task.id) ?? null);
+                const found = kanbanTasks.find((t) => t.id === task.id);
+                if (found) {
+                  setSelectedTask(found);
+                } else {
+                  setSelectedTask({
+                    id: task.id,
+                    title: task.title,
+                    status: (task.status as any) || 'running',
+                    assignee: {
+                      code: 'AGENT',
+                      name: 'Assigned Agent',
+                      color: '#C9A86A',
+                    },
+                    tags: [],
+                    createdAt: task.updatedAt || new Date().toISOString(),
+                  });
+                }
               }}
             />
           )}

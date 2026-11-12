@@ -944,9 +944,19 @@ const AgentDetailContent: React.FC<AgentDetailContentProps> = ({
               </div>
 
               {agent.currentTask ? (
-                <div className="space-y-1.5">
-                  <div className="font-code-sm text-xs text-[#C9A86A] font-semibold">
-                    {agent.currentTask.id}
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="font-code-sm text-xs text-[#C9A86A] font-semibold">
+                      {agent.currentTask.id}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => onNavigateToTask?.(agent.currentTask!)}
+                      className="px-2.5 py-1 rounded-md bg-[#C9A86A]/20 hover:bg-[#C9A86A]/30 text-[#C9A86A] border border-[#C9A86A]/40 text-[10px] font-mono font-semibold cursor-pointer transition-colors flex items-center gap-1"
+                    >
+                      <span>Open Cockpit Drawer</span>
+                      <ChevronRight className="w-3 h-3" />
+                    </button>
                   </div>
                   <p className="text-sm text-white font-medium leading-snug">
                     {agent.currentTask.title}
