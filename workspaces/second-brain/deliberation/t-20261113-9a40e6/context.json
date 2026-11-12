@@ -1,0 +1,23 @@
+{
+  "task_id": "t-20261113-9a40e6",
+  "title": "P1: Authoritative SSE event streaming endpoint (/api/events/stream)",
+  "workspace": "second-brain",
+  "project": "mission-control",
+  "risk": "normal",
+  "mode": "council",
+  "domains": [
+    "python"
+  ],
+  "status": "AUTHORIZED",
+  "current_round": 1,
+  "max_rounds": 3,
+  "required_participants": [
+    "agy",
+    "claude",
+    "codex",
+    "opencode"
+  ],
+  "required_acknowledgements": 2,
+  "created_at": "2026-11-12T18:53:11Z",
+  "updated_at": "2026-11-12T18:53:12Z"
+}

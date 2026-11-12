@@ -1,0 +1,23 @@
+[
+  {
+    "proposal_id": "prop_01",
+    "task_id": "t-20261113-9a40e6",
+    "round": 1,
+    "agent": "opencode",
+    "timestamp": "2026-11-12T18:53:11Z",
+    "plan": [
+      "Add /api/events/stream SSE endpoint in brain/http.py with text/event-stream headers",
+      "Support Last-Event-ID header and ?since=<seq> query param for gapless event replay from sequence log",
+      "Stream new events with 15s heartbeat keep-alives (: ping\n\n)",
+      "Ensure stream reading does not hold vault .lock and releases immediately upon client disconnect",
+      "Add contract tests in tests/test_sse_stream.py verifying stream framing and event delivery"
+    ],
+    "files_expected": [
+      "brain/http.py",
+      "tests/test_sse_stream.py"
+    ],
+    "risks": [],
+    "questions": [],
+    "status": "PROPOSED"
+  }
+]

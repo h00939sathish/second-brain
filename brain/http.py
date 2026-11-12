@@ -18,6 +18,7 @@ import mimetypes
 import os
 import secrets
 import sys
+import time
 from datetime import datetime, timezone
 from http.cookies import SimpleCookie
 from http.server import SimpleHTTPRequestHandler
@@ -431,6 +432,9 @@ class Handler(SimpleHTTPRequestHandler):
             if path == "/api/workspace/export":
                 self._require_scope(query)
                 return self._send(self._workspace_export(query))
+            if path in ("/api/events/stream", "/api/mission-control/stream"):
+                self._require_scope(query)
+                return self._events_stream(query)
         except BrainError as exc:
             return self._error(exc, 409 if isinstance(exc, (LeaseConflict, ReviewGate, CycleDetectedError, DeliberationGate)) else 400)
         except Exception as exc:  # never take the dashboard down
@@ -1209,6 +1213,117 @@ class Handler(SimpleHTTPRequestHandler):
         target_ws = body.get("target_workspace", "") or self._workspace()
         result = store.import_bundle(bundle, target_ws)
         return result
+
+    def _events_stream(self, query):
+        """Authoritative Server-Sent Events (SSE) streaming endpoint."""
+        slug = self._workspace(query)
+        since_hdr = self.headers.get("Last-Event-ID", "")
+        since_q = query.get("since", "")
+        last_seq = 0
+        try:
+            if since_q:
+                last_seq = int(since_q)
+            elif since_hdr:
+                last_seq = int(since_hdr)
+        except (ValueError, TypeError):
+            last_seq = 0
+
+        try:
+            heartbeat_interval = float(query.get("heartbeat", "15.0"))
+        except (ValueError, TypeError):
+            heartbeat_interval = 15.0
+
+        try:
+            limit = int(query.get("limit", "0"))
+        except (ValueError, TypeError):
+            limit = 0
+        once = query.get("once", "0") in ("1", "true")
+
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+        self.send_header("Cache-Control", "no-cache, no-transform")
+        self.send_header("Connection", "keep-alive")
+        self.send_header("X-Accel-Buffering", "no")
+        self.end_headers()
+        self.close_connection = True
+
+        sent_count = 0
+        last_heartbeat = time.time()
+
+        def send_sse(event_data, event_type=None, event_id=None):
+            msg = ""
+            if event_id is not None:
+                msg += f"id: {event_id}\n"
+            if event_type:
+                msg += f"event: {event_type}\n"
+            body = json.dumps(event_data) if isinstance(event_data, (dict, list)) else str(event_data)
+            for line in body.splitlines():
+                msg += f"data: {line}\n"
+            msg += "\n"
+            self.wfile.write(msg.encode("utf-8"))
+            self.wfile.flush()
+
+        def send_ping():
+            self.wfile.write(b": ping\n\n")
+            self.wfile.flush()
+
+        try:
+            send_sse({
+                "connected": True,
+                "workspace": slug,
+                "last_seq": last_seq,
+                "time": now(),
+            }, event_type="connected")
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, OSError):
+            return
+
+        while True:
+            new_events = []
+            edir = events.events_dir(slug)
+            if edir.is_dir():
+                for fpath in sorted(edir.glob("*.jsonl")):
+                    try:
+                        with open(fpath, "r", encoding="utf-8") as f:
+                            for line in f:
+                                line = line.strip()
+                                if not line:
+                                    continue
+                                try:
+                                    ev = json.loads(line)
+                                    seq = ev.get("sequence", 0)
+                                    if seq > last_seq:
+                                        new_events.append(ev)
+                                except Exception:
+                                    continue
+                    except OSError:
+                        continue
+
+            new_events.sort(key=lambda e: e.get("sequence", 0))
+
+            for ev in new_events:
+                seq = ev.get("sequence", 0)
+                ev_type = ev.get("event_type", "message")
+                try:
+                    send_sse(ev, event_type=ev_type, event_id=seq)
+                    sent_count += 1
+                    last_seq = seq
+                    if limit > 0 and sent_count >= limit:
+                        return
+                except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, OSError):
+                    return
+
+            if once:
+                return
+
+            cur_time = time.time()
+            if cur_time - last_heartbeat >= heartbeat_interval:
+                try:
+                    send_ping()
+                    last_heartbeat = cur_time
+                except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, OSError):
+                    return
+
+            time.sleep(0.1)
 
 
 
