@@ -1,0 +1,26 @@
+{
+  "decision_id": "dec_20261112_e7a4d8",
+  "task_id": "t-20261112-e7a4d8",
+  "status": "AUTHORIZED",
+  "timestamp": "2026-11-12T17:53:29Z",
+  "round": 1,
+  "participants": [
+    "agy",
+    "claude",
+    "codex",
+    "opencode"
+  ],
+  "agreed_plan": [
+    "Verify Windows and multi-client process boundaries across test baseline",
+    "Verify CLI, HTTP, and MCP parity across projection and cockpit endpoints",
+    "Verify portable workspace bundle export and import roundtrip",
+    "Verify reconnect hydration and production build",
+    "Author formal release gate record in docs/RELEASE-MISSION-CONTROL.md"
+  ],
+  "authorized_files": [
+    "docs/RELEASE-MISSION-CONTROL.md"
+  ],
+  "resolved_objections": [],
+  "unresolved_objections": [],
+  "adjudicator": "agy"
+}

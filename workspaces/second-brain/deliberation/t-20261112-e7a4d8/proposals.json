@@ -1,0 +1,22 @@
+[
+  {
+    "proposal_id": "prop_01",
+    "task_id": "t-20261112-e7a4d8",
+    "round": 1,
+    "agent": "agy",
+    "timestamp": "2026-11-12T17:53:29Z",
+    "plan": [
+      "Verify Windows and multi-client process boundaries across test baseline",
+      "Verify CLI, HTTP, and MCP parity across projection and cockpit endpoints",
+      "Verify portable workspace bundle export and import roundtrip",
+      "Verify reconnect hydration and production build",
+      "Author formal release gate record in docs/RELEASE-MISSION-CONTROL.md"
+    ],
+    "files_expected": [
+      "docs/RELEASE-MISSION-CONTROL.md"
+    ],
+    "risks": [],
+    "questions": [],
+    "status": "PROPOSED"
+  }
+]
