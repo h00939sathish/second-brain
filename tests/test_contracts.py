@@ -9,6 +9,7 @@ Verifies acceptance criteria for Task 1 (t-20261112-a16a77):
 """
 
 import unittest
+import tests.harness  # Must precede brain imports so vault redirection succeeds
 from brain import events, models
 
 
