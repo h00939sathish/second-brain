@@ -422,6 +422,15 @@ class Handler(SimpleHTTPRequestHandler):
             if path == "/api/mission-control/agents":
                 self._require_scope(query)
                 return self._send(self._mission_control_agents(query))
+            if path == "/api/workspace/cockpit":
+                self._require_scope(query)
+                return self._send(self._workspace_cockpit(query))
+            if path == "/api/workspace/diff":
+                self._require_scope(query)
+                return self._send(self._workspace_diff(query))
+            if path == "/api/workspace/export":
+                self._require_scope(query)
+                return self._send(self._workspace_export(query))
         except BrainError as exc:
             return self._error(exc, 409 if isinstance(exc, (LeaseConflict, ReviewGate, CycleDetectedError, DeliberationGate)) else 400)
         except Exception as exc:  # never take the dashboard down
@@ -1079,6 +1088,129 @@ class Handler(SimpleHTTPRequestHandler):
             "agents": agent_entries,
         }
 
+    # ---- Workspace Cockpit & Portable Bundles (spec-20261112-1f8063 / Task 4) ----
+
+    def _workspace_cockpit(self, query):
+        from . import deliberation, evidence
+        slug = self._workspace(query)
+        task_id = query.get("task", "") or query.get("task_id", "")
+        task_data = None
+        if task_id:
+            found = board.get_task(task_id, slug)
+            if found:
+                task_copy = dict(found[1])
+                if "path" in task_copy:
+                    task_copy["path"] = str(task_copy["path"]).replace("\\", "/")
+                task_data = task_copy
+
+        active_sessions = coordination.list_sessions(slug, active_only=True)
+        leased_files = []
+        sessions_copy = []
+        for s in active_sessions:
+            sc = dict(s)
+            if "path" in sc:
+                sc["path"] = str(sc["path"]).replace("\\", "/")
+            sessions_copy.append(sc)
+            if not task_id or str(sc.get("fm", {}).get("task_id", "")) == task_id:
+                leased_files.extend(sc.get("fm", {}).get("leases", []))
+
+        ws_info = ws_mod.entry(slug)
+        ws_path = str(ws_info.get("path") or VAULT).replace("\\", "/")
+
+        diff_text = self._compute_diff(slug, task_id)
+        logs_text = self._compute_logs(slug, task_id)
+
+        delib_record = None
+        if task_id and deliberation.has_room(task_id, slug):
+            delib_record = deliberation.get_room(task_id, slug)
+
+        receipts = evidence.get_receipts(task_id=task_id, workspace=slug) if task_id else evidence.get_receipts(workspace=slug)
+        claims = [r["fm"] for r in store.all_records("claims", [slug])][:20]
+
+        return {
+            "provenance": "canonical_engine",
+            "freshness": now(),
+            "workspace": slug,
+            "path": ws_path,
+            "task": task_data,
+            "changed_files": sorted(set(leased_files)),
+            "diff": diff_text,
+            "logs": logs_text,
+            "terminal_preview": {
+                "supported": False,
+                "reason": "PTY terminal preview not supported natively on Windows host",
+            },
+            "claims": claims,
+            "leases": sessions_copy,
+            "evidence": receipts,
+            "reviews": {
+                "deliberation": delib_record,
+                "adjudicated": bool(delib_record and delib_record.get("decision")),
+            },
+        }
+
+    def _compute_diff(self, slug, task_id=""):
+        import subprocess
+        from .paths import VAULT
+        try:
+            res = subprocess.run(["git", "-C", str(VAULT), "diff", "--stat"],
+                                 capture_output=True, text=True, timeout=5)
+            stat = res.stdout
+            res_full = subprocess.run(["git", "-C", str(VAULT), "diff"],
+                                      capture_output=True, text=True, timeout=5)
+            return {"stat": stat, "patch": res_full.stdout[:50000]}
+        except Exception as exc:
+            return {"stat": "", "patch": "", "error": str(exc)}
+
+    def _compute_logs(self, slug, task_id=""):
+        if not task_id:
+            return ""
+        from .paths import logs_dir
+        log_file = logs_dir(slug) / f"{task_id}.log"
+        if log_file.exists():
+            try:
+                text = log_file.read_text(encoding="utf-8", errors="replace")
+                return text[-50000:]
+            except Exception:
+                return ""
+        return ""
+
+    def _workspace_diff(self, query):
+        import subprocess
+        from .paths import VAULT
+        rel_path = query.get("path", "").strip()
+        cmd = ["git", "-C", str(VAULT), "diff"]
+        if rel_path:
+            cmd.extend(["--", rel_path])
+        try:
+            res = subprocess.run(cmd, capture_output=True, text=True, timeout=5)
+            return {
+                "provenance": "canonical_engine",
+                "freshness": now(),
+                "path": rel_path,
+                "diff": res.stdout,
+            }
+        except Exception as exc:
+            return {
+                "provenance": "canonical_engine",
+                "freshness": now(),
+                "path": rel_path,
+                "diff": "",
+                "error": str(exc),
+            }
+
+    def _workspace_export(self, query):
+        slug = self._workspace(query)
+        bundle = store.export_bundle(slug)
+        return bundle
+
+    def _workspace_import(self, body):
+        bundle = body.get("bundle") or body
+        target_ws = body.get("target_workspace", "") or self._workspace()
+        result = store.import_bundle(bundle, target_ws)
+        return result
+
+
 
     # ---- POST / DELETE ----
 
@@ -1251,6 +1383,8 @@ class Handler(SimpleHTTPRequestHandler):
                     project=body.get("project", ""), phases=body.get("phases", ""))})
             if path == "/api/workspaces":
                 return self._send({"success": True, **self._workspaces_write(body)})
+            if path == "/api/workspace/import":
+                return self._send({"success": True, **self._workspace_import(body)})
         except (ReviewGate, LeaseConflict, CycleDetectedError, DeliberationGate) as exc:
             return self._error(exc, 409)
         except NotFound as exc:

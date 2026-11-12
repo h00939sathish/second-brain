@@ -358,3 +358,113 @@ def ensure_dirs() -> None:
     for sub in const.WS_SUBDIRS:
         (VAULT / sub).mkdir(parents=True, exist_ok=True)
     ws_mod.ensure_all()
+
+
+# ---- Portable Workspace Bundle (spec-20261112-1f8063 / Task 4) -----------
+
+
+def export_bundle(workspace: str = "") -> dict:
+    """Export a portable task/claim/event/evidence bundle for a workspace."""
+    slug = workspace or ws_mod.default_workspace()
+    bundle = {
+        "metadata": {
+            "version": "1.0",
+            "workspace": slug,
+            "exported_at": now(),
+            "provenance": "canonical_engine",
+        },
+        "records": {},
+        "receipts": [],
+        "events": [],
+    }
+
+    # 1. Export records for all kinds (claims, specs, tasks, sessions, context)
+    for kind in KINDS:
+        records = []
+        rdir = record_dir(kind, slug)
+        if rdir.is_dir():
+            for path in sorted(rdir.glob(GLOBS[kind])):
+                rec = read_record(kind, path.stem, workspace=slug)
+                if rec:
+                    records.append({
+                        "id": rec["id"],
+                        "fm": dict(rec["fm"]),
+                        "body": rec.get("body", ""),
+                    })
+        bundle["records"][kind] = records
+
+    # 2. Export execution receipts
+    try:
+        from . import evidence
+        bundle["receipts"] = evidence.get_receipts(workspace=slug, limit=500)
+    except Exception:
+        bundle["receipts"] = []
+
+    # 3. Export recent events
+    try:
+        from . import events as ev_mod
+        bundle["events"] = ev_mod.read_events(workspace=slug, limit=500)
+    except Exception:
+        bundle["events"] = []
+
+    return bundle
+
+
+def import_bundle(bundle: dict, target_workspace: str = "") -> dict:
+    """Import a portable bundle into target_workspace."""
+    target_slug = target_workspace or ws_mod.default_workspace()
+    if not ws_mod.exists(target_slug):
+        ws_mod.register(target_slug)
+
+    imported_counts = {kind: 0 for kind in KINDS}
+    imported_counts["receipts"] = 0
+    imported_counts["events"] = 0
+
+    records_by_kind = bundle.get("records", {})
+    for kind in KINDS:
+        items = records_by_kind.get(kind) or bundle.get(kind, [])
+        for item in items:
+            fm = dict(item["fm"])
+            fm["workspace"] = target_slug
+            body = item.get("body", "")
+            write_record(kind, fm, body, workspace=target_slug, validate_schema=False)
+            imported_counts[kind] += 1
+
+    # Import receipts
+    receipts = bundle.get("receipts", [])
+    if receipts:
+        from . import evidence
+        rdir = evidence.receipts_dir(target_slug)
+        rdir.mkdir(parents=True, exist_ok=True)
+        import json
+        for r in receipts:
+            rid = r.get("receipt_id") or r.get("id")
+            if rid:
+                rcpt_copy = dict(r)
+                rcpt_copy["workspace"] = target_slug
+                atomic_write(rdir / f"{rid}.json", json.dumps(rcpt_copy, indent=2))
+                imported_counts["receipts"] += 1
+
+    # Import events
+    raw_events = bundle.get("events", [])
+    if raw_events:
+        from . import events as ev_mod
+        for ev in raw_events:
+            ev_copy = dict(ev)
+            ev_copy["workspace"] = target_slug
+            ev_mod.emit(ev_copy.get("type", "EVENT_IMPORTED"),
+                        stage=ev_copy.get("stage", "SYNC"),
+                        actor=ev_copy.get("actor", "agent:importer"),
+                        workspace=target_slug,
+                        task_id=ev_copy.get("task_id", ""),
+                        payload=ev_copy.get("payload", {}))
+            imported_counts["events"] += 1
+
+    return {
+        "ok": True,
+        "target_workspace": target_slug,
+        "imported_counts": imported_counts,
+        "provenance": "canonical_engine",
+        "imported_at": now(),
+    }
+

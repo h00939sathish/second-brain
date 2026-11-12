@@ -168,3 +168,44 @@ To prevent speculative UI states, the following field mapping is enforced:
 * **Canonical Fields:**
   - `task_id`, `status`, `agent`, `leases`, `receipt_id`, `test_status`, `spec_id`, `phase`, `depends_on`
 
+---
+
+## 8. Workspace Cockpit & Portable Bundle Specification (Phase 4 / Task 4)
+
+### A. Workspace Cockpit Projection (`/api/workspace/cockpit`)
+Exposes comprehensive workspace and task inspection state without requiring raw vault file reads from the browser:
+- `workspace`: Resolved workspace metadata and root filesystem path.
+- `task`: Authoritative task record (frontmatter and body).
+- `changed_files`: Aggregated list of all files leased or modified by the active task.
+- `diff`: Authoritative unified diff and diffstat from local git index/working tree.
+- `logs`: Streaming execution logs captured during agent dispatch runs.
+- `terminal_preview`: Explicit capability advertisement (e.g., PTY unsupported natively on Windows).
+- `claims`: Recent claims recorded in the workspace scope.
+- `leases`: Current active file leases and session holders.
+- `evidence`: Execution receipts and witness attestation records.
+- `reviews`: Deliberation records, proposals, objections, and adjudication decisions.
+
+### B. Portable Workspace Bundle (`/api/workspace/export` & `/api/workspace/import`)
+Self-contained, portable JSON bundle enabling zero-hosted workspace replication and offline backup:
+```json
+{
+  "metadata": {
+    "version": "1.0",
+    "workspace": "slug",
+    "exported_at": "ISO-8601",
+    "provenance": "canonical_engine"
+  },
+  "records": {
+    "specs": [...],
+    "tasks": [...],
+    "claims": [...],
+    "sessions": [...],
+    "context": [...]
+  },
+  "receipts": [...],
+  "events": [...]
+}
+```
+Import round-trips cleanly into any local workspace without requiring cloud services or data loss.
+
+
