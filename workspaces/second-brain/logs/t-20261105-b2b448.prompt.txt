@@ -1,0 +1,87 @@
+You have been dispatched by the Second Brain board.
+
+Task:    t-20261105-b2b448 — P2: reduced-motion + dialog semantics for the remaining Mission Control views (Kanban, Logs, Graph, Network, Workflow, TaskDetailModal)
+Status:  [backlog]        Role: builder (opencode)
+Project: second-brain  Workspace: second-brain
+Files:   (none declared)
+
+## Linked spec [[spec-20261105-ab71e5]]
+# Spec: Brain Floor: live agent presence view for Mission Control (port of the Munder Difflin office floor)
+
+## Overview
+brain-floor
+
+## Execution Phases
+- [ ] **Phase 1:** P0 presence API: add /api/agents to brain/http.py deriving per-agent presence from artifacts brain already stores - active sessions (workspaces/<ws>/sessions)
+- [ ] **Phase 2:** cards by agent+status
+- [ ] **Phase 3:** open file leases
+- [ ] **Phase 4:** unread messages per inbox
+- [ ] **Phase 5:** latest events jsonl entry. Derived status enum: running (open session)
+- [ ] **Phase 6:** blocked (blocked card)
+- [ ] **Phase 7:** review (card in review)
+- [ ] **Phase 8:** idle (no open session)
+- [ ] **Phase 9:** stale (no event >24h). Include agent id
+- [ ] **Phase 10:** workspace
+- [ ] **Phase 11:** current card id+title
+- [ ] **Phase 12:** leased files
+- [ ] **Phase 13:** unread count
+- [ ] **Phase 14:** lastEventAt. No new agent instrumentation required and no schema change. | P1 Floor view: new FloorView.tsx in the EXISTING Mission Control (React 19 + Vite + Tailwind 4 + Motion
+- [ ] **Phase 15:** dark #050505 / gold #C9A86A
+- [ ] **Phase 16:** Inter + JetBrains Mono
+- [ ] **Phase 17:** lucide icons). One desk tile per agent per workspace
+- [ ] **Phase 18:** status color ring
+- [ ] **Phase 19:** current card title
+- [ ] **Phase 20:** unread badge
+- [ ] **Phase 21:** lease count; click opens a side panel with that agents cards
+- [ ] **Phase 22:** leases
+- [ ] **Phase 23:** recent messages and sessions. DOM/SVG + Motion only - do NOT adopt Pixi.js/WebGL or the pixel-art theme; munder-difflin OfficeFloor.tsx is 83KB of game rendering we do not need. Reuse existing polling pattern in src/App.tsx (3-5s) rather than adding a second transport. | P2 ASK ME surface: list blocked cards plus unread inbox-operator messages as a single human-decision queue with a reply affordance
+- [ ] **Phase 24:** giving brain the humanQA decision trail hive had on-card. Prefer deriving from existing data; only add a humanQA field to card frontmatter if derivation proves lossy. | P3 true live presence: ingest CLI hook events (Claude Code / Codex / opencode) as brain events carrying action + lastTool + thinking state
+- [ ] **Phase 25:** exposed over SSE or the existing poll; add per-session token and cost if the CLIs report it. This is the phase that turns the floor from a card dashboard into what munder-difflin shows
+- [ ] **Phase 26:** and it is optional for v1. | P4 optional desktop shell: wrap the existing Vite dist in Electron spawning brain/http.py
+- [ ] **Phase 27:** only if a standalone window is wanted; do not port the Electron main process or the hive file layout. Explicit non-goals: no bridge or sync to HarnessAgents/hive (dormant since 2026-08-31)
+- [ ] **Phase 28:** no second source of truth for tasks
+- [ ] **Phase 29:** no mempalace
+- [ ] **Phase 30:** no new memory graph (KnowledgeGraphView already exists).
+
+## P1 Fix Acceptance Brief — t-20261105-48c184
+
+Fix the findings recorded in `workspaces/second-brain/logs/t-20261105-5167b7.log`, without touching unrelated uncommitted work.
+
+Required behavior:
+
+1. Make `stale` a selectable floor filter and keep its count consistent with the visible result set.
+2. Wire every floor-drawer task row to the existing task-selection handler so clicking a task actually selects it.
+3. Give `SearchModal` working Escape dismissal, `role="dialog"`, `aria-modal="true"`, an accessible label, and a complete focus trap.
+4. Complete the `FloorView` detail-drawer focus trap while preserving Escape and focus restoration.
+5. Correct the desk collection roles so the container and tiles describe the actual interaction model.
+6. Respect reduced motion for every looping animation, including badges, empty-state pulses, and sidebar indicators.
+7. Use `lucide-react` only if already installed; do not add a dependency. If unavailable, retain the current icon stack and record the deviation.
+8. Remove fake static status and uptime claims. Render only live API-derived values, or omit them.
+9. Use the declared active-agent count or remove the dead prop.
+10. Reconcile `AgentPresenceMessage` types with the fields `/api/agents` actually emits.
+
+Verification gate:
+
+- Run `npm run lint`.
+- Use Chromium/Playwright against a temporary seeded vault or another non-destructive fixture. Do not alter the real vault to fabricate UI state.
+- Exercise populated and empty workspaces, stale filtering, task selection, keyboard focus, Escape, narrow viewport, and reduced motion.
+- Save screenshots and logs under `workspaces/second-brain/logs/p1-fix-t-20261105-48c184/`.
+- End the session, post a verification report, and leave `t-20261105-48c184` in `review`. Do not mark it done.
+
+## Protocol
+
+Your session was already opened for you; it holds this card's file leases, so other
+agents will refuse to touch those files until you finish. Do not edit files outside
+your lease — reserve more with `"C:\Python314\python.exe" "D:\projects\second-brain\engine.py" -w second-brain reserve <session-id> --files ...`.
+
+Next actions:
+
+  1. "C:\Python314\python.exe" "D:\projects\second-brain\engine.py" -w second-brain start --agent opencode --task-id t-20261105-b2b448 --files 
+  2. implement, then run the tests
+  3. "C:\Python314\python.exe" "D:\projects\second-brain\engine.py" -w second-brain end <session-id> --summary "..." --target-agent <the seat you are handing off to> --test-status "pytest: N passed"
+
+Notes for other agents: `"C:\Python314\python.exe" "D:\projects\second-brain\engine.py" -w second-brain post "..."` (visible immediately) or
+`"C:\Python314\python.exe" "D:\projects\second-brain\engine.py" -w second-brain claim "..." --source "..."` if you proved something durable. Do not edit the
+vault by hand; use `brain`.
+
+Begin now.

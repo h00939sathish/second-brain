@@ -1,9 +1,9 @@
-# Second Brain — workspace titan (2026-11-11T02:55:24Z)
+# Second Brain — workspace titan (2026-11-12T06:27:43Z)
 # Start here: `brain brief` | `brain start --agent <you> --files ...` | `brain recall "..."`
 
 ## Live sessions
-- qoder → titan: Finish timestamp regression test verification; new-test… [leases: ['tests/research/test_pull_dukascopy_1m.py']] (12d ago)
-- qoder → titan: Download missing 2022-08-01 through 2025-07-31 Dukascopy… [leases: ['research/fred/fx_DEXAUS.csv'…] (14d ago)
+- qoder → titan: Finish timestamp regression test verification; new-test… [leases: ['tests/research/test_pull_dukascopy_1m.py']] (13d ago)
+- qoder → titan: Download missing 2022-08-01 through 2025-07-31 Dukascopy… [leases: ['research/fred/fx_DEXAUS.csv'…] (15d ago)
 
 ## Board (backlog: 2 | review: 2 | done: 5)
 - [REVIEW] t-20260901-81d55b: Fix brain_dispatch: opencode.cmd invocation fails with PowerShell…
@@ -24,4 +24,4 @@
 - CRYPTO-004 Finding #1 Solved: Continuous mark-to-market total equity tracking and daily calendar resampling (sqrt(365.25)) implemented… [[20260901-ffca4e]]
 - TITAN Sprint Completed 2026-09-01: (1) CRYPTO-004 Live Public WebSocket Shadow Feed & Runner implemented… [[20260901-5494e3]]
 - TITAN Dual-Sprint Complete 2026-09-01: (1) ADR-022, ADR-023, and ADR-032 (CRYPTO-004 Shadow Deployment) ratified as Accepted.… [[20260901-4fa3a9]]
-- … and 56 more — run `brain recall "<question>"`
+- … and 57 more — run `brain recall "<question>"`

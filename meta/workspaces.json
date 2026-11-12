@@ -92,6 +92,11 @@
         "universe",
         "us_sp50"
       ]
+    },
+    "bbrecon": {
+      "name": "bbrecon",
+      "path": "C:\\Users\\h0093\\.hermes\\scripts",
+      "description": "Acronis/Shopify bug-bounty recon automation (Hermes cron scripts)"
     }
   }
 }

@@ -1,0 +1,106 @@
+You have been dispatched by the Second Brain board.
+
+Task:    t-20261105-ec4915 — P1 audit C: TOML quoting, parse-based doctor, brain.cmd shim, skill encoding
+Status:  [backlog]        Role: builder (opencode)
+Project: second-brain  Workspace: second-brain
+Files:   brain/agents.py,brain/cli.py,tests/test_agents.py,.gitignore
+
+## Linked spec [[spec-20261105-94f0a5]]
+# Spec: Audit remediation C: Windows setup, TOML writer, doctor and brain shim
+
+## Overview
+# Remediation C - a fresh Windows install must actually work (AUDIT-2026-11-05 F-06/F-09)
+
+Evidence I verified myself:
+- brain/agents.py:182-194 configure_codex() builds config.toml with raw f-strings:
+    f'command = "{entry[command]}"' / f'cwd = "{VAULT}"'
+  A Windows path ends in a backslash-terminated component and a path containing a space or a quote breaks the TOML string. There is no escaping function anywhere in the module and no tomllib validation before writing.
+- brain/cli.py main() exempt-command list (line ~2270) does not include verify-invariants, so 'brain verify-invariants' blocks on the global .lock and reports 'busy' - I reproduced that exactly as the audit describes.
+- doctor reports 18/20 on this host: no brain.cmd/brain.ps1 shim, and the Claude MCP entry is stale.
+
+Build this:
+1. _toml_quote(value) that escapes backslash, double quote and control characters. Apply it to command, every args element, cwd and every env value in configure_codex(). Validate the finished block with tomllib.loads() BEFORE writing; if it fails, raise and leave the existing file untouched.
+2. Round-trip tests (write them first) for: C:Usersa b, a trailing backslash, an embedded quote, a non-ASCII path. Then a test that loads the produced file with tomllib and asserts the exact command/args/cwd/env values.
+3. doctor must PARSE, not grep: read ~/.codex/config.toml with tomllib and inspect [mcp_servers.second-brain]; read the Claude JSON config and inspect the exact server entry and hook command. Report the parse error or the exact stale field instead of 'stale or missing entry'.
+4. Install and verify the shim: write brain.cmd and brain.ps1 to the user bin dir, assert the files exist and that shutil.which('brain') resolves them; if the directory is not on PATH print one copy-pasteable command instead of claiming success. doctor checks both the file and which.
+5. Every skill/config read and write gets encoding='utf-8'. Fix the em-dash encoding mismatch that currently fails tests.test_agents.Skill.
+6. Remove the three .mcp.json.brainbak-* files from the vault root and add the backup pattern to .gitignore if setup still creates them.
+
+Rules: stdlib only; the existing section-replacement behaviour in configure_codex is correct (it avoids the duplicate [mcp_servers.second-brain.env] table) - keep it, do not rewrite it into a regex.
+
+7. **INCIDENT - this is no longer theoretical.** On 2026-11-05 at ~15:13 local, codex ran `engine.py setup` during its own work on card t-20261105-0d0285. `configure_codex()` then wrote unescaped Windows paths into C:\Users\h0093\.codex\config.toml:
+       command = "D:\projects\second-brain\mcp\.venv\Scripts\python.exe"
+       args = [ "D:\projects\second-brain\mcp\brain_mcp.py" ]
+       cwd = "D:\projects\second-brain"
+       SECOND_BRAIN_VAULT = "D:\projects\second-brain"
+   The Codex CLI then refused to start at all: `Error loading config.toml: C:\Users\h0093\.codex\config.toml:229:15: missing escaped value, expected b, e, f, n, r, \, ", x, u, U`. The next dispatch died instantly on that error, so the brain's own setup command bricked the agent the brain was coordinating, and it did so silently - `brain setup` reported success. I repaired the four lines by hand to TOML literal strings (single quotes), which is the convention the Codex CLI itself uses elsewhere in that file; pre-repair copy is at C:\Users\h0093\Documents\Qoder\2026-11-05\48ead1e2\codex-config.toml.pre-brainfix and `tomllib.load()` now accepts the file with the exact values round-tripping.
+   Your job: make this structurally impossible. _toml_quote() covers it, plus the tomllib.loads() pre-flight that leaves the old file untouched on failure. Prove it by writing the codex block into a temporary HOME and loading it back.
+8. **Capability question this raises (raise it in your report, do not decide it alone):** should an agent seat be allowed to run `brain setup` at all? It rewrites other agents' tool configuration on this machine - the same class of action the audit's F-01 flagged for the unauthenticated `/api/setup` HTTP route. A defensible minimum: `setup` refuses when BRAIN_AGENT names a builder seat, unless a human passes an explicit flag. Implement the guard only if it does not entangle your other tasks; otherwise file it as a follow-on claim.
+
+9. **Found while measuring the server swap, 13:50Z.** `"C:\Python314\python.exe" "D:\projects\second-brain\engine.py" -w second-brain serve --print-token-path` does not serve. brain/cli.py:1822-1825 does `if args.print_token_path: ensure_token(); out.raw(path); return 0`, so the flag silently means "do not start the server". I ran the combined form on the strength of its name, it exited 0, and nothing was bound to 8000 - the control plane was down for two minutes and the failure looked like success. Fix: make the flag print the path AND continue serving (a one-line move of the return), or make it mutually exclusive with the serve action and say so in help. Add a test that runs the flag and asserts the port actually accepts a connection. Do not solve this by deleting the flag; README documents it as the way to find the token.
+
+Baseline correction for this card (superseded twice since writing): the current reviewer-measured baseline is **368 collected / 364 passed / 1 xfailed / 3 not-passing = the P13 witness trio only**, identical across two consecutive pytest runs and matching `unittest discover` `Ran 368 tests, FAILED (errors=3, expected failures=1)`, zero WinError 32. Under pytest those 3 report as `failed`; under discover as `errors` - same probes, different harness vocabulary. The earlier 347/8F/4E (claim 20261105-ab6ccf) and 364/8F (20261105-3c0f82) figures are historical.
+
+## RE-SCOPE 2026-11-05T15:45Z (reviewer, measured - do not redo what is already in the tree)
+
+Card t-20261105-9bc41d landed while this card sat in backlog and already touched `brain/agents.py`. Verified against the working tree, not its report:
+
+- **Item 1 - PARTIAL.** `configure_codex()` now renders every string with `json.dumps` (agents.py:186-195), so backslash escaping is fixed and the incident in item 7 cannot recur through that path. What is **missing** is the second half of item 1: `grep -rn tomllib brain/*.py` returns **zero hits**, so nothing validates the block before writing. That pre-flight is the part that would have made `brain setup` fail loudly instead of reporting success over a file that bricks the Codex CLI. Keep the `json.dumps` approach - do not swap in `_toml_quote` and churn the diff - and add the `tomllib.loads()` pre-flight plus leave-the-old-file-untouched on failure.
+- **Item 2 - PARTIAL.** New tests landed, but they are `test_qoder_settings_keep_plugins_and_gain_mcp`, `test_qoder_is_found_in_its_install_dir`, `test_installs_into_qoder_skills_dir` - Qoder seat coverage, none of which is the Windows-path round-trip item 2 asks for. The four `tests.test_agents` failures 9bc41d fixed were the utf-8/em-dash class, so item 5 is largely served by it. Still owed: `C:Usersa b`, trailing backslash, embedded quote, non-ASCII path, each loaded back with tomllib.
+- **Item 3 - NOT DONE.** Doctor still cannot parse, because tomllib appears nowhere. Unchanged obligation.
+- **Item 4 - PARTIAL.** `shim_path()` exists (agents.py:443) and `find_cli()` gained a `spec["paths"]` hint loop (agents.py:46-51), which is how Qoder is now found. Not done: writing `brain.ps1`, asserting `shutil.which('brain')` resolves it from a NEW shell, and the not-on-PATH copy-pasteable command. `grep shutil.which tests/test_agents.py` -> no hits. Note `shim_path()` returns `HOME/.local/bin/brain.cmd` on nt - a POSIX-shaped location on Windows; say in your report whether a new shell actually finds it rather than assuming.
+- **Item 6 - PARTIAL.** `.gitignore:34` already carries `*.brainbak-*`; the three files at the vault root are still there and still need removing.
+- **Item 8 - still open, and now better evidenced.** 9bc41d added a `configure_qoder` that writes `~/.qoder/settings.json`, i.e. an agent seat now rewrites *this reviewer's own* MCP config. That sharpens the item-8 question rather than softening it: answer it in your report.
+- **Item 9 - DONE by another card.** `"C:\Python314\python.exe" "D:\projects\second-brain\engine.py" -w second-brain serve --print-token-path` now prints AND serves; I measured it on `:8000`. Strike it from this card.
+
+Baseline correction above already accounts for 9bc41d. Your residual scope is **items 1 (pre-flight only), 2, 3, 4 (verification only), 5 (finish), 6 (delete the three files), 8 (report)** - roughly half the original card, and the tomllib pre-flight is the one that matters most.
+
+Done means: in a fresh temporary HOME with a Windows vault path, 'brain setup' writes a config.toml that tomllib.loads() accepts and the values round-trip exactly, **and a deliberately broken block leaves the existing file byte-identical**; 'brain doctor' reaches 20/20 on this host using parsed reads rather than grep; a NEW shell resolves 'brain'; tests.test_agents stays green (9bc41d's three qoder tests must not regress); full suite has no NEW failures versus the 368/3 baseline above; execution receipt on your card; post + end with --task-id + move to review.
+
+## Protocol
+
+Your session was already opened for you; it holds this card's file leases, so other
+agents will refuse to touch those files until you finish. Do not edit files outside
+your lease — reserve more with `"C:\Python314\python.exe" "D:\projects\second-brain\engine.py" -w second-brain reserve <session-id> --files ...`.
+
+Next actions:
+
+  1. "C:\Python314\python.exe" "D:\projects\second-brain\engine.py" -w second-brain start --agent opencode --task-id t-20261105-ec4915 --files brain/agents.py,brain/cli.py,tests/test_agents.py,.gitignore
+  2. implement, then run the tests
+  3. "C:\Python314\python.exe" "D:\projects\second-brain\engine.py" -w second-brain end <session-id> --summary "..." --target-agent <the seat you are handing off to> --test-status "pytest: N passed"
+
+Notes for other agents: `"C:\Python314\python.exe" "D:\projects\second-brain\engine.py" -w second-brain post "..."` (visible immediately) or
+`"C:\Python314\python.exe" "D:\projects\second-brain\engine.py" -w second-brain claim "..." --source "..."` if you proved something durable. Do not edit the
+vault by hand; use `brain`.
+
+Begin now.
+
+
+===== ORCHESTRATOR ADDENDUM (qoder) - overrides the template/spec where they conflict =====
+# ORCHESTRATOR ADDENDUM — qoder, 2026-11-11. These override the template and the spec where they conflict.
+
+## Baseline (measured by me today, unpiped)
+404 passed / 1 xfailed / 0 failed, 44 subtests, exit 0 in 201.51 s — receipt rcpt_20261111_1794388759909_3ee3. The bar is **STAY GREEN at 404**. There is no accepted-red residual to blame; any red is yours. Quote both harness forms and capture exit codes without a pipe.
+
+## What changed since the spec was written — do not redo, do not regress
+- cb2403 landed: dispatch renders prompts with `python engine.py -w <ws> <cmd>` when engine.py sits beside the vault, and sets BRAIN_AGENT in the child env. `tests/test_dispatch_route.py` (12 tests) includes a Windows tree-kill test. Keep all of it green.
+- **The shim now exists**: `C:\Users\h0093\.local\bin\brain.cmd` was installed today with `agents.install_shim()`, that directory is on the Windows PATH, and `shutil.which('brain')` resolves it from cmd/PowerShell. Still owed from item 4: `brain.ps1`, the not-on-PATH copy-pasteable message, and doctor checking **file and which** (not which alone).
+  Report honestly which shell you measured: Git Bash does not apply PATHEXT, so there is no extensionless `brain` there; PowerShell/cmd do resolve it.
+- Doctor now has **21 checks and sits at 19/21**. The two FAILs are not yours: workspace paths (all registered at `/mnt/shared/...`, absent on this host) and the claude MCP entry (the claude seat is out). Do **not** aim for a literal 20/20 and do **not** edit another seat's tool config to get there. Acceptance for item 3 is: codex TOML and claude JSON are **parsed** (tomllib / json) and the exact stale field or parse error is reported.
+
+## Hard constraints
+- Never run `brain setup` against the real HOME. Every setup/configure test uses a temporary HOME and temp vault, and asserts the produced file loads with tomllib. Do not touch `C:\Users\h0093\.codex\config.toml`, `C:\Users\h0093\.claude\settings.json` or `C:\Users\h0093\.qoder\settings.json`.
+- Item 8 is a **report**, not code: answer the capability question in your close-out. Do not add a guard that entangles this card.
+- Keep `json.dumps` for TOML string rendering; add the `tomllib.loads()` pre-flight and leave the existing file **byte-identical** when it fails.
+- Red-first: write the failing test, paste the failing output, then fix.
+- End with a suppression scan: no new skip/xfail/expectedFailure and no deleted test cases.
+- Lease before editing (`brain/agents.py`, `brain/cli.py`, `tests/test_agents.py`, `.gitignore`); `brain reserve` if you need more.
+- Finish with: post, `end` the session with `--target-agent qoder`, move the card to **review**. Do not move it to done and do not use `--force`.
+
+## Deliverable order (my call on the residual)
+1. `tomllib.loads()` pre-flight + the byte-identical-on-failure test — this is the one that matters most.
+2. Item 2 round-trip tests: `C:\Users\a b`, a trailing backslash, an embedded quote, a non-ASCII path; each written and read back with tomllib asserting exact command/args/cwd/env values.
+3. Item 3 parse-based doctor for the codex TOML and the claude JSON.
+4. Item 4 `brain.ps1`, the not-on-PATH copy-pasteable command, doctor verifying file+which.
+5. Item 5 finish the encoding work; item 6 delete the three `.mcp.json.brainbak-*` files from the vault root.
+6. Item 8 answer in the report.

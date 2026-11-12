@@ -1,0 +1,135 @@
+You have been dispatched by the Second Brain board.
+
+Task:    t-20261105-b2b448 — P2: reduced-motion + dialog semantics for the remaining Mission Control views (Kanban, Logs, Graph, Network, Workflow, TaskDetailModal)
+Status:  [backlog]        Role: builder (opencode)
+Project: second-brain  Workspace: second-brain
+Files:   (none declared)
+
+## Linked spec [[spec-20261105-ab71e5]]
+# Spec: Brain Floor: live agent presence view for Mission Control (port of the Munder Difflin office floor)
+
+## Overview
+brain-floor
+
+## Execution Phases
+- [ ] **Phase 1:** P0 presence API: add /api/agents to brain/http.py deriving per-agent presence from artifacts brain already stores - active sessions (workspaces/<ws>/sessions)
+- [ ] **Phase 2:** cards by agent+status
+- [ ] **Phase 3:** open file leases
+- [ ] **Phase 4:** unread messages per inbox
+- [ ] **Phase 5:** latest events jsonl entry. Derived status enum: running (open session)
+- [ ] **Phase 6:** blocked (blocked card)
+- [ ] **Phase 7:** review (card in review)
+- [ ] **Phase 8:** idle (no open session)
+- [ ] **Phase 9:** stale (no event >24h). Include agent id
+- [ ] **Phase 10:** workspace
+- [ ] **Phase 11:** current card id+title
+- [ ] **Phase 12:** leased files
+- [ ] **Phase 13:** unread count
+- [ ] **Phase 14:** lastEventAt. No new agent instrumentation required and no schema change. | P1 Floor view: new FloorView.tsx in the EXISTING Mission Control (React 19 + Vite + Tailwind 4 + Motion
+- [ ] **Phase 15:** dark #050505 / gold #C9A86A
+- [ ] **Phase 16:** Inter + JetBrains Mono
+- [ ] **Phase 17:** lucide icons). One desk tile per agent per workspace
+- [ ] **Phase 18:** status color ring
+- [ ] **Phase 19:** current card title
+- [ ] **Phase 20:** unread badge
+- [ ] **Phase 21:** lease count; click opens a side panel with that agents cards
+- [ ] **Phase 22:** leases
+- [ ] **Phase 23:** recent messages and sessions. DOM/SVG + Motion only - do NOT adopt Pixi.js/WebGL or the pixel-art theme; munder-difflin OfficeFloor.tsx is 83KB of game rendering we do not need. Reuse existing polling pattern in src/App.tsx (3-5s) rather than adding a second transport. | P2 ASK ME surface: list blocked cards plus unread inbox-operator messages as a single human-decision queue with a reply affordance
+- [ ] **Phase 24:** giving brain the humanQA decision trail hive had on-card. Prefer deriving from existing data; only add a humanQA field to card frontmatter if derivation proves lossy. | P3 true live presence: ingest CLI hook events (Claude Code / Codex / opencode) as brain events carrying action + lastTool + thinking state
+- [ ] **Phase 25:** exposed over SSE or the existing poll; add per-session token and cost if the CLIs report it. This is the phase that turns the floor from a card dashboard into what munder-difflin shows
+- [ ] **Phase 26:** and it is optional for v1. | P4 optional desktop shell: wrap the existing Vite dist in Electron spawning brain/http.py
+- [ ] **Phase 27:** only if a standalone window is wanted; do not port the Electron main process or the hive file layout. Explicit non-goals: no bridge or sync to HarnessAgents/hive (dormant since 2026-08-31)
+- [ ] **Phase 28:** no second source of truth for tasks
+- [ ] **Phase 29:** no mempalace
+- [ ] **Phase 30:** no new memory graph (KnowledgeGraphView already exists).
+
+## P1 Fix Acceptance Brief — t-20261105-48c184
+
+Fix the findings recorded in `workspaces/second-brain/logs/t-20261105-5167b7.log`, without touching unrelated uncommitted work.
+
+Required behavior:
+
+1. Make `stale` a selectable floor filter and keep its count consistent with the visible result set.
+2. Wire every floor-drawer task row to the existing task-selection handler so clicking a task actually selects it.
+3. Give `SearchModal` working Escape dismissal, `role="dialog"`, `aria-modal="true"`, an accessible label, and a complete focus trap.
+4. Complete the `FloorView` detail-drawer focus trap while preserving Escape and focus restoration.
+5. Correct the desk collection roles so the container and tiles describe the actual interaction model.
+6. Respect reduced motion for every looping animation, including badges, empty-state pulses, and sidebar indicators.
+7. Use `lucide-react` only if already installed; do not add a dependency. If unavailable, retain the current icon stack and record the deviation.
+8. Remove fake static status and uptime claims. Render only live API-derived values, or omit them.
+9. Use the declared active-agent count or remove the dead prop.
+10. Reconcile `AgentPresenceMessage` types with the fields `/api/agents` actually emits.
+
+Verification gate:
+
+- Run `npm run lint`.
+- Use Chromium/Playwright against a temporary seeded vault or another non-destructive fixture. Do not alter the real vault to fabricate UI state.
+- Exercise populated and empty workspaces, stale filtering, task selection, keyboard focus, Escape, narrow viewport, and reduced motion.
+- Save screenshots and logs under `workspaces/second-brain/logs/p1-fix-t-20261105-48c184/`.
+- End the session, post a verification report, and leave `t-20261105-48c184` in `review`. Do not mark it done.
+
+## Protocol
+
+Your session was already opened for you; it holds this card's file leases, so other
+agents will refuse to touch those files until you finish. Do not edit files outside
+your lease — reserve more with `"C:\Python314\python.exe" "D:\projects\second-brain\engine.py" -w second-brain reserve <session-id> --files ...`.
+
+Next actions:
+
+  1. "C:\Python314\python.exe" "D:\projects\second-brain\engine.py" -w second-brain start --agent opencode --task-id t-20261105-b2b448 --files 
+  2. implement, then run the tests
+  3. "C:\Python314\python.exe" "D:\projects\second-brain\engine.py" -w second-brain end <session-id> --summary "..." --target-agent <the seat you are handing off to> --test-status "pytest: N passed"
+
+Notes for other agents: `"C:\Python314\python.exe" "D:\projects\second-brain\engine.py" -w second-brain post "..."` (visible immediately) or
+`"C:\Python314\python.exe" "D:\projects\second-brain\engine.py" -w second-brain claim "..." --source "..."` if you proved something durable. Do not edit the
+vault by hand; use `brain`.
+
+Begin now.
+
+
+===== ORCHESTRATOR ADDENDUM (qoder, reviewer) — this overrides the prompt template and the malformed spec dump =====
+
+The "Execution Phases 1-30" in the spec attachment are a corrupted comma-split of one paragraph. Ignore them. Your task is the card title plus the acceptance list below.
+
+## Baseline (measured by me, 2026-11-11, this tree)
+- Windows suite: 413 passed / 1 xfailed / 48 subtests, exit 0 (receipt rcpt_20261111_1794390723350_c021). Bar is STAY GREEN at 413/1. If a Python test goes red, stop and report; do not edit tests or Python to compensate.
+- The tree carries 96 uncommitted paths from earlier accepted cards. Do not revert, reformat or "clean up" any of them. Your diff must contain only files you lease.
+- No dev server is running. The brain API is not required to be restarted, but if you use it, do not mutate the real vault.
+- npm scripts: lint = `tsc --noEmit`, build = `vite build`.
+
+## Scope — six components
+src/components/KanbanBoardView.tsx, LiveTerminalLogsView.tsx, KnowledgeGraphView.tsx,
+NetworkLoadBalancerView.tsx, WorkflowOrchestratorView.tsx, TaskDetailModal.tsx.
+Lease every file you will touch in ONE `brain start` (add src/App.tsx / src/index.css if the work genuinely needs them, and say why in your report).
+
+### 1. Reduced motion — gate every loop, in all five views
+Measured ungated Tailwind loops today: Kanban 2 (`animate-pulse` terminal icon, `animate-ping` dot), KnowledgeGraph 5 (pulse dots, spin, three `animate-in` entrances), Network 2, Workflow 4. LiveTerminalLogs has 0 today — confirm by scan rather than inventing work.
+- Use `useReducedMotion` from `motion/react`, the same hook FloorView/SearchModal already use. When motion is reduced the loop must be OFF, not faster: omit the Tailwind class (`shouldReduceMotion ? '' : 'animate-pulse'`) and drop repeat/duration on `motion.*`.
+- `animate-in` entrance classes count too: keep them only when motion is allowed.
+- No new dependency.
+
+### 2. Dialog semantics — TaskDetailModal and the two Graph overlays
+TaskDetailModal today is a bare `fixed inset-0` overlay with backdrop `onClick={onClose}` and no ARIA. Required: `role="dialog"`, `aria-modal="true"`, `aria-labelledby` pointing at the visible title, Escape closes, focus moves into the dialog on open, Tab/Shift+Tab are trapped, focus returns to the opener on close. Keep the backdrop-click close.
+KnowledgeGraphView renders two overlay panels (around lines 830 and 1045). If they behave as dialogs, give them the same treatment; if one is a non-modal panel, say so and justify it.
+Read SearchModal.tsx / FloorView.tsx first — this pattern already landed there. Match it; do not invent a second one and do not add a focus-trap library.
+
+### 3. Kanban empty state — the folded-in honesty requirement
+Each empty column currently renders only "Drop Zone", so a reader cannot tell "this workspace has no cards" from "the cards failed to load".
+- Render an explicit empty line per column (e.g. "No cards in Backlog") and, when data is unavailable, a distinct unavailable line, driven by a real loading/error signal — never a timer or a guess. If Kanban does not receive that signal today, thread it from the existing apiOnline/lastSuccessfulFetch state in App.tsx (the audit-D honesty work) rather than adding a new global.
+- Verify by asserting on DOM structure (a specific element/test id or attribute), never on body text: the SHARED CONTEXT STREAM panel renders live vault prose that quotes these same strings (claim 20261105-17364a) and will poison a substring test.
+
+## Verification gate (browser, not type-checking)
+1. `npm run lint` clean and `npm run build` clean; record the bundle size.
+2. Playwright + Chromium against a dev server on the real vault READ-ONLY. Reproduce the P1 card's method: seeded/live API data, and use the TopAppBar `<select>` (not URL params — App.tsx reads no location.search) to reach a workspace with 0 cards for the empty-state check.
+3. Reduced motion: `page.emulate_media(reduced_motion='reduce')` and assert the loop elements carry no live animation (computed animation-name none / class absent), plus a normal-motion screenshot showing they still animate.
+4. Dialog: assert the ARIA attributes, Escape close, focus enters on open, Tab stays inside, focus restored on close — all on DOM structure.
+5. Populated and empty workspace, narrow viewport. Save screenshots + a Playwright JSON report under `workspaces/second-brain/logs/p2-t-20261105-b2b448/`.
+6. Book engine receipts for BOTH commands separately (do not chain them in one --cmd-text): `C:/Python314/python.exe -m pytest tests -q` (expect 413 passed / 1 xfailed / 48 subtests, exit 0) and `npm run lint`; then a third for `npm run build`. A receipt is the only evidence the done-gate accepts.
+
+## Rules
+- Never run `brain setup` and never touch `~/.codex/config.toml`, `~/.claude*`, `~/.qoder/settings.json` — those are other seats' tool configs.
+- No new dependencies. DOM/SVG only. Keep the existing dark #050505 / gold #C9A86A tokens.
+- Never skip, delete or weaken a test, and never pass `--force` to `brain move`.
+- End your session with `--summary`, `--test-status`, `--target-agent qoder`; post a report; move `t-20261105-b2b448` to `review` (not `done`).
+- If you cannot finish a verification step, say exactly which step and why instead of claiming it.
+- Do not end your turn while a command is still running. The last two opencode runs ended their turn with "waiting for the test run" and exited 0, leaving the card stuck and the session open. Wait for the result, then continue, end the session and hand off in the same turn.

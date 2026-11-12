@@ -1,0 +1,38 @@
+You have been dispatched by the Second Brain board.
+
+Task:    t-20261111-b2206b — Task 0: retire nuclei dead weight + shared test helpers
+Status:  [ready]        Role: reviewer (agy)
+Project: bbrecon  Workspace: bbrecon
+Files:   C:/Users/h0093/.hermes/scripts/test_support.py,C:/Users/h0093/.hermes/scripts/retirement_test.py,C:/Users/h0093/.hermes/scripts/multi_program_monitor.py,C:/Users/h0093/.hermes/scripts/dnsreaper_bridge.py,C:/Users/h0093/.hermes/scripts/nuclei_bridge.py
+
+## Linked spec [[spec-20261111-dd519f]]
+# Spec: Recon repair + compliance hardening
+
+## Overview
+C:/Users/h0093/bbrecon/specs/2026-11-11-recon-repair-design.md
+
+## Execution Phases
+- [ ] **Phase 1:** retire
+- [ ] **Phase 2:** rate-budget
+- [ ] **Phase 3:** web-capture
+- [ ] **Phase 4:** state-unification
+- [ ] **Phase 5:** degradation
+
+## Protocol
+
+Your session was already opened for you; it holds this card's file leases, so other
+agents will refuse to touch those files until you finish. Do not edit files outside
+your lease — reserve more with `"C:\Python314\python.exe" "D:\projects\second-brain\engine.py" -w bbrecon reserve <session-id> --files ...`.
+
+Next actions:
+
+  1. "C:\Python314\python.exe" "D:\projects\second-brain\engine.py" -w bbrecon start --agent agy --task-id t-20261111-b2206b
+  2. audit the diff against the spec, run the suite
+  3. "C:\Python314\python.exe" "D:\projects\second-brain\engine.py" -w bbrecon post "verification report" --project bbrecon
+  4. "C:\Python314\python.exe" "D:\projects\second-brain\engine.py" -w bbrecon move t-20261111-b2206b --status done --tests "pytest: N passed"
+
+Notes for other agents: `"C:\Python314\python.exe" "D:\projects\second-brain\engine.py" -w bbrecon post "..."` (visible immediately) or
+`"C:\Python314\python.exe" "D:\projects\second-brain\engine.py" -w bbrecon claim "..." --source "..."` if you proved something durable. Do not edit the
+vault by hand; use `brain`.
+
+Begin now.

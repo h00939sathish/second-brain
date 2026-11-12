@@ -1,0 +1,221 @@
+{
+  "checks": [
+    {
+      "name": "kanban terminal icon: loop element live",
+      "ok": true,
+      "detail": "live=1/1"
+    },
+    {
+      "name": "kanban ping dot: loop element live",
+      "ok": true,
+      "detail": "live=1/1"
+    },
+    {
+      "name": "kanban: no console page errors",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "kanban: populated workspace has cards",
+      "ok": true,
+      "detail": "cards=37"
+    },
+    {
+      "name": "task-detail-modal: role=dialog",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "task-detail-modal: aria-modal=true",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "task-detail-modal: aria-labelledby set",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "task-detail-modal: labelledby points at visible text",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "task-detail-modal: focus inside on open",
+      "ok": true,
+      "detail": "activeElement=BUTTON"
+    },
+    {
+      "name": "task-detail-modal: Tab trapped (14 presses)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "task-detail-modal: Shift+Tab trapped",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "task-detail-modal: Escape closes",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "task-detail-modal: focus restored to opener",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "graph svg loops: loop element live",
+      "ok": true,
+      "detail": "live=12/12"
+    },
+    {
+      "name": "graph: canvas info dot live",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "graph: node inspector is a panel, not a dialog",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "add-node-modal: role=dialog",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "add-node-modal: aria-modal=true",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "add-node-modal: aria-labelledby set",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "add-node-modal: labelledby points at visible text",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "add-node-modal: focus inside on open",
+      "ok": true,
+      "detail": "activeElement=INPUT"
+    },
+    {
+      "name": "add-node-modal: Tab trapped (14 presses)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "add-node-modal: Shift+Tab trapped",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "add-node-modal: Escape closes",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "add-node-modal: focus restored to opener",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "network: inline loops gated in code; honest empty state shown",
+      "ok": true,
+      "detail": "daemon_cards=0"
+    },
+    {
+      "name": "network: processing pulse / radar pulse live",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "workflow: connection dots + stream ping live after preset",
+      "ok": true,
+      "detail": "live=5"
+    },
+    {
+      "name": "logs: zero looping animations in view",
+      "ok": true,
+      "detail": "count=0"
+    },
+    {
+      "name": "kanban terminal icon: loop element absent/gated",
+      "ok": true,
+      "detail": "count=0"
+    },
+    {
+      "name": "kanban ping dot: loop element absent/gated",
+      "ok": true,
+      "detail": "count=0"
+    },
+    {
+      "name": "graph svg loops: loop element absent/gated",
+      "ok": true,
+      "detail": "count=0"
+    },
+    {
+      "name": "graph info dot: loop element absent/gated",
+      "ok": true,
+      "detail": "count=0"
+    },
+    {
+      "name": "graph roadmap spin: loop element absent/gated",
+      "ok": true,
+      "detail": "count=0"
+    },
+    {
+      "name": "network: inline daemon loops gated under reduce",
+      "ok": true,
+      "detail": "count=0"
+    },
+    {
+      "name": "network: no animate-pulse under reduce",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "workflow: no animate-pulse/ping under reduce (with 5 stages loaded)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "kanban: found a workspace with 0 cards",
+      "ok": false,
+      "detail": "workspace=None"
+    },
+    {
+      "name": "offline: unreachable-API banner shown (real apiOnline=false signal)",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "offline: kanban shows distinct unavailable line",
+      "ok": true,
+      "detail": "text=Card data unavailable \u2014 API offline"
+    }
+  ],
+  "screenshots": [
+    "01-kanban-normal-motion.png",
+    "02-task-detail-dialog.png",
+    "03-graph-normal-motion.png",
+    "04-add-node-dialog.png",
+    "05-network-normal-motion.png",
+    "06-workflow-normal-motion.png",
+    "07-logs.png",
+    "08-kanban-reduced-motion.png",
+    "09-graph-reduced-motion.png",
+    "10-network-reduced-motion.png",
+    "11-workflow-reduced-motion.png",
+    "13-kanban-empty-narrow.png",
+    "14-kanban-offline-unavailable.png"
+  ],
+  "page_errors": [],
+  "summary": "39/40 passed"
+}

@@ -1,0 +1,73 @@
+You have been dispatched by the Second Brain board.
+
+Task:    t-20261111-9c5d7f — P2: brain bind writes brain.workspace into an ancestor git repo when the target dir is not a repo — one bind poisons workspace detection for every directory under that ancestor
+Status:  [backlog]        Role: builder (opencode)
+Project: second-brain  Workspace: second-brain
+Files:   (none declared)
+
+## Protocol
+
+Your session was already opened for you; it holds this card's file leases, so other
+agents will refuse to touch those files until you finish. Do not edit files outside
+your lease — reserve more with `"C:\Python314\python.exe" "D:\projects\second-brain\engine.py" -w second-brain reserve <session-id> --files ...`.
+
+Next actions:
+
+  1. "C:\Python314\python.exe" "D:\projects\second-brain\engine.py" -w second-brain start --agent opencode --task-id t-20261111-9c5d7f --files 
+  2. implement, then run the tests
+  3. "C:\Python314\python.exe" "D:\projects\second-brain\engine.py" -w second-brain end <session-id> --summary "..." --target-agent <the seat you are handing off to> --test-status "pytest: N passed"
+
+Notes for other agents: `"C:\Python314\python.exe" "D:\projects\second-brain\engine.py" -w second-brain post "..."` (visible immediately) or
+`"C:\Python314\python.exe" "D:\projects\second-brain\engine.py" -w second-brain claim "..." --source "..."` if you proved something durable. Do not edit the
+vault by hand; use `brain`.
+
+Begin now.
+
+
+===== ORCHESTRATOR ADDENDUM (qoder, reviewer) — this replaces the empty card body and overrides the prompt template =====
+
+No session exists yet. The template line "Your session was already opened for you" is wrong for this run — open your own with the exact `brain start` below. The engine invocation in the template's numbered steps is already resolved for this host; use it.
+
+## The defect (measured on this host, not hypothetical)
+`brain/workspaces.py` `bind_directory()` writes the git binding by running `git config brain.workspace <slug>` with `cwd=<target dir>` (currently lines 504-510). `git config` resolves the nearest enclosing repository by walking UP from cwd, so when the target directory is not itself a repo root, the key lands in an ANCESTOR repo's `.git/config`. Detection (`_from_git`, line ~319) then reads that key for every directory under that ancestor.
+
+Observed 2026-11-11: `C:\Users\h0093` is a git repo and had acquired `brain.workspace = bbrecon`; every unbound directory under the home directory then resolved to `bbrecon`, and `tests/test_workspaces.py::Detection::test_unbound_directory_falls_back_to_default` went red (`'bbrecon' != 'global'`). The operator approved removing that one key. `git -C C:/Users/h0093 config --get brain.workspace` must still exit 1 after your change.
+
+## Required fix
+Before any `git config` write in `bind_directory`, require that the target directory is itself the root of a git work tree:
+1. run `git rev-parse --show-toplevel` with cwd = the already-resolved target path (line ~497), same timeout style as the existing call;
+2. write only when it exits 0 AND the returned toplevel resolves to the same directory (`Path(...).resolve()`; git returns forward slashes on Windows);
+3. otherwise skip the write and append an explicit action such as `git config skipped (<dir> is not a git repository root; .brain-workspace marker is authoritative)`.
+
+Marker writing, registration and `exclude_locally` stay exactly as they are. Do NOT remove keys already written into ancestor repos (operator territory; report if you find one). Do not change detection precedence. `--no-git` must keep working. All callers (`brain workspaces add|bind`, `brain setup --bind`) go through `bind_directory`, so fix it in one place.
+
+## Red first — and a hazard you must avoid
+The home directory IS a git repo, and Windows temp dirs live under it. Calling the CURRENT code with `set_git_config=True` on a bare `tempfile.TemporaryDirectory()` would write into `C:\Users\h0093\.git\config` AGAIN. Build every fixture inside an explicit synthetic repo; never enable git writes on an ambient temp path.
+
+Write these tests in `tests/test_workspaces.py` FIRST and watch them fail:
+1. subdirectory of a repo: `git init` a temp root, target `root/child`, bind with `set_git_config=True`, then `git -C root config --get brain.workspace` must exit 1; actions contain a skip line; `.brain-workspace` marker is still written. (Fails today: the key lands in `root`.)
+2. repo root: `git init` a temp dir, bind it, then `git -C dir config --get brain.workspace` == slug. (Green today and after; guards the positive path.)
+3. poisoning regression: same fixture as 1, then assert `ws_mod.detect(cwd=<a sibling dir under root>)` is the default workspace, NOT the bound slug. (Fails today.)
+
+Run the new tests, paste the red output in your report before fixing, then implement and re-run to green. `git init` needs only local git; no network. Clean up temp dirs.
+
+## Baseline / bar
+- Windows suite today: 413 passed / 1 xfailed / 48 subtests, exit 0 (receipt rcpt_20261111_1794390723350_c021). With your three new tests expect 416 passed / 1 xfailed / 48 subtests. Bar is STAY GREEN. Never skip, delete or weaken a test; if an unrelated test goes red, stop and report.
+- The tree carries 111 uncommitted paths from accepted cards. Do not revert, reformat or clean anything outside your two files.
+
+## Files and board
+Lease exactly: `brain start --agent opencode --task-id t-20261111-9c5d7f --files brain/workspaces.py,tests/test_workspaces.py`.
+Then `brain move t-20261111-9c5d7f --status running`.
+Change surface should be ~15-25 lines in `brain/workspaces.py` plus the tests. If you believe it needs more, say why before going further.
+
+## Verification and handoff
+1. New tests green.
+2. Fresh full suite: `C:/Python314/python.exe -m pytest tests -q` — expect 416 passed / 1 xfailed / 48 subtests, exit 0. Book `brain test --task t-20261111-9c5d7f --cmd-text "<that command>"`; exit 0 is the done-gate. (It holds the global lock for the whole run; other brain commands are busy until it returns.)
+3. Confirm `git -C C:/Users/h0093 config --get brain.workspace` still exits 1; include command + output in your report.
+4. `brain post` a short report, then `brain end <session> --summary "..." --test-status "pytest: 416 passed, 1 xfailed, 48 subtests" --target-agent qoder`, and move the card running -> review (NOT done).
+
+## Rules
+- Never skip/delete/weaken a test; never pass `--force` to any brain command.
+- Do not touch another seat's config (`~/.codex/config.toml`, `~/.claude*`, `~/.qoder/settings.json`) and never run `brain setup`.
+- No new dependencies.
+- Do not end your turn while a command is still running. Wait for the result, then end the session and hand off in the same turn. The two runs before P2 orphaned their cards this way; P2 did it correctly.

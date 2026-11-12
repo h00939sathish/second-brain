@@ -1,0 +1,72 @@
+{
+  "checks": [
+    {
+      "name": "pending: 5 x kanban-data-loading",
+      "ok": true,
+      "detail": "{'loading': 5, 'unavailable': 0, 'no_cards': 0}"
+    },
+    {
+      "name": "pending: 0 x kanban-no-cards",
+      "ok": true,
+      "detail": "{'loading': 5, 'unavailable': 0, 'no_cards': 0}"
+    },
+    {
+      "name": "pending: 0 x kanban-data-unavailable",
+      "ok": true,
+      "detail": "{'loading': 5, 'unavailable': 0, 'no_cards': 0}"
+    },
+    {
+      "name": "online: 0 x kanban-data-loading",
+      "ok": true,
+      "detail": "{'loading': 0, 'unavailable': 0, 'no_cards': 0}"
+    },
+    {
+      "name": "online: cards > 0 on second-brain",
+      "ok": true,
+      "detail": "cards=41"
+    },
+    {
+      "name": "online: no console page errors",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "empty-ws: 5 x kanban-no-cards",
+      "ok": true,
+      "detail": "{'loading': 0, 'unavailable': 0, 'no_cards': 5}"
+    },
+    {
+      "name": "empty-ws: 0 x kanban-data-loading",
+      "ok": true,
+      "detail": "{'loading': 0, 'unavailable': 0, 'no_cards': 5}"
+    },
+    {
+      "name": "empty-ws: 0 x kanban-data-unavailable",
+      "ok": true,
+      "detail": "{'loading': 0, 'unavailable': 0, 'no_cards': 5}"
+    },
+    {
+      "name": "offline: 5 x kanban-data-unavailable",
+      "ok": true,
+      "detail": "{'loading': 0, 'unavailable': 5, 'no_cards': 0}"
+    },
+    {
+      "name": "offline: 0 x kanban-data-loading",
+      "ok": true,
+      "detail": "{'loading': 0, 'unavailable': 5, 'no_cards': 0}"
+    },
+    {
+      "name": "offline: 0 x kanban-no-cards",
+      "ok": true,
+      "detail": "{'loading': 0, 'unavailable': 5, 'no_cards': 0}"
+    }
+  ],
+  "screenshots": [
+    "01-first-poll-pending-loading.png",
+    "02-online-with-cards.png",
+    "03-empty-workspace-no-cards.png",
+    "04-offline-unavailable.png"
+  ],
+  "page_errors": [],
+  "summary": "12/12 passed"
+}
