@@ -272,5 +272,31 @@ only. The session cookie adds nothing beyond this process's lifetime and loopbac
 clients — the same trust domain as §1, so it is a convenience for the dashboard, not a
 new boundary.
 
+---
+
+## 11. Release Gate & Trust Boundary Hardening (Task 2 / t-20261112-3c70a8)
+
+Under the Mission Control rebuild release gate:
+
+1. **Bootstrap Trust Gate:**
+   - Bootstrap or agent-readable trust must not automatically close a task.
+   - When strict release gates are active (`require_installed_trust=True` or `BRAIN_STRICT_TRUST=1`), cards presenting bootstrap execution receipts fail closed with `EVIDENCE_REJECTED`.
+   - Card completion requires an execution receipt signed by an installed trust root (the privileged witness service) or an audited human-approved `--force`.
+
+2. **Session Mandate:**
+   - A task cannot enter `[done]` without an active or finished session linked to that task (`task_id` on the session).
+   - Card completion cannot be performed by unseated callers or callers claiming another seat's finished work.
+
+3. **Audited & Reasoned `--force`:**
+   - `--force` is a human decision, not a flag an agent may set arbitrarily.
+   - Passing `--force` requires explicit, non-empty justification passed via `--notes`.
+   - Every `--force` execution is audited to the append-only log as `FORCE_MOVE_AUTHORIZED`.
+
+4. **Deterministic Windows Evidence Paths:**
+   - `brain/attest.py` automatically resolves OpenSSL from standard Windows installations (`C:\Program Files\Git\usr\bin\openssl.exe`, etc.) without requiring manual PATH changes.
+   - Unsupported or missing Windows witness capabilities are clearly reported rather than failing silently or assuming mock state.
+
+---
+
 Related: `INVARIANTS.md` (the constitutional rules), `EVENT_MODEL.md` (the log schema),
 `STATE_MACHINES.md`, `CONTROL_PLANE_AUDIT.md` (how the code was found), `ROADMAP.md`.

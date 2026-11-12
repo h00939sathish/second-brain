@@ -345,13 +345,18 @@ def check_working_tree(workspace: str = "", leased_files: list = None, cwd: str 
 
 
 def verify_task(task_id: str, workspace: str = "", test_status_claimed: str = "",
-                leased_files: list = None, target_agent: str = "", cwd: str = None) -> tuple:
+                leased_files: list = None, target_agent: str = "", cwd: str = None,
+                require_installed_trust: bool = None) -> tuple:
     """Validate task evidence against attested execution records and tree integrity.
 
     Returns (ok, detail). A hand-written assertion that a reviewer waved the card through
     is not evidence and no longer clears this gate; only an attested exit code 0 does.
+    When strict trust is enforced (require_installed_trust=True or $BRAIN_STRICT_TRUST=1),
+    bootstrap evidence fails closed and cannot close a card.
     """
     slug = workspace or ws_mod.default_workspace()
+    if require_installed_trust is None:
+        require_installed_trust = (os.environ.get("BRAIN_STRICT_TRUST") == "1")
 
     clean_ok, outside = check_working_tree(slug, leased_files=leased_files, cwd=cwd)
     if not clean_ok:
@@ -383,12 +388,23 @@ def verify_task(task_id: str, workspace: str = "", test_status_claimed: str = ""
             failed = [r for r in usable if _exit_code(r) != 0]
             return False, (f"execution receipt {latest['receipt_id']} failed with exit code "
                            f"{code} ({len(failed)} failing receipt(s) on record for this task)")
+
+        # Enforce fail-closed gate when trust is bootstrap / agent-readable under strict trust
+        trust_mode = latest.get("_trust_mode")
+        if require_installed_trust and trust_mode != "installed":
+            events.emit("EVIDENCE_REJECTED", stage="AUTHORIZE", workspace=slug, task_id=task_id,
+                        payload={"receipt_id": latest.get("receipt_id"),
+                                 "reason": f"bootstrap trust rejected under strict release gate (mode={trust_mode})"})
+            return False, (f"receipt {latest['receipt_id']} was signed with bootstrap trust: "
+                           "bootstrap trust cannot close cards under strict release gate; "
+                           "requires root-installed witness or audited human-approved --force")
+
         suffix = "" if len(usable) == 1 else f"; {len(usable) - 1} older attested receipt(s)"
         if tampered:
             suffix += f"; WARNING {len(tampered)} tampered receipt(s) present"
-        badge = "" if latest.get("_trust_mode") == "installed" else \
-            f" [{latest.get('_trust_mode', '?')} trust]"
+        badge = "" if trust_mode == "installed" else f" [{trust_mode or '?'} trust]"
         return True, f"verified execution receipt {latest['receipt_id']} (exit code 0{badge}){suffix}"
+
 
     if test_status_claimed:
         return False, (f"fabricated test status {test_status_claimed!r} without OS execution "

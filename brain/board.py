@@ -398,15 +398,24 @@ def move(task_id: str, status: str, workspace: str = "", agent: str = "", notes:
         # `--force` opens the evidence and ownership gates, so it cannot be something a
         # process grants itself by typing a flag. Before trust is installed the only
         # authority is BRAIN_BYPASS=1, which is at least audited as self-granted.
+        # It must also be reasoned and audited: empty or blank notes are refused.
+        if not notes or not notes.strip():
+            raise BrainError("--force requires an explicit, audited reason passed via --notes")
         from . import grants
         authorised, why = grants.bypass(seat=asker, action=f"force-move:{status}",
                                         workspace=slug)
         if not authorised:
             raise BrainError(
                 f"--force is a human decision, not a flag an agent may set: {why}")
+        events.emit("FORCE_MOVE_AUTHORIZED", stage="AUTHORIZE", workspace=slug, task_id=task_id,
+                    actor=f"seat:{asker or 'operator'}",
+                    payload={"status": status, "reason": notes.strip(), "authority": why})
     claimed = resolve_agent(agent)
     card_agent = resolve_agent(task["fm"].get("agent"))
     finished = finished_sessions(task_id, [slug])
+    if status == DONE and not force and not finished:
+        raise BrainError(f"task {task_id} cannot reach [done] without an active or finished session linked to this task")
+
     handoffs = [str(s["fm"].get("target_agent") or "") for s in finished]
     worker = resolve_agent(finished[-1]["fm"].get("agent")) if finished else ""
     # Who did the work is a fact about the sessions, not a field the caller gets to type.

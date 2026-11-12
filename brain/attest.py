@@ -14,6 +14,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 from pathlib import Path
 
@@ -164,11 +165,33 @@ def canonical(data: dict) -> bytes:
                       ensure_ascii=False, default=str).encode("utf-8")
 
 
-def _openssl(args: list, timeout: int = 20) -> subprocess.CompletedProcess:
+def _find_openssl() -> str:
+    """Resolve openssl executable across PATH and standard Windows installations."""
     binary = shutil.which("openssl")
+    if binary:
+        return binary
+    if sys.platform == "win32":
+        candidates = [
+            r"C:\Program Files\Git\usr\bin\openssl.exe",
+            r"C:\Program Files (x86)\Git\usr\bin\openssl.exe",
+            r"C:\OpenSSL-Win64\bin\openssl.exe",
+            r"C:\Program Files\OpenSSL-Win64\bin\openssl.exe",
+        ]
+        for c in candidates:
+            if os.path.isfile(c):
+                d = os.path.dirname(c)
+                if d not in os.environ.get("PATH", ""):
+                    os.environ["PATH"] = d + os.pathsep + os.environ.get("PATH", "")
+                return c
+    return ""
+
+
+def _openssl(args: list, timeout: int = 20) -> subprocess.CompletedProcess:
+    binary = _find_openssl()
     if not binary:
         raise RuntimeError("openssl not found on PATH; attestation is unavailable")
     return subprocess.run([binary, *args], capture_output=True, text=True, timeout=timeout)
+
 
 
 def sign(data: dict) -> dict:
@@ -264,5 +287,5 @@ def status() -> dict:
         "signer_available": (signer_identity_ok() and private_key_path().is_file())
                             if installed() else True,
         "boundary": "real" if installed() else "none (bootstrap: agents can mint keys)",
-        "openssl": shutil.which("openssl") or "",
+        "openssl": _find_openssl() or "",
     }
