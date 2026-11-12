@@ -1,0 +1,27 @@
+[
+  {
+    "proposal_id": "prop_01",
+    "task_id": "t-20261112-82daf2",
+    "round": 1,
+    "agent": "opencode",
+    "timestamp": "2026-11-12T16:18:06Z",
+    "plan": [
+      "1. Create shared adapter boundary in brain/models.py and brain/dispatch.py",
+      "2. Add projection endpoints /api/mission-control/agents and /api/mission-control/workspaces in brain/http.py",
+      "3. Ensure CLI/HTTP/MCP parity for projection models",
+      "4. Add tests/test_http_projection.py verifying API contracts and capability advertisement"
+    ],
+    "files_expected": [
+      "brain/http.py",
+      "brain/dispatch.py",
+      "brain/models.py",
+      "mcp/brain_mcp_http.py",
+      "tests/test_http_projection.py"
+    ],
+    "risks": [
+      "HTTP projection drift from canonical event log"
+    ],
+    "questions": [],
+    "status": "PROPOSED"
+  }
+]

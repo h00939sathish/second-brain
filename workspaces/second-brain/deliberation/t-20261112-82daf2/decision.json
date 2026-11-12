@@ -1,0 +1,29 @@
+{
+  "decision_id": "dec_20261112_82daf2",
+  "task_id": "t-20261112-82daf2",
+  "status": "AUTHORIZED",
+  "timestamp": "2026-11-12T16:18:09Z",
+  "round": 1,
+  "participants": [
+    "agy",
+    "claude",
+    "codex",
+    "opencode"
+  ],
+  "agreed_plan": [
+    "1. Create shared adapter boundary in brain/models.py and brain/dispatch.py",
+    "2. Add projection endpoints /api/mission-control/agents and /api/mission-control/workspaces in brain/http.py",
+    "3. Ensure CLI/HTTP/MCP parity for projection models",
+    "4. Add tests/test_http_projection.py verifying API contracts and capability advertisement"
+  ],
+  "authorized_files": [
+    "brain/dispatch.py",
+    "brain/http.py",
+    "brain/models.py",
+    "mcp/brain_mcp_http.py",
+    "tests/test_http_projection.py"
+  ],
+  "resolved_objections": [],
+  "unresolved_objections": [],
+  "adjudicator": "opencode"
+}
