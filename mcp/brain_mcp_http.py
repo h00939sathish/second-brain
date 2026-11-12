@@ -37,7 +37,7 @@ from pathlib import Path
 VAULT = Path(os.environ.get("SECOND_BRAIN_VAULT") or Path(__file__).resolve().parent.parent)
 PORT = int(os.environ.get("SECOND_BRAIN_PORT", "8000"))
 BASE = f"http://127.0.0.1:{PORT}"
-SEAT = os.environ.get("BRAIN_AGENT", "qoder")
+SEAT = os.environ.get("BRAIN_AGENT", "codex")
 PROTOCOL_VERSION = "2024-11-05"
 
 
@@ -452,6 +452,15 @@ def h_spec_create(a):
                                       "phases": a.get("phases", ""),
                                       "workspace": a.get("workspace", "")}))
 
+
+def h_mission_control_state(a):
+    return _jout(_get("/api/mission-control/state", {"workspace": a.get("workspace", "")}))
+
+
+def h_capabilities(a):
+    return _jout(_get("/api/mission-control/capabilities", {"workspace": a.get("workspace", "")}))
+
+
 HANDLERS = {
     "brain_bootstrap": h_bootstrap,
     "brain_workspaces": h_workspaces,
@@ -491,6 +500,8 @@ HANDLERS = {
     "brain_status": h_status,
     "brain_sweep": h_sweep,
     "brain_brief": h_brief,
+    "brain_mission_control_state": h_mission_control_state,
+    "brain_capabilities": h_capabilities,
 }
 
 # ---- tool table (schemas mirror mcp/brain_mcp.py signatures) ---------------
@@ -602,6 +613,10 @@ TOOL_DEFS = [
     ("brain_sweep", "Housekeeping: close abandoned sessions, archive old notes, flag claims.",
      _s({"commit": BOOL})),
     ("brain_brief", "The compact brief for your workspace.",
+     _s({"workspace": STR})),
+    ("brain_mission_control_state", "Mission Control state projection: tasks, agents, executors, capabilities.",
+     _s({"workspace": STR})),
+    ("brain_capabilities", "Capability advertisement matrix for executors and UI surfaces.",
      _s({"workspace": STR})),
 ]
 

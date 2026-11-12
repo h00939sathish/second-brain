@@ -64,6 +64,13 @@ def const_cli(agent: str):
     return const.AGENT_CLIS.get(board.resolve_agent(agent))
 
 
+def get_executor(agent: str, workspace: str = ""):
+    """Get the executor adapter for an agent seat."""
+    from . import models
+    return models.get_executor_adapter("local_process", workspace=workspace, agent=agent)
+
+
+
 def run_dir(workspace: str):
     return logs_dir(workspace)
 

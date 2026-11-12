@@ -293,3 +293,96 @@ def get_executor_capabilities(executor_name: str) -> dict:
         "unavailable_reason": f"Unknown executor/adapter profile {executor_name!r}",
     }
 
+
+class ExecutorAdapter:
+    """Shared adapter boundary for executor identity, capabilities, workspace, commands, artifacts, events, and failure modes."""
+
+    def __init__(self, name: str, workspace: str = ""):
+        self.name = (name or "local_process").strip().lower()
+        self.workspace = workspace
+        self.capabilities = get_executor_capabilities(self.name)
+        self.failure_modes = [
+            "timeout",
+            "exit_non_zero",
+            "lease_conflict",
+            "unauthorized",
+            "process_boundary_error",
+        ]
+        self.commands = ["status", "capabilities", "inspect"]
+
+    def describe(self) -> dict:
+        return {
+            "name": self.name,
+            "workspace": self.workspace,
+            "available": self.capabilities.get("available", False),
+            "unavailable_reason": self.capabilities.get("unavailable_reason", ""),
+            "capabilities": dict(self.capabilities),
+            "failure_modes": list(self.failure_modes),
+            "commands": list(self.commands),
+        }
+
+    def inspect_state(self, task_id: str = "") -> dict:
+        from .paths import now
+        return {
+            "name": self.name,
+            "task_id": task_id,
+            "workspace": self.workspace,
+            "available": self.capabilities.get("available", False),
+            "unavailable_reason": self.capabilities.get("unavailable_reason", ""),
+            "freshness": now(),
+            "provenance": "canonical_engine",
+        }
+
+
+class LocalCliExecutor(ExecutorAdapter):
+    """Real local CLI executor adapter representation end-to-end (spec-20261112-1f8063 / Task 3)."""
+
+    def __init__(self, agent_name: str = "opencode", workspace: str = ""):
+        super().__init__(name="local_process", workspace=workspace)
+        self.agent_name = board.resolve_agent(agent_name) or "opencode"
+        self.commands = ["run", "status", "cancel", "capabilities", "inspect"]
+
+    def describe(self) -> dict:
+        from . import agents
+        info = super().describe()
+        info["agent"] = self.agent_name
+        cli_bin = agents.find_cli(self.agent_name)
+        info["cli_installed"] = bool(cli_bin)
+        info["cli_path"] = cli_bin or ""
+        if not cli_bin:
+            info["available"] = False
+            info["unavailable_reason"] = f"{self.agent_name} CLI binary not found on host PATH"
+        return info
+
+    def inspect_state(self, task_id: str = "") -> dict:
+        from . import coordination, dispatch
+        from .paths import now
+        run = dispatch.read_run_record(self.workspace, task_id) if (self.workspace and task_id) else None
+        sessions = [
+            s for s in coordination.list_sessions(self.workspace, active_only=True)
+            if not task_id or str(s["fm"].get("task_id")) == task_id
+        ]
+        active_for_agent = [s for s in sessions if s.get("agent") == self.agent_name or s.get("fm", {}).get("agent") == self.agent_name]
+        return {
+            "name": self.name,
+            "agent": self.agent_name,
+            "task_id": task_id,
+            "workspace": self.workspace,
+            "has_active_session": bool(active_for_agent),
+            "session_id": active_for_agent[0]["id"] if active_for_agent else None,
+            "run_record": run,
+            "available": self.capabilities.get("available", False),
+            "unavailable_reason": self.capabilities.get("unavailable_reason", ""),
+            "freshness": now(),
+            "provenance": "canonical_engine",
+        }
+
+
+def get_executor_adapter(name: str = "local_process", workspace: str = "", agent: str = "") -> ExecutorAdapter:
+    """Factory returning the appropriate ExecutorAdapter instance."""
+    clean = (name or "local_process").strip().lower()
+    if clean in ("local_process", "cli", "agent"):
+        return LocalCliExecutor(agent_name=agent or "opencode", workspace=workspace)
+    return ExecutorAdapter(name=clean, workspace=workspace)
+
+

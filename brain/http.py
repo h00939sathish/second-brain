@@ -414,6 +414,14 @@ class Handler(SimpleHTTPRequestHandler):
                 self._require_scope(query)
                 return self._send(knowledge.related(
                     query.get("claim_id", ""), workspace=query.get("workspace", "")))
+            if path in ("/api/mission-control/state", "/api/mission-control/projection"):
+                self._require_scope(query)
+                return self._send(self._mission_control_state(query))
+            if path == "/api/mission-control/capabilities":
+                return self._send(self._mission_control_capabilities(query))
+            if path == "/api/mission-control/agents":
+                self._require_scope(query)
+                return self._send(self._mission_control_agents(query))
         except BrainError as exc:
             return self._error(exc, 409 if isinstance(exc, (LeaseConflict, ReviewGate, CycleDetectedError, DeliberationGate)) else 400)
         except Exception as exc:  # never take the dashboard down
@@ -955,6 +963,122 @@ class Handler(SimpleHTTPRequestHandler):
             query.get("workspace", ""), all_workspaces=True)
         return {"ok": not problems, "problems": problems,
                 "unreviewed": len(pending), "unreviewed_examples": pending[:5]}
+
+    def _mission_control_state(self, query):
+        from . import evidence, models
+        slug = self._workspace(query)
+        tasks = board.list_tasks(slug)
+        status_map = {t["id"]: str(t.get("fm", {}).get("status", "backlog")) for t in tasks}
+        active_sessions = coordination.list_sessions(slug, active_only=True)
+        session_by_task = {str(s.get("fm", {}).get("task_id", "")): s for s in active_sessions if s.get("fm", {}).get("task_id")}
+
+        projected_tasks = []
+        for t in tasks:
+            tid = t["id"]
+            fm = t.get("fm", {})
+            deps = fm.get("depends_on") or []
+            if isinstance(deps, str):
+                deps = [d.strip() for d in deps.split(",") if d.strip()]
+            dag_state = events.evaluate_dag_node_state(tid, deps, status_map)
+            active_s = session_by_task.get(tid)
+            leases = active_s.get("fm", {}).get("leases", []) if active_s else []
+            lease_owner = active_s.get("fm", {}).get("agent") if active_s else None
+            receipts = evidence.get_receipts(task_id=tid, workspace=slug)
+            ev_status = "witness_verified" if any(r.get("attested") for r in receipts) else ("bootstrap_verified" if receipts else "unattested")
+            projected_tasks.append({
+                "id": tid,
+                "title": fm.get("title", ""),
+                "status": fm.get("status", "backlog"),
+                "phase": fm.get("phase", ""),
+                "spec_id": fm.get("spec_id", ""),
+                "agent": fm.get("agent", ""),
+                "project": fm.get("project", slug),
+                "depends_on": deps,
+                "dag_state": dag_state,
+                "leases": leases,
+                "lease_owner": lease_owner,
+                "evidence_status": ev_status,
+                "created": str(fm.get("created", "")),
+                "updated": str(fm.get("updated", "")),
+            })
+
+        agent_entries = self._agents(query)
+        for a in agent_entries:
+            canonical = a["id"]
+            adapter = models.get_executor_adapter("local_process", workspace=slug, agent=canonical)
+            a["executor"] = adapter.describe()
+
+        executors = {
+            name: models.get_executor_capabilities(name)
+            for name in models.EXECUTOR_CAPABILITY_PROFILES
+        }
+        ui_capabilities = {
+            "supports_diff_inspection": True,
+            "supports_streaming_logs": True,
+            "supports_filesystem_lease": True,
+            "supports_attestation": True,
+            "supports_cancellation": True,
+            "supports_autonomous_board_pickup": False,
+            "supports_drag_to_form_teams": False,
+            "supports_speculative_health_bars": False,
+            "supports_bearer_only_remote_control": False,
+            "supports_unbacked_retry": False,
+        }
+
+        return {
+            "provenance": "canonical_engine",
+            "freshness": now(),
+            "workspace": slug,
+            "lock": lock_status(),
+            "daemon": daemon.read_heartbeat(),
+            "tasks": projected_tasks,
+            "agents": agent_entries,
+            "executors": executors,
+            "capabilities": ui_capabilities,
+        }
+
+    def _mission_control_capabilities(self, query):
+        from . import models
+        slug = self._workspace(query)
+        executors = {
+            name: models.get_executor_capabilities(name)
+            for name in models.EXECUTOR_CAPABILITY_PROFILES
+        }
+        ui_capabilities = {
+            "supports_diff_inspection": True,
+            "supports_streaming_logs": True,
+            "supports_filesystem_lease": True,
+            "supports_attestation": True,
+            "supports_cancellation": True,
+            "supports_autonomous_board_pickup": False,
+            "supports_drag_to_form_teams": False,
+            "supports_speculative_health_bars": False,
+            "supports_bearer_only_remote_control": False,
+            "supports_unbacked_retry": False,
+        }
+        return {
+            "provenance": "canonical_engine",
+            "freshness": now(),
+            "workspace": slug,
+            "executors": executors,
+            "capabilities": ui_capabilities,
+        }
+
+    def _mission_control_agents(self, query):
+        from . import models
+        slug = self._workspace(query)
+        agent_entries = self._agents(query)
+        for a in agent_entries:
+            canonical = a["id"]
+            adapter = models.get_executor_adapter("local_process", workspace=slug, agent=canonical)
+            a["executor"] = adapter.describe()
+        return {
+            "provenance": "canonical_engine",
+            "freshness": now(),
+            "workspace": slug,
+            "agents": agent_entries,
+        }
+
 
     # ---- POST / DELETE ----
 
