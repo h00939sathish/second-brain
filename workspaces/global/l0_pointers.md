@@ -1,9 +1,10 @@
-# Second Brain — workspace global (2026-11-12T06:28:05Z)
+# Second Brain — workspace global (2026-11-12T21:31:58Z)
 # Start here: `brain brief` | `brain start --agent <you> --files ...` | `brain recall "..."`
 
 ## Recent context
+- [operator] ## Shim review - t-20261112-eb8048 round 1 (reviewer: qoder) (global)
+- [unknown] Trust install prep (qoder, Option A): witness SOURCE exists (tools/brain-witness.py… (global)
 - [operator] W1d reviewer probe (qoder): POST /api/notes authorized with the sealed token on the live… (global)
-- [operator] W1d rotation receipt (QI4): POST /api/notes authorized on the LIVE serve (PID 12520, no… (global)
 
 ## Knowledge — global (28)
 - Plan-debate pipeline: nemotron-3-ultra + minimax-m3 planners debate, gemini final review, deepseek builds via plan_debate.py… [[20260806-113234]]
@@ -16,5 +17,4 @@
 - Telegram delivery targets: horoscope→-1004366479436; trade reports (08:00/EOD 01:35 IST)→-1004335891979. Hermes CLI user chat id 8555799588. [[20260810-34764d]]
 - OmniRoute unused-but-valuable features (2026-08-10 audit): combos+routing (14 strategies, empty), fallback chains (empty), evals (empty)… [[20260810-e555db]]
 - OpenRouter connection 'main' keyed+synced but ZERO inference use as of 2026-08-10 (only model-sync calls); free-tier models work via… [[20260810-d1e811]]
-- OmniRoute gateway: dashboard password is default CHANGEME; auth via curl POST /api/auth/login (auth_token in Set-Cookie) — no CDP needed.… [[20260810-63919f]]
-- … and 17 more — run `brain recall "<question>"`
+- … and 18 more — run `brain recall "<question>"`

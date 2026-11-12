@@ -1,11 +1,7 @@
-# Second Brain — workspace titan (2026-11-12T06:28:07Z)
+# Second Brain — workspace titan (2026-11-12T21:32:01Z)
 # Start here: `brain brief` | `brain start --agent <you> --files ...` | `brain recall "..."`
 
-## Live sessions
-- qoder → titan: Finish timestamp regression test verification; new-test… [leases: ['tests/research/test_pull_dukascopy_1m.py']] (13d ago)
-- qoder → titan: Download missing 2022-08-01 through 2025-07-31 Dukascopy… [leases: ['research/fred/fx_DEXAUS.csv'…] (15d ago)
-
-## Board (backlog: 2 | review: 2 | done: 5)
+## Board (review: 2 | done: 9)
 - [REVIEW] t-20260901-81d55b: Fix brain_dispatch: opencode.cmd invocation fails with PowerShell…
 - [REVIEW] t-20260929-2d18c4: Council debate: post-fix re-run procedure (which experiments, virgin…
 
@@ -13,9 +9,9 @@
 - t-20260901-81d55b [review] Fix brain_dispatch: opencode.cmd invocation fails with PowerShell "Cannot run…
 
 ## Recent context
-- [operator] W1d reviewer probe (qoder): POST /api/notes authorized with the sealed token on the live… (global)
-- [operator] W1d rotation receipt (QI4): POST /api/notes authorized on the LIVE serve (PID 12520, no… (global)
-- [unknown] Draft archival/readiness review: copied comparison-full-0714.json and… (titan)
+- [agy] ## Verification Report — Task t-20261112-cea196 (TITAN P1: ADR-035 Replay Authorization) (titan)
+- [qoder] Supersession (titan): codex cards t-20261023-a2d884 (P0) and t-20261023-feef03 (P1)… (titan)
+- [qoder] ## P0 review verdict - t-20261112-5073a5 (reviewer: qoder): APPROVE. Commit 8437c73… (titan)
 
 ## Knowledge — titan (35)
 - EQ-Micro-001 Sealed Negative Result: Evaluated 2020-2024 Alpaca 5m dataset across 54 assets (237,294 aligned bars). Gross alpha confirmed… [[20260901-2ece0c]]
@@ -24,4 +20,6 @@
 - CRYPTO-004 Finding #1 Solved: Continuous mark-to-market total equity tracking and daily calendar resampling (sqrt(365.25)) implemented… [[20260901-ffca4e]]
 - TITAN Sprint Completed 2026-09-01: (1) CRYPTO-004 Live Public WebSocket Shadow Feed & Runner implemented… [[20260901-5494e3]]
 - TITAN Dual-Sprint Complete 2026-09-01: (1) ADR-022, ADR-023, and ADR-032 (CRYPTO-004 Shadow Deployment) ratified as Accepted.… [[20260901-4fa3a9]]
-- … and 57 more — run `brain recall "<question>"`
+- TITAN Research Findings 2026-09-01: (1) CRYPTO-004 (Maker Basis Carry): Proven that maker execution dramatically beats taker (+$1151 net… [[20260901-c5a60f]]
+- TITAN status 2026-08-28: (1) Crypto research program under ADR-029 closed into absorbing negative_result states (CRYPTO-001/003… [[20260828-6d78d7]]
+- … and 55 more — run `brain recall "<question>"`

@@ -1,12 +1,12 @@
-# Second Brain — workspace bbrecon (2026-11-12T06:28:04Z)
+# Second Brain — workspace bbrecon (2026-11-12T21:31:57Z)
 # Start here: `brain brief` | `brain start --agent <you> --files ...` | `brain recall "..."`
 
 ## Board (done: 6)
 
 ## Recent context
-- [qoder] ## Verification Report — Task 4 (discovery degradation visibility) + Step 6b (bbrecon)
-- [agy] Task 4 Step 6b complete: test_support.py configured for utf-8 stdout/stderr; all 7 test… (bbrecon)
-- [unknown] ## Task 4 verification - DEFECT FOUND in qoder's pinned test (not in agy's build) (bbrecon)
+- [operator] ## Shim review - t-20261112-eb8048 round 1 (reviewer: qoder) (global)
+- [unknown] Trust install prep (qoder, Option A): witness SOURCE exists (tools/brain-witness.py… (global)
+- [operator] W1d reviewer probe (qoder): POST /api/notes authorized with the sealed token on the live… (global)
 
 ## Knowledge — bbrecon (9)
 - No working Linux runner on this host: wsl -d Ubuntu fails with ERROR_PATH_NOT_FOUND (ext4.vhdx missing), no kali-linux distro registered… [[20261111-00b79f]]
