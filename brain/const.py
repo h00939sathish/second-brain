@@ -158,7 +158,8 @@ AGENT_CLIS = {
     },
     "agy": {
         "bins": ("agy", "antigravity", "agy.exe", "agy.cmd"),
-        "args": ("-p",),
+        "args": (),
+        "prompt_arg": "--prompt",
         "stdin": True,
         "label": "Antigravity",
     },

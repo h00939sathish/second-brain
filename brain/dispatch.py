@@ -37,7 +37,7 @@ TERMINALS = (
 )
 
 
-def cli_argv(agent: str, prompt_file=None, model: str = ""):
+def cli_argv(agent: str, prompt_file=None, prompt: str = None, model: str = ""):
     """argv for one headless run of `agent`, or None when the CLI is missing.
 
     The prompt goes in on stdin, so no shell, no quoting and no `.cmd` shim issue.
@@ -50,6 +50,9 @@ def cli_argv(agent: str, prompt_file=None, model: str = ""):
     if binary is None:
         return None
     argv = [binary, *spec["args"]]
+    prompt_arg = spec.get("prompt_arg")
+    if prompt_arg and prompt is not None:
+        argv.extend((prompt_arg, prompt))
     # Explicit --model replaces the table's per-seat default; without one the
     # default is appended, so the argv always carries exactly one -m at most.
     chosen = model or spec.get("model") or ""
@@ -263,17 +266,17 @@ def dispatch(task_id: str, agent: str = "", workspace: str = "", tab: bool = Fal
             f"from (BRAIN_AGENT=<seat>) or carry a grant (`brain bypass-grant`)")
 
     task_model = model or str(task["fm"].get("model") or "")
-    argv = cli_argv(canonical, model=task_model)
+    prompt = build_prompt(task, workspace=slug, agent=canonical)
+    if extra_prompt:
+        prompt = prompt + "\n\n" + extra_prompt
+
+    argv = cli_argv(canonical, prompt=prompt, model=task_model)
     if argv is None:
         return {
             "ok": False, "agent": canonical, "task_id": task_id, "workspace": slug,
             "detail": f"{canonical} CLI not found on PATH (install it, or use "
                       f"`brain bootstrap` from the agent you do have)",
         }
-
-    prompt = build_prompt(task, workspace=slug, agent=canonical)
-    if extra_prompt:
-        prompt = prompt + "\n\n" + extra_prompt
 
     directory = run_dir(slug)
     directory.mkdir(parents=True, exist_ok=True)

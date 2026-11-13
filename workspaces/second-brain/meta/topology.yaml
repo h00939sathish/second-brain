@@ -3,6 +3,26 @@ name: second-brain-core-team
 summary: Codex/Claude/Opencode/Agy engineering fleet (Qoder retired due to quota exhaustion)
 
 seats:
+  operator:
+    role: orchestrator
+    edges:
+      - kind: delegates_to
+        to: agy
+      - kind: delegates_to
+        to: opencode
+      - kind: delegates_to
+        to: codex
+      - kind: delegates_to
+        to: claude
+      - kind: can_observe
+        to: agy
+      - kind: can_observe
+        to: opencode
+      - kind: can_observe
+        to: codex
+      - kind: can_observe
+        to: claude
+
   codex:
     role: orchestrator
     edges:
@@ -46,5 +66,4 @@ seats:
   qoder:
     role: inactive
     edges: []
-
 

@@ -25,6 +25,20 @@ class Portability(unittest.TestCase):
         self.assertTrue(argv[0].startswith("/") or ":" in argv[0])
         self.assertIn("run", argv)
 
+    def test_agy_uses_prompt_argument_for_headless_dispatch(self):
+        argv = dispatch.cli_argv("agy", prompt="wake P1")
+        if argv is None:
+            self.skipTest("agy not installed on this machine")
+        self.assertIn("--prompt", argv)
+        self.assertEqual(argv[argv.index("--prompt") + 1], "wake P1")
+
+    def test_other_agents_keep_stdin_prompt_contract(self):
+        argv = dispatch.cli_argv("claude", prompt="wake P1")
+        if argv is None:
+            self.skipTest("claude not installed on this machine")
+        self.assertIn("-p", argv)
+        self.assertNotIn("--prompt", argv)
+
     def test_no_shell_or_powershell_is_used(self):
         """The old dispatcher required pwsh.exe and .cmd shims, which do not exist here.
 
@@ -107,6 +121,22 @@ class DispatchFlow(unittest.TestCase):
 
         from pathlib import Path
         self.assertIn("brain start", Path(run["prompt"]).read_text(encoding="utf-8"))
+
+    def test_dispatch_passes_generated_prompt_to_cli_adapter(self):
+        self.patcher.stop()
+        seen = {}
+
+        def fake_cli_argv(agent, prompt=None, model=""):
+            seen["agent"] = agent
+            seen["prompt"] = prompt
+            return [sys.executable, "-c", "import sys; sys.stdin.read()"]
+
+        with mock.patch.object(dispatch, "cli_argv", side_effect=fake_cli_argv):
+            result = dispatch.dispatch(self.card["id"], workspace=self.slug, wait=True)
+
+        self.assertTrue(result["ok"], result)
+        self.assertEqual(seen["agent"], "opencode")
+        self.assertIn(self.card["id"], seen["prompt"])
 
     def test_missing_cli_reports_instead_of_raising(self):
         self.patcher.stop()

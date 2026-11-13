@@ -1,0 +1,26 @@
+{
+  "decision_id": "dec_20261113_c740ce",
+  "task_id": "t-20261113-c740ce",
+  "status": "AUTHORIZED",
+  "timestamp": "2026-11-13T08:39:31Z",
+  "round": 1,
+  "participants": [
+    "agy",
+    "claude",
+    "codex",
+    "opencode"
+  ],
+  "agreed_plan": [
+    "Establish repeatable performance benchmarks for Floor and Cockpit under burst conditions",
+    "Profile state hook and SSE log-stream latency under 100+ tasks/agents",
+    "Audit keyboard and WCAG 2.1 AA accessibility metrics across views",
+    "Record baseline report in docs/PERF-PIXEL-UI-BASELINE.md with ranked bottlenecks"
+  ],
+  "authorized_files": [
+    "docs/PERF-PIXEL-UI-BASELINE.md",
+    "tests/perf"
+  ],
+  "resolved_objections": [],
+  "unresolved_objections": [],
+  "adjudicator": "operator"
+}
