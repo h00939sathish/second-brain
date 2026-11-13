@@ -26,6 +26,7 @@ import { SettingsModal } from './components/SettingsModal';
 import { NotificationsDrawer } from './components/NotificationsDrawer';
 import { TaskDetailModal } from './components/TaskDetailModal';
 import { CockpitDrawer } from './components/CockpitDrawer';
+import { DeliberationModal } from './components/DeliberationModal';
 import { CreateTaskModal, DocsSupportModal } from './components/CreateTaskModal';
 import { useMissionControlState } from './hooks/useMissionControlState';
 
@@ -89,6 +90,7 @@ export const App: React.FC = () => {
   const [isCreateTaskOpen, setIsCreateTaskOpen] = useState(false);
   const [docsSupportType, setDocsSupportType] = useState<'docs' | 'support' | null>(null);
   const [selectedTask, setSelectedTask] = useState<KanbanTask | null>(null);
+  const [isDeliberationOpen, setIsDeliberationOpen] = useState(false);
 
   // The served dashboard picks up its mutation credential (loopback session
   // cookie) from this handshake; without it every mutation is refused.
@@ -280,6 +282,7 @@ export const App: React.FC = () => {
               workspace={workspace}
               workspaces={workspaces}
               onSelectWorkspace={setWorkspace}
+              onOpenDeliberation={() => setIsDeliberationOpen(true)}
               onNavigateToTask={(task) => {
                 const found = kanbanTasks.find((t) => t.id === task.id);
                 if (found) {
@@ -454,6 +457,12 @@ export const App: React.FC = () => {
           setKanbanTasks((prev) => prev.map((t) => (t.id === selectedTask.id ? updated : t)));
           setSelectedTask(updated);
         }}
+      />
+
+      <DeliberationModal
+        isOpen={isDeliberationOpen}
+        onClose={() => setIsDeliberationOpen(false)}
+        workspace={workspace}
       />
 
       <CreateTaskModal

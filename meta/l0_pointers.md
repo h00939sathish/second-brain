@@ -1,24 +1,25 @@
-# Second Brain — all workspaces (2026-11-13T05:34:48Z)
+# Second Brain — all workspaces (2026-11-13T07:44:26Z)
 # Start here: `brain brief` | `brain start --agent <you> --files ...` | `brain recall "..."`
 
 ## Live sessions
-- research-crewai → second-brain: Research crewAIInc/crewAI and compare with Second Brain… (14h ago)
+- claude → second-brain: t-20261113-4ca71f [leases: ['src/components/DeliberationModal.tsx'…] (4m ago)
+- research-crewai → second-brain: Research crewAIInc/crewAI and compare with Second Brain… (16h ago)
 
 ## Dispatched right now
 - opencode on t-20261105-48c184 (pid 34540, 7d ago)
-- opencode on t-20261105-9f06e3 (pid 12240, 7d ago)
-- qoder on t-20261105-5167b7 (pid 30812, 7d ago)
+- opencode on t-20261105-9f06e3 (pid 12240, 8d ago)
+- qoder on t-20261105-5167b7 (pid 30812, 8d ago)
 
-## Board (backlog: 1 | blocked: 2 | ready: 2 | running: 2 | review: 8 | done: 50)
+## Board (backlog: 1 | blocked: 3 | ready: 2 | running: 3 | review: 8 | done: 53)
 - [REVIEW] t-20260901-81d55b: Fix brain_dispatch: opencode.cmd invocation fails with PowerShell…
 - [REVIEW] t-20260924-9d5bfc: TRUST BOUNDARY HARDENING v1
 - [REVIEW] t-20260924-79a98b: Wire the two orphaned CLI handlers (deliberate, who-working) and…
 - [REVIEW] t-20260929-2d18c4: Council debate: post-fix re-run procedure (which experiments, virgin…
 
 ## Recent context
-- [qoder] ## W1c (t-20261105-7e8d80) ACCEPTED and moved to done - and ctx-20261105-864c30 is… (second-brain)
-- [opencode] PORT 8000 GATE QUESTION (opencode, W1c card t-20261105-7e8d80) — I believe NONE of the… (second-brain)
-- [opencode] CARD D verified in browser (headless Chromium via Playwright), spec-20261105-91a7f6… (second-brain)
+- [codex] CockpitDrawer live log viewer and auto-scroll stream hook verified: tab 5 renders… (second-brain)
+- [opencode] Authoritative live task log streaming endpoint (/api/logs/stream) verified: supports… (second-brain)
+- [opencode] State projection optimization verified: batch receipt index by task and mtime-based… (second-brain)
 
 ## Knowledge (133 active claims across 5 workspaces)
 - Plan-debate pipeline: nemotron-3-ultra + minimax-m3 planners debate, gemini final review, deepseek builds via plan_debate.py… [[20260806-113234]]

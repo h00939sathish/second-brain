@@ -382,9 +382,31 @@ class Handler(SimpleHTTPRequestHandler):
                 return self._send(seats.list_seats(self._workspace(query)))
             if path == "/api/deliberation":
                 task_id = query.get("task") or query.get("task_id", "")
+                slug = self._workspace(query)
                 if not task_id:
-                    return self._error(BrainError("task parameter is required"), status=400)
-                return self._send(deliberation.get_room(task_id, self._workspace(query)))
+                    ddir = deliberation.deliberation_dir(slug)
+                    rooms = []
+                    if ddir.is_dir():
+                        for d in ddir.iterdir():
+                            if d.is_dir():
+                                try:
+                                    room = deliberation.get_room(d.name, slug)
+                                    ctx = room.get("context", {})
+                                    dec = room.get("decision", {})
+                                    rooms.append({
+                                        "task_id": d.name,
+                                        "title": ctx.get("title", ""),
+                                        "status": ctx.get("status", "OPEN"),
+                                        "decision_status": dec.get("status") if dec else None,
+                                        "rounds": ctx.get("current_round", 1),
+                                        "participants": ctx.get("required_participants", []),
+                                        "created_at": ctx.get("created_at", ""),
+                                    })
+                                except Exception:
+                                    rooms.append({"task_id": d.name})
+                    rooms.sort(key=lambda r: str(r.get("created_at") or ""), reverse=True)
+                    return self._send({"rooms": rooms, "workspace": slug, "provenance": "canonical_engine"})
+                return self._send(deliberation.get_room(task_id, slug))
             if path == "/api/logs":
                 return self._send(self._logs(query))
             if path == "/api/sessions":

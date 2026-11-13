@@ -29,6 +29,7 @@ interface FloorViewProps {
   workspaces: string[];
   onSelectWorkspace: (workspace: string) => void;
   onNavigateToTask?: (task: AgentPresenceTask) => void;
+  onOpenDeliberation?: () => void;
 }
 
 const FOCUSABLE_SELECTOR = [
@@ -125,6 +126,7 @@ export const FloorView: React.FC<FloorViewProps> = ({
   workspaces,
   onSelectWorkspace,
   onNavigateToTask,
+  onOpenDeliberation,
 }) => {
   const shouldReduceMotion = useReducedMotion();
   const [selectedAgentKey, setSelectedAgentKey] = useState<string | null>(null);
@@ -351,6 +353,15 @@ export const FloorView: React.FC<FloorViewProps> = ({
               ({counts.stale})
             </span>
           </button>
+          {onOpenDeliberation && (
+            <button
+              onClick={onOpenDeliberation}
+              className="px-3.5 py-1.5 rounded-full font-code-sm text-xs transition-all cursor-pointer flex items-center gap-1.5 bg-[#C9A86A]/10 text-[#C9A86A] hover:bg-[#C9A86A]/20 border border-[#C9A86A]/40 shadow-[0_0_12px_rgba(201,168,106,0.15)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C9A86A]"
+            >
+              <span className="w-2 h-2 rounded-full bg-amber-400 animate-pulse" />
+              <span>Deliberation Room</span>
+            </button>
+          )}
         </div>
       </div>
 
