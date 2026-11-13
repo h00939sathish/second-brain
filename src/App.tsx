@@ -13,14 +13,6 @@ import {
 import { TopAppBar } from './components/TopAppBar';
 import { SideNavBar } from './components/SideNavBar';
 import { FloorView } from './components/FloorView';
-import { WorkflowOrchestratorView } from './components/WorkflowOrchestratorView';
-import { TokenTelemetryView } from './components/TokenTelemetryView';
-import { KanbanBoardView } from './components/KanbanBoardView';
-import { LiveTerminalLogsView } from './components/LiveTerminalLogsView';
-import { KnowledgeGraphView } from './components/KnowledgeGraphView';
-import { SpecsEditorView } from './components/SpecsEditorView';
-import { NetworkLoadBalancerView } from './components/NetworkLoadBalancerView';
-import { ChatroomDeliberationView } from './components/ChatroomDeliberationView';
 import { SearchModal } from './components/SearchModal';
 import { SettingsModal } from './components/SettingsModal';
 import { NotificationsDrawer } from './components/NotificationsDrawer';
@@ -29,6 +21,32 @@ import { CockpitDrawer } from './components/CockpitDrawer';
 import { DeliberationModal } from './components/DeliberationModal';
 import { CreateTaskModal, DocsSupportModal } from './components/CreateTaskModal';
 import { useMissionControlState } from './hooks/useMissionControlState';
+
+// Code-split secondary views dynamically (spec-20261113-747285 Phase 4)
+const KanbanBoardView = React.lazy(() =>
+  import('./components/KanbanBoardView').then((m) => ({ default: m.KanbanBoardView }))
+);
+const LiveTerminalLogsView = React.lazy(() =>
+  import('./components/LiveTerminalLogsView').then((m) => ({ default: m.LiveTerminalLogsView }))
+);
+const KnowledgeGraphView = React.lazy(() =>
+  import('./components/KnowledgeGraphView').then((m) => ({ default: m.KnowledgeGraphView }))
+);
+const SpecsEditorView = React.lazy(() =>
+  import('./components/SpecsEditorView').then((m) => ({ default: m.SpecsEditorView }))
+);
+const ChatroomDeliberationView = React.lazy(() =>
+  import('./components/ChatroomDeliberationView').then((m) => ({ default: m.ChatroomDeliberationView }))
+);
+
+const ViewLoadingFallback = () => (
+  <div className="flex items-center justify-center min-h-[400px] text-white/40 font-code-sm text-xs">
+    <div className="flex items-center gap-2">
+      <div className="w-2 h-2 rounded-full bg-[#C9A86A] animate-ping" />
+      <span>Loading view module...</span>
+    </div>
+  </div>
+);
 
 // Empty by construction (spec-20261105-91a7f6): every panel shows only what the
 // API actually reports. The fabricated fixtures live unreferenced in
@@ -327,68 +345,70 @@ export const App: React.FC = () => {
             </div>
           )}
 
-          {currentTab === 'kanban' && (
-            <KanbanBoardView
-              tasks={kanbanTasks}
-              onMoveTask={handleMoveTask}
-              fileLeases={fileLeases}
-              handoffs={handoffs}
-              contextMessages={contextMessages}
-              onOpenTaskModal={(task) => setSelectedTask(task)}
-              onAddTask={() => setIsCreateTaskOpen(true)}
-              onTerminateTask={handleTerminateTask}
-              onDeleteTask={handleDeleteTask}
-              onDispatchTask={handleDispatchTask}
-              dataUnavailable={apiOnline === false}
-              dataLoading={apiOnline === null}
-            />
-          )}
+          <React.Suspense fallback={<ViewLoadingFallback />}>
+            {currentTab === 'kanban' && (
+              <KanbanBoardView
+                tasks={kanbanTasks}
+                onMoveTask={handleMoveTask}
+                fileLeases={fileLeases}
+                handoffs={handoffs}
+                contextMessages={contextMessages}
+                onOpenTaskModal={(task) => setSelectedTask(task)}
+                onAddTask={() => setIsCreateTaskOpen(true)}
+                onTerminateTask={handleTerminateTask}
+                onDeleteTask={handleDeleteTask}
+                onDispatchTask={handleDispatchTask}
+                dataUnavailable={apiOnline === false}
+                dataLoading={apiOnline === null}
+              />
+            )}
 
-          {currentTab === 'deliberation' && (
-            <ChatroomDeliberationView
-              workspace={workspace}
-              workspaces={workspaces}
-              tasks={kanbanTasks}
-            />
-          )}
+            {currentTab === 'deliberation' && (
+              <ChatroomDeliberationView
+                workspace={workspace}
+                workspaces={workspaces}
+                tasks={kanbanTasks}
+              />
+            )}
 
-          {currentTab === 'telemetry' && (
-            <div className="p-8 max-w-2xl mx-auto text-center mt-12 bg-[#111111] border border-white/10 rounded-2xl">
-              <div className="w-12 h-12 rounded-full bg-[#E5A93C]/10 border border-[#E5A93C]/30 flex items-center justify-center text-[#E5A93C] mx-auto mb-4 text-xl">
-                ⚠️
+            {currentTab === 'telemetry' && (
+              <div className="p-8 max-w-2xl mx-auto text-center mt-12 bg-[#111111] border border-white/10 rounded-2xl">
+                <div className="w-12 h-12 rounded-full bg-[#E5A93C]/10 border border-[#E5A93C]/30 flex items-center justify-center text-[#E5A93C] mx-auto mb-4 text-xl">
+                  ⚠️
+                </div>
+                <h2 className="text-base font-semibold text-white uppercase tracking-wider mb-2 font-code-sm">
+                  Token Telemetry Deferred
+                </h2>
+                <p className="text-white/60 text-xs leading-relaxed mb-6 font-code-sm">
+                  Decorative token cost charts and unbacked consumption graphs have been removed per the Rebuild Plan. Real telemetry requires durable cryptographic provenance anchors from local process executors.
+                </p>
+                <button
+                  onClick={() => setCurrentTab('floor')}
+                  className="px-5 py-2 rounded-full bg-[#C9A86A] text-black font-semibold text-xs tracking-wider uppercase hover:bg-[#dfc188] transition-all cursor-pointer"
+                >
+                  Return to Office Overview
+                </button>
               </div>
-              <h2 className="text-base font-semibold text-white uppercase tracking-wider mb-2 font-code-sm">
-                Token Telemetry Deferred
-              </h2>
-              <p className="text-white/60 text-xs leading-relaxed mb-6 font-code-sm">
-                Decorative token cost charts and unbacked consumption graphs have been removed per the Rebuild Plan. Real telemetry requires durable cryptographic provenance anchors from local process executors.
-              </p>
-              <button
-                onClick={() => setCurrentTab('floor')}
-                className="px-5 py-2 rounded-full bg-[#C9A86A] text-black font-semibold text-xs tracking-wider uppercase hover:bg-[#dfc188] transition-all cursor-pointer"
-              >
-                Return to Office Overview
-              </button>
-            </div>
-          )}
+            )}
 
-          {currentTab === 'graph' && (
-            <KnowledgeGraphView
-              nodes={graphNodes}
-              onUpdateNodes={setGraphNodes}
-            />
-          )}
+            {currentTab === 'graph' && (
+              <KnowledgeGraphView
+                nodes={graphNodes}
+                onUpdateNodes={setGraphNodes}
+              />
+            )}
 
-          {currentTab === 'logs' && (
-            <LiveTerminalLogsView
-              logs={logs}
-              onClearLogs={() => setLogs([])}
-            />
-          )}
+            {currentTab === 'logs' && (
+              <LiveTerminalLogsView
+                logs={logs}
+                onClearLogs={() => setLogs([])}
+              />
+            )}
 
-          {currentTab === 'specs' && (
-            <SpecsEditorView />
-          )}
+            {currentTab === 'specs' && (
+              <SpecsEditorView />
+            )}
+          </React.Suspense>
 
           {currentTab === 'network' && (
             <div className="p-8 max-w-2xl mx-auto text-center mt-12 bg-[#111111] border border-white/10 rounded-2xl">

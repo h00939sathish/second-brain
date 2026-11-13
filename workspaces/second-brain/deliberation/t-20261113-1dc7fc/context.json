@@ -1,0 +1,22 @@
+{
+  "task_id": "t-20261113-1dc7fc",
+  "title": "P4: Refine Pixel Agents visual hierarchy and responsive layouts",
+  "workspace": "second-brain",
+  "project": "pixel-ui-optimization",
+  "risk": "normal",
+  "mode": "normal",
+  "domains": [
+    "typescript"
+  ],
+  "status": "AUTHORIZED",
+  "current_round": 1,
+  "max_rounds": 3,
+  "required_participants": [
+    "claude",
+    "codex",
+    "opencode"
+  ],
+  "required_acknowledgements": 2,
+  "created_at": "2026-11-13T12:44:16Z",
+  "updated_at": "2026-11-13T12:44:19Z"
+}

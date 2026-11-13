@@ -1,0 +1,22 @@
+[
+  {
+    "proposal_id": "prop_01",
+    "task_id": "t-20261113-1dc7fc",
+    "round": 1,
+    "agent": "claude",
+    "timestamp": "2026-11-13T12:44:19Z",
+    "plan": [
+      "Add React.lazy code-splitting and Suspense boundaries in App.tsx for non-office secondary views",
+      "Refine visual hierarchy: status badge contrast, provenance badges, and responsive narrow-viewport layouts",
+      "Ensure text labels accompany all color-coded status badges per WCAG 1.4.1",
+      "Verify production bundle chunking with npm run build and tests/perf/run_benchmarks.py"
+    ],
+    "files_expected": [
+      "src/App.tsx",
+      "src/index.css"
+    ],
+    "risks": [],
+    "questions": [],
+    "status": "PROPOSED"
+  }
+]
