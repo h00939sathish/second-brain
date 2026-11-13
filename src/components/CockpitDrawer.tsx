@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState, useCallback } from 'react';
 import { KanbanTask, KanbanStatus } from '../types';
 import { useReducedMotion } from 'motion/react';
+import { useLiveLogStream } from '../hooks/useLiveLogStream';
 
 interface CockpitData {
   tasks: any[];
@@ -46,12 +47,14 @@ export const CockpitDrawer: React.FC<CockpitDrawerProps> = ({
   onStatusChange,
   onTerminate,
 }) => {
-  const [activeTab, setActiveTab] = useState<'overview' | 'diffs' | 'sessions' | 'evidence'>('overview');
+  const [activeTab, setActiveTab] = useState<'overview' | 'diffs' | 'sessions' | 'evidence' | 'logs'>('overview');
   const [cockpitData, setCockpitData] = useState<CockpitData | null>(null);
   const [selectedFile, setSelectedFile] = useState<string | null>(null);
   const [diffData, setDiffData] = useState<DiffData | null>(null);
   const [loadingCockpit, setLoadingCockpit] = useState<boolean>(false);
   const [loadingDiff, setLoadingDiff] = useState<boolean>(false);
+
+  const logStream = useLiveLogStream(task?.id, workspace, isOpen && activeTab === 'logs');
 
   const drawerRef = useRef<HTMLDivElement>(null);
   const previousFocusRef = useRef<HTMLElement | null>(null);
@@ -259,6 +262,7 @@ export const CockpitDrawer: React.FC<CockpitDrawerProps> = ({
               { id: 'diffs', label: `Diffs (${taskFiles.length})` },
               { id: 'sessions', label: `Sessions (${taskSessions.length})` },
               { id: 'evidence', label: `Evidence (${taskReceipts.length})` },
+              { id: 'logs', label: `Logs (${logStream.lines.length > 0 ? logStream.lines.length : logStream.status})` },
             ] as const
           ).map((tab) => (
             <button
@@ -484,6 +488,85 @@ export const CockpitDrawer: React.FC<CockpitDrawerProps> = ({
                       No execution receipts recorded for this workspace.
                     </div>
                   )}
+                </div>
+              )}
+
+              {/* Tab 5: Live Task Execution Logs */}
+              {activeTab === 'logs' && (
+                <div className="space-y-3">
+                  <div className="flex items-center justify-between p-3 rounded-lg bg-[#141418] border border-[#26262B]">
+                    <div className="flex items-center gap-2">
+                      <span
+                        className={`w-2 h-2 rounded-full ${
+                          logStream.status === 'streaming'
+                            ? 'bg-emerald-400 animate-pulse'
+                            : logStream.status === 'waiting'
+                            ? 'bg-amber-400'
+                            : logStream.status === 'connecting'
+                            ? 'bg-blue-400 animate-ping'
+                            : 'bg-zinc-600'
+                        }`}
+                      />
+                      <span className="font-mono text-xs uppercase tracking-wider text-white/80">
+                        Status: <strong className="text-white">{logStream.status}</strong>
+                      </span>
+                      {logStream.logFile && (
+                        <span className="font-mono text-[10px] text-[#A1A1AA] bg-black/40 px-2 py-0.5 rounded border border-white/5">
+                          {logStream.logFile}
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="flex items-center gap-2">
+                      <label className="flex items-center gap-1.5 text-[11px] text-[#A1A1AA] cursor-pointer">
+                        <input
+                          type="checkbox"
+                          checked={logStream.isAutoScroll}
+                          onChange={(e) => logStream.setIsAutoScroll(e.target.checked)}
+                          className="rounded border-[#26262B] bg-black/40 text-[#C9A86A] focus:ring-0"
+                        />
+                        Auto-scroll
+                      </label>
+                      <button
+                        onClick={logStream.clear}
+                        className="px-2 py-1 rounded text-[11px] text-[#A1A1AA] hover:text-white hover:bg-white/5 border border-white/10"
+                      >
+                        Clear
+                      </button>
+                      <button
+                        onClick={() => {
+                          const text = logStream.lines.map((l) => l.line).join('\n');
+                          navigator.clipboard?.writeText(text);
+                        }}
+                        className="px-2 py-1 rounded text-[11px] text-[#C9A86A] hover:bg-[#C9A86A]/10 border border-[#C9A86A]/30"
+                      >
+                        Copy All
+                      </button>
+                    </div>
+                  </div>
+
+                  <div
+                    ref={logStream.scrollRef}
+                    className="p-4 rounded-xl bg-black/90 border border-[#26262B] font-mono text-[11px] text-[#A1A1AA] overflow-y-auto max-h-[500px] min-h-[320px] space-y-1 select-text"
+                  >
+                    {logStream.lines.length > 0 ? (
+                      logStream.lines.map((log) => (
+                        <div key={log.id} className="flex gap-3 leading-relaxed hover:bg-white/[0.02] px-1 rounded">
+                          <span className="text-[#52525B] select-none text-[10px] min-w-[55px]">{log.timestamp}</span>
+                          <span className="text-white/90 whitespace-pre-wrap break-all">{log.line}</span>
+                        </div>
+                      ))
+                    ) : (
+                      <div className="flex flex-col items-center justify-center h-64 text-[#71717A] text-center space-y-2">
+                        <div className="w-6 h-6 border-2 border-[#C9A86A]/30 border-t-[#C9A86A] rounded-full animate-spin" />
+                        <span>
+                          {logStream.status === 'waiting'
+                            ? `Waiting for execution logs for task [${task.id}]...`
+                            : 'Listening to /api/logs/stream SSE feed...'}
+                        </span>
+                      </div>
+                    )}
+                  </div>
                 </div>
               )}
             </>
