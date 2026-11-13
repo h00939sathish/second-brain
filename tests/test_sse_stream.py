@@ -124,3 +124,34 @@ class TestSSEEventStream(unittest.TestCase):
         with self.assertRaises(urllib.error.HTTPError) as ctx:
             urllib.request.urlopen(req, timeout=5)
         self.assertEqual(ctx.exception.code, 400)
+
+    def test_logs_stream_handshake_and_waiting(self):
+        """Verify /api/logs/stream returns SSE headers and waiting status when no log file exists."""
+        req = urllib.request.Request(self._url(f"/api/logs/stream?workspace={self.slug}&task_id=t-unknown&once=1"))
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            self.assertEqual(resp.status, 200)
+            self.assertIn("text/event-stream", resp.headers.get("Content-Type", ""))
+            body = resp.read().decode("utf-8")
+
+        self.assertIn("event: status", body)
+        self.assertIn('"status": "waiting"', body)
+        self.assertIn('"task_id": "t-unknown"', body)
+
+    def test_logs_stream_existing_file_and_tail(self):
+        """Verify /api/logs/stream streams existing lines from a task log file."""
+        from brain.paths import logs_dir
+        ldir = logs_dir(self.slug)
+        ldir.mkdir(parents=True, exist_ok=True)
+        log_file = ldir / "t-test123.log"
+        log_file.write_text("line 1: start\nline 2: running\nline 3: pass\n", encoding="utf-8")
+
+        req = urllib.request.Request(self._url(f"/api/logs/stream?workspace={self.slug}&task_id=t-test123&once=1"))
+        with urllib.request.urlopen(req, timeout=5) as resp:
+            body = resp.read().decode("utf-8")
+
+        self.assertIn("event: status", body)
+        self.assertIn('"status": "streaming"', body)
+        self.assertIn("event: log", body)
+        self.assertIn("line 1: start", body)
+        self.assertIn("line 2: running", body)
+        self.assertIn("line 3: pass", body)

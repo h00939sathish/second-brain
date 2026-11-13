@@ -435,6 +435,9 @@ class Handler(SimpleHTTPRequestHandler):
             if path in ("/api/events/stream", "/api/mission-control/stream"):
                 self._require_scope(query)
                 return self._events_stream(query)
+            if path == "/api/logs/stream":
+                self._require_scope(query)
+                return self._logs_stream(query)
         except BrainError as exc:
             return self._error(exc, 409 if isinstance(exc, (LeaseConflict, ReviewGate, CycleDetectedError, DeliberationGate)) else 400)
         except Exception as exc:  # never take the dashboard down
@@ -1330,6 +1333,136 @@ class Handler(SimpleHTTPRequestHandler):
                     return
 
             time.sleep(0.1)
+
+    def _logs_stream(self, query):
+        """Authoritative SSE endpoint streaming live task / session execution logs."""
+        from .paths import logs_dir
+        slug = self._workspace(query)
+        task_id = query.get("task", "") or query.get("task_id", "")
+        once = query.get("once", "0") in ("1", "true")
+
+        try:
+            heartbeat_interval = float(query.get("heartbeat", "15.0"))
+        except (ValueError, TypeError):
+            heartbeat_interval = 15.0
+
+        try:
+            tail_lines = int(query.get("tail", "100"))
+        except (ValueError, TypeError):
+            tail_lines = 100
+
+        self.send_response(200)
+        self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+        self.send_header("Cache-Control", "no-cache, no-transform")
+        self.send_header("Connection", "keep-alive")
+        self.send_header("X-Accel-Buffering", "no")
+        self.end_headers()
+        self.close_connection = True
+
+        def send_sse(event_data, event_type=None, event_id=None):
+            msg = ""
+            if event_id is not None:
+                msg += f"id: {event_id}\n"
+            if event_type:
+                msg += f"event: {event_type}\n"
+            body = json.dumps(event_data) if isinstance(event_data, (dict, list)) else str(event_data)
+            for line in body.splitlines():
+                msg += f"data: {line}\n"
+            msg += "\n"
+            self.wfile.write(msg.encode("utf-8"))
+            self.wfile.flush()
+
+        def send_ping():
+            self.wfile.write(b": ping\n\n")
+            self.wfile.flush()
+
+        def locate_log():
+            ldir = logs_dir(slug)
+            if not ldir.is_dir() or not task_id:
+                return None
+            exact = ldir / f"{task_id}.log"
+            if exact.is_file():
+                return exact
+            transcripts = sorted(ldir.glob(f"{task_id}.*.transcript.log"), key=lambda p: p.stat().st_mtime, reverse=True)
+            if transcripts:
+                return transcripts[0]
+            any_matches = sorted(ldir.glob(f"*{task_id}*"), key=lambda p: p.stat().st_mtime, reverse=True)
+            if any_matches and any_matches[0].is_file():
+                return any_matches[0]
+            return None
+
+        target_file = locate_log()
+        try:
+            send_sse({
+                "connected": True,
+                "workspace": slug,
+                "task_id": task_id,
+                "file": target_file.name if target_file else None,
+                "status": "streaming" if target_file else "waiting",
+                "time": now(),
+            }, event_type="status")
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, OSError):
+            return
+
+        file_obj = None
+        seq = 0
+        last_heartbeat = time.time()
+        buf = ""
+
+        try:
+            if target_file and target_file.is_file():
+                file_obj = open(target_file, "r", encoding="utf-8", errors="replace")
+                all_lines = file_obj.readlines()
+                emit_lines = all_lines[-tail_lines:] if tail_lines > 0 else all_lines
+                for l in emit_lines:
+                    seq += 1
+                    send_sse({"line": l.rstrip("\r\n"), "task_id": task_id}, event_type="log", event_id=seq)
+
+            while True:
+                if once:
+                    return
+
+                if not file_obj:
+                    target_file = locate_log()
+                    if target_file and target_file.is_file():
+                        file_obj = open(target_file, "r", encoding="utf-8", errors="replace")
+                        send_sse({
+                            "workspace": slug,
+                            "task_id": task_id,
+                            "file": target_file.name,
+                            "status": "streaming",
+                            "time": now(),
+                        }, event_type="status")
+
+                if file_obj:
+                    new_chunk = file_obj.read()
+                    if new_chunk:
+                        buf += new_chunk
+                        if "\n" in buf:
+                            lines = buf.splitlines(True)
+                            for l in lines[:-1]:
+                                seq += 1
+                                send_sse({"line": l.rstrip("\r\n"), "task_id": task_id}, event_type="log", event_id=seq)
+                            buf = lines[-1] if not lines[-1].endswith("\n") else ""
+                            if lines[-1].endswith("\n"):
+                                seq += 1
+                                send_sse({"line": lines[-1].rstrip("\r\n"), "task_id": task_id}, event_type="log", event_id=seq)
+                                buf = ""
+
+                cur_time = time.time()
+                if cur_time - last_heartbeat >= heartbeat_interval:
+                    send_ping()
+                    last_heartbeat = cur_time
+
+                time.sleep(0.15)
+        except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, OSError):
+            return
+        finally:
+            if file_obj:
+                try:
+                    file_obj.close()
+                except Exception:
+                    pass
 
 
 
