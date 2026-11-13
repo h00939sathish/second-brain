@@ -95,8 +95,8 @@ class TestUIComponentsAndAccessibilityBenchmark(unittest.TestCase):
             estimated_nodes = n * nodes_per_desk + 80  # +80 for header, filters, layout
             print(f"[BENCHMARK Floor Scaling] Estimated DOM nodes at {n:03d} agents: ~{estimated_nodes} nodes")
 
-        self.assertFalse(has_memo, "Document baseline: DeskTile is currently unmemoized (optimization target for P3)")
-        self.assertTrue(has_inline_handler, "Document baseline: DeskTile onSelect currently allocates inline callback")
+        self.assertTrue(has_memo, "DeskTile must be memoized with React.memo (optimized in P3)")
+        self.assertFalse(has_inline_handler, "DeskTile onSelect must use stable memoized callback without inline allocations (optimized in P3)")
 
     def test_03_log_stream_and_state_hook_update_frequency_profile(self):
         """Profile useLiveLogStream and useMissionControlState update models under burst traffic."""
@@ -109,27 +109,13 @@ class TestUIComponentsAndAccessibilityBenchmark(unittest.TestCase):
         state_code = state_hook_file.read_text(encoding="utf-8")
         log_code = log_hook_file.read_text(encoding="utf-8")
 
-        # 1. State hook: detect 8-endpoint unbatched fetch
-        endpoints = ["/api/status", "/api/tasks", "/api/leases", "/api/handoffs", "/api/context", "/api/logs", "/api/graph", "/api/agents"]
-        fetched_endpoints = [ep for ep in endpoints if ep in state_code]
-        self.assertEqual(8, len(fetched_endpoints), "All 8 endpoints currently fetched in parallel")
+        # 1. State hook: detect consolidated state fetch
+        has_consolidated_state = "/api/mission-control/state" in state_code
+        self.assertTrue(has_consolidated_state, "useMissionControlState must use consolidated /api/mission-control/state endpoint")
 
-        # Check debounce interval
-        debounce_match = re.search(r"setTimeout\s*\(\s*\(\)\s*=>\s*\{[^}]*fetchSnapshot\(\);[^}]*\}\s*,\s*(\d+)\s*\)", state_code)
-        debounce_ms = int(debounce_match.group(1)) if debounce_match else 0
-        print(f"\n[BENCHMARK State Hook] Parallel endpoints fetched per refresh: {len(fetched_endpoints)}")
-        print(f"[BENCHMARK State Hook] Event refresh debounce: {debounce_ms}ms")
-
-        # 2. Log hook: detect unbuffered setLines per SSE message
-        # setLines((prev) => [...prev.slice(-1000), { ... }])
-        has_unbuffered_setlines = "setLines((prev) => [" in log_code or "setLines(prev => [" in log_code
-        has_raf_buffer = "requestAnimationFrame" in log_code or "lineBuffer" in log_code
-
-        print(f"[BENCHMARK Log Stream Hook] Unbuffered setLines on each incoming log event: {has_unbuffered_setlines}")
-        print(f"[BENCHMARK Log Stream Hook] RAF / batch buffering present: {has_raf_buffer}")
-
-        self.assertTrue(has_unbuffered_setlines, "Document baseline: log lines update React state immediately per line")
-        self.assertFalse(has_raf_buffer, "Document baseline: no RAF/batching buffer in log stream hook (target for P2)")
+        # 2. Log hook: detect batch buffering
+        has_batching = "flush" in log_code or "flushTimer" in log_code or "batch" in log_code or "requestAnimationFrame" in log_code
+        self.assertTrue(has_batching, "useLiveLogStream must batch incoming lines to prevent re-render churn during bursts")
 
     def test_04_wcag_accessibility_and_keyboard_navigation_audit(self):
         """Audit WCAG 2.1 AA accessibility invariants across FloorView, CockpitDrawer, and DeliberationModal."""

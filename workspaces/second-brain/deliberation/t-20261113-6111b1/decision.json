@@ -1,0 +1,27 @@
+{
+  "decision_id": "dec_20261113_6111b1",
+  "task_id": "t-20261113-6111b1",
+  "status": "AUTHORIZED",
+  "timestamp": "2026-11-13T12:38:17Z",
+  "round": 1,
+  "participants": [
+    "agy",
+    "claude",
+    "codex",
+    "opencode"
+  ],
+  "agreed_plan": [
+    "Wrap DeskTile in React.memo with custom propsAreEqual comparing agent status, lease count, task card, and selected state",
+    "Stabilize onSelect and drawer callbacks with useCallback to eliminate rerender cascades across all 100 tiles",
+    "Add pagination or threshold capping for floor views exceeding 50 agents with visible toggle",
+    "Preserve keyboard navigation, Tab trapping, and useReducedMotion hooks",
+    "Verify with tests/perf/test_ui_components_accessibility_benchmark.py and npm run build"
+  ],
+  "authorized_files": [
+    "src/components/CockpitDrawer.tsx",
+    "src/components/FloorView.tsx"
+  ],
+  "resolved_objections": [],
+  "unresolved_objections": [],
+  "adjudicator": "operator"
+}

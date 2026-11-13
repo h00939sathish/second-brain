@@ -132,8 +132,14 @@ export const FloorView: React.FC<FloorViewProps> = ({
   const [selectedAgentKey, setSelectedAgentKey] = useState<string | null>(null);
   const [statusFilter, setStatusFilter] = useState<'all' | AgentPresenceStatus>('all');
   const [searchQuery, setSearchQuery] = useState('');
+  const [displayLimit, setDisplayLimit] = useState<number>(48);
   const detailPanelRef = useRef<HTMLDivElement>(null);
   const lastActiveElementRef = useRef<HTMLElement | null>(null);
+
+  const handleSelectDesk = useCallback((agentKey: string, el: HTMLElement) => {
+    lastActiveElementRef.current = el;
+    setSelectedAgentKey(agentKey);
+  }, []);
 
   // Derived selected agent
   const selectedAgent = useMemo(() => {
@@ -177,6 +183,10 @@ export const FloorView: React.FC<FloorViewProps> = ({
       return matchesStatus && matchesSearch;
     });
   }, [agents, statusFilter, searchQuery]);
+
+  const displayedAgents = useMemo(() => {
+    return filteredAgents.slice(0, displayLimit);
+  }, [filteredAgents, displayLimit]);
 
   // Handle panel close and keyboard Escape
   const handleCloseDetail = () => {
@@ -411,27 +421,38 @@ export const FloorView: React.FC<FloorViewProps> = ({
           onSelectWorkspace={onSelectWorkspace}
         />
       ) : (
-        <ul
-          aria-label="Agent Floor Desks"
-          className="grid list-none m-0 p-0 grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5"
-        >
-          {filteredAgents.map((agent) => {
-            const agentKey = `${agent.workspace}:${agent.id}`;
-            const isSelected = selectedAgentKey === agentKey;
-            return (
-              <DeskTile
-                key={agentKey}
-                agent={agent}
-                isSelected={isSelected}
-                shouldReduceMotion={!!shouldReduceMotion}
-                onSelect={(el) => {
-                  lastActiveElementRef.current = el;
-                  setSelectedAgentKey(agentKey);
-                }}
-              />
-            );
-          })}
-        </ul>
+        <>
+          <ul
+            aria-label="Agent Floor Desks"
+            className="grid list-none m-0 p-0 grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5"
+          >
+            {displayedAgents.map((agent) => {
+              const agentKey = `${agent.workspace}:${agent.id}`;
+              const isSelected = selectedAgentKey === agentKey;
+              return (
+                <DeskTile
+                  key={agentKey}
+                  agentKey={agentKey}
+                  agent={agent}
+                  isSelected={isSelected}
+                  shouldReduceMotion={!!shouldReduceMotion}
+                  onSelect={handleSelectDesk}
+                />
+              );
+            })}
+          </ul>
+          {filteredAgents.length > displayLimit && (
+            <div className="flex justify-center mt-6">
+              <button
+                type="button"
+                onClick={() => setDisplayLimit((prev) => prev + 48)}
+                className="px-6 py-2.5 rounded-full bg-[#111111] hover:bg-[#1a1a1a] border border-white/10 hover:border-[#C9A86A]/40 text-xs font-code-sm text-white/80 transition-all cursor-pointer"
+              >
+                Show More Desks ({displayedAgents.length} of {filteredAgents.length})
+              </button>
+            </div>
+          )}
+        </>
       )}
 
       {/* Side Panel Drawer for Agent Detail */}
@@ -486,13 +507,15 @@ export const FloorView: React.FC<FloorViewProps> = ({
 
 interface DeskTileProps {
   agent: AgentPresence;
+  agentKey: string;
   isSelected: boolean;
   shouldReduceMotion: boolean;
-  onSelect: (el: HTMLElement) => void;
+  onSelect: (agentKey: string, el: HTMLElement) => void;
 }
 
-const DeskTile: React.FC<DeskTileProps> = ({
+const DeskTile = React.memo<DeskTileProps>(({
   agent,
+  agentKey,
   isSelected,
   shouldReduceMotion,
   onSelect,
@@ -503,7 +526,7 @@ const DeskTile: React.FC<DeskTileProps> = ({
     <li className="list-none">
       <button
         type="button"
-        onClick={(e) => onSelect(e.currentTarget)}
+        onClick={(e) => onSelect(agentKey, e.currentTarget)}
         aria-label={`Desk of ${agent.name}, status: ${agent.status}, leases: ${agent.leases.length}, unread: ${agent.unreadCount}`}
         aria-haspopup="dialog"
         aria-expanded={isSelected}
@@ -676,7 +699,8 @@ const DeskTile: React.FC<DeskTileProps> = ({
       </button>
     </li>
   );
-};
+});
+DeskTile.displayName = 'DeskTile';
 
 /* =========================================================================
    Empty Workspace Guidance Component

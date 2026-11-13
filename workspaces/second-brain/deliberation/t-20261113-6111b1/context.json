@@ -1,0 +1,22 @@
+{
+  "task_id": "t-20261113-6111b1",
+  "title": "P3: Optimize Floor and Cockpit rendering under high-frequency updates",
+  "workspace": "second-brain",
+  "project": "pixel-ui-optimization",
+  "risk": "normal",
+  "mode": "normal",
+  "domains": [
+    "typescript"
+  ],
+  "status": "AUTHORIZED",
+  "current_round": 1,
+  "max_rounds": 3,
+  "required_participants": [
+    "claude",
+    "codex",
+    "opencode"
+  ],
+  "required_acknowledgements": 2,
+  "created_at": "2026-11-13T12:38:16Z",
+  "updated_at": "2026-11-13T12:38:17Z"
+}
