@@ -984,6 +984,12 @@ class Handler(SimpleHTTPRequestHandler):
         status_map = {t["id"]: str(t.get("fm", {}).get("status", "backlog")) for t in tasks}
         active_sessions = coordination.list_sessions(slug, active_only=True)
         session_by_task = {str(s.get("fm", {}).get("task_id", "")): s for s in active_sessions if s.get("fm", {}).get("task_id")}
+        all_receipts = evidence.get_receipts(workspace=slug, limit=0)
+        receipts_by_task = {}
+        for r in all_receipts:
+            t_id = str(r.get("task_id") or "")
+            if t_id:
+                receipts_by_task.setdefault(t_id, []).append(r)
 
         projected_tasks = []
         for t in tasks:
@@ -996,7 +1002,7 @@ class Handler(SimpleHTTPRequestHandler):
             active_s = session_by_task.get(tid)
             leases = active_s.get("fm", {}).get("leases", []) if active_s else []
             lease_owner = active_s.get("fm", {}).get("agent") if active_s else None
-            receipts = evidence.get_receipts(task_id=tid, workspace=slug)
+            receipts = receipts_by_task.get(tid, [])
             ev_status = "witness_verified" if any(r.get("attested") for r in receipts) else ("bootstrap_verified" if receipts else "unattested")
             projected_tasks.append({
                 "id": tid,

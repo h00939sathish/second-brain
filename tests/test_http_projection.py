@@ -140,6 +140,36 @@ class TestMissionControlProjection(unittest.TestCase):
         self.assertFalse(u_desc["available"])
         self.assertIn("Unknown executor/adapter profile", u_desc["unavailable_reason"])
 
+    def test_mission_control_state_receipt_batch_indexing_and_cache(self):
+        from brain import evidence
+        import time
+
+        # Record a receipt for t1
+        rcpt = evidence.record_receipt(
+            task_id=self.t1["id"],
+            command="python -m pytest",
+            exit_code=0,
+            stdout="1 passed",
+            workspace=self.slug,
+        )
+        self.assertTrue(rcpt["receipt_id"])
+
+        # Fetch state - first pass hydrates and caches
+        t0 = time.time()
+        status, data = self._get(f"/api/mission-control/state?workspace={self.slug}")
+        dur1 = time.time() - t0
+        self.assertEqual(200, status)
+
+        tasks = {t["id"]: t for t in data["tasks"]}
+        self.assertIn(tasks[self.t1["id"]]["evidence_status"], ("bootstrap_verified", "witness_verified"))
+
+        # Subsequent pass should be instant (<0.5s) using cache
+        t1 = time.time()
+        status, data2 = self._get(f"/api/mission-control/state?workspace={self.slug}")
+        dur2 = time.time() - t1
+        self.assertEqual(200, status)
+        self.assertLess(dur2, 0.5)
+
 
 if __name__ == "__main__":
     unittest.main()

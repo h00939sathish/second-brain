@@ -1,8 +1,8 @@
-# Second Brain — all workspaces (2026-11-12T21:32:02Z)
+# Second Brain — all workspaces (2026-11-13T05:34:48Z)
 # Start here: `brain brief` | `brain start --agent <you> --files ...` | `brain recall "..."`
 
 ## Live sessions
-- research-crewai → second-brain: Research crewAIInc/crewAI and compare with Second Brain… (6h ago)
+- research-crewai → second-brain: Research crewAIInc/crewAI and compare with Second Brain… (14h ago)
 
 ## Dispatched right now
 - opencode on t-20261105-48c184 (pid 34540, 7d ago)

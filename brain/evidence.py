@@ -142,7 +142,24 @@ def attestation_of(receipt: dict) -> str:
     return attest.verify(receipt or {})
 
 
+_RECEIPT_CACHE: dict[tuple[str, int], dict] = {}
+
+
+def clear_receipt_cache():
+    _RECEIPT_CACHE.clear()
+
+
 def load_receipt(path: Path) -> dict | None:
+    key = None
+    try:
+        st = path.stat()
+        key = (str(path.resolve()), st.st_mtime_ns)
+        cached = _RECEIPT_CACHE.get(key)
+        if cached is not None:
+            return dict(cached)
+    except OSError:
+        pass
+
     try:
         with open(path, "r", encoding="utf-8") as f:
             data = json.load(f)
@@ -152,6 +169,8 @@ def load_receipt(path: Path) -> dict | None:
         return None
     data["_attestation"] = attestation_of(data)
     data["_trust_mode"] = (data.get(attest.ATTEST_FIELD) or {}).get("trust_mode", "unknown")
+    if key is not None:
+        _RECEIPT_CACHE[key] = dict(data)
     return data
 
 
