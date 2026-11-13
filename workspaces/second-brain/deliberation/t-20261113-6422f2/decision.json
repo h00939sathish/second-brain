@@ -1,0 +1,27 @@
+{
+  "decision_id": "dec_20261113_6422f2",
+  "task_id": "t-20261113-6422f2",
+  "status": "AUTHORIZED",
+  "timestamp": "2026-11-13T12:49:35Z",
+  "round": 1,
+  "participants": [
+    "agy",
+    "claude",
+    "codex",
+    "opencode"
+  ],
+  "agreed_plan": [
+    "Verify WCAG 2.1 AA keyboard navigation across Floor, CockpitDrawer, and DeliberationModal",
+    "Verify aria-modal, role=dialog, and focus trap restoration on Escape dismissal",
+    "Verify reduced-motion compliance via useReducedMotion hook",
+    "Document accessibility checklist and audit results in docs/ACCESSIBILITY-PIXEL-UI.md",
+    "Verify with tests/perf/test_ui_components_accessibility_benchmark.py"
+  ],
+  "authorized_files": [
+    "docs/ACCESSIBILITY-PIXEL-UI.md",
+    "tests/perf/test_ui_components_accessibility_benchmark.py"
+  ],
+  "resolved_objections": [],
+  "unresolved_objections": [],
+  "adjudicator": "operator"
+}

@@ -1,0 +1,23 @@
+[
+  {
+    "proposal_id": "prop_01",
+    "task_id": "t-20261113-6422f2",
+    "round": 1,
+    "agent": "claude",
+    "timestamp": "2026-11-13T12:49:29Z",
+    "plan": [
+      "Verify WCAG 2.1 AA keyboard navigation across Floor, CockpitDrawer, and DeliberationModal",
+      "Verify aria-modal, role=dialog, and focus trap restoration on Escape dismissal",
+      "Verify reduced-motion compliance via useReducedMotion hook",
+      "Document accessibility checklist and audit results in docs/ACCESSIBILITY-PIXEL-UI.md",
+      "Verify with tests/perf/test_ui_components_accessibility_benchmark.py"
+    ],
+    "files_expected": [
+      "docs/ACCESSIBILITY-PIXEL-UI.md",
+      "tests/perf/test_ui_components_accessibility_benchmark.py"
+    ],
+    "risks": [],
+    "questions": [],
+    "status": "PROPOSED"
+  }
+]
