@@ -1,0 +1,26 @@
+{
+  "decision_id": "dec_20261113_e1753f",
+  "task_id": "t-20261113-e1753f",
+  "status": "AUTHORIZED",
+  "timestamp": "2026-11-13T12:53:17Z",
+  "round": 1,
+  "participants": [
+    "agy",
+    "claude",
+    "codex",
+    "opencode"
+  ],
+  "agreed_plan": [
+    "Run full integration test suite: Python projection/evidence/SSE/log tests (13 tests)",
+    "Run performance benchmark suite (8 benchmarks)",
+    "Run production build (npm run build) verifying zero errors and bundle under 500 KB",
+    "Record signed release verification report in docs/RELEASE-PIXEL-UI-OPTIMIZATION.md",
+    "Mint final release gate machine receipt"
+  ],
+  "authorized_files": [
+    "docs/RELEASE-PIXEL-UI-OPTIMIZATION.md"
+  ],
+  "resolved_objections": [],
+  "unresolved_objections": [],
+  "adjudicator": "operator"
+}

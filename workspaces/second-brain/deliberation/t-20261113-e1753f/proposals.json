@@ -1,0 +1,22 @@
+[
+  {
+    "proposal_id": "prop_01",
+    "task_id": "t-20261113-e1753f",
+    "round": 1,
+    "agent": "agy",
+    "timestamp": "2026-11-13T12:53:16Z",
+    "plan": [
+      "Run full integration test suite: Python projection/evidence/SSE/log tests (13 tests)",
+      "Run performance benchmark suite (8 benchmarks)",
+      "Run production build (npm run build) verifying zero errors and bundle under 500 KB",
+      "Record signed release verification report in docs/RELEASE-PIXEL-UI-OPTIMIZATION.md",
+      "Mint final release gate machine receipt"
+    ],
+    "files_expected": [
+      "docs/RELEASE-PIXEL-UI-OPTIMIZATION.md"
+    ],
+    "risks": [],
+    "questions": [],
+    "status": "PROPOSED"
+  }
+]

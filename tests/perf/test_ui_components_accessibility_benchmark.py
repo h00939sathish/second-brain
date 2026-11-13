@@ -65,9 +65,8 @@ class TestUIComponentsAndAccessibilityBenchmark(unittest.TestCase):
         print(f"[BENCHMARK Bundle Profile] Monolithic statically imported views in App.tsx: {len(statically_imported)}/{len(views)}")
         print(f"[BENCHMARK Bundle Profile] Dynamic code splitting (React.lazy) enabled: {has_lazy}")
 
-        # Bottleneck detection
-        if largest_js_kb > 500.0:
-            print(f"[BOTTLENECK IDENTIFIED] Main chunk exceeds 500 KB ({largest_js_kb:.1f} KB) - requires code-splitting in P4")
+        self.assertTrue(has_lazy, "Dynamic code splitting (React.lazy) must be enabled in App.tsx (P4 optimization)")
+        self.assertLess(largest_js_kb, 500.0, f"Main JS chunk ({largest_js_kb:.1f} KB) must be under 500 KB limit")
 
     def test_02_floor_view_dom_scaling_and_memoization_profile(self):
         """Profile FloorView DOM node scaling at 10, 50, 100 agents and check tile memoization."""
