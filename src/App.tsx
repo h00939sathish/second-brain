@@ -81,6 +81,8 @@ export const App: React.FC = () => {
     lastSuccessfulFetch,
     connectionStatus,
     setKanbanTasks,
+    setGraphNodes,
+    setLogs,
   } = useMissionControlState(workspace);
 
   // Modal / Drawer state

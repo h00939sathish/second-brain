@@ -1016,6 +1016,7 @@ class Handler(SimpleHTTPRequestHandler):
             if t_id:
                 receipts_by_task.setdefault(t_id, []).append(r)
 
+        runs = {r.get("task_id"): r for r in dispatch.all_run_records(slug)}
         projected_tasks = []
         for t in tasks:
             tid = t["id"]
@@ -1029,13 +1030,32 @@ class Handler(SimpleHTTPRequestHandler):
             lease_owner = active_s.get("fm", {}).get("agent") if active_s else None
             receipts = receipts_by_task.get(tid, [])
             ev_status = "witness_verified" if any(r.get("attested") for r in receipts) else ("bootstrap_verified" if receipts else "unattested")
+
+            meta = board.agent_meta(fm.get("agent"))
+            tags = []
+            if fm.get("project") and str(fm["project"]) not in tags:
+                tags.append(str(fm["project"]))
+            if fm.get("workspace") and str(fm["workspace"]) not in tags:
+                tags.append(str(fm["workspace"]))
+            if fm.get("tags"):
+                raw = fm["tags"]
+                for tag in (raw if isinstance(raw, list) else str(raw).split(",")):
+                    tag = str(tag).strip()
+                    if tag and tag not in tags:
+                        tags.append(tag)
+            run = runs.get(tid) or {}
+
             projected_tasks.append({
                 "id": tid,
                 "title": fm.get("title", ""),
                 "status": fm.get("status", "backlog"),
                 "phase": fm.get("phase", ""),
                 "spec_id": fm.get("spec_id", ""),
+                "specLink": fm.get("spec_id", ""),
                 "agent": fm.get("agent", ""),
+                "assignee": meta,
+                "tags": tags,
+                "description": t.get("body", "").strip(),
                 "project": fm.get("project", slug),
                 "depends_on": deps,
                 "dag_state": dag_state,
@@ -1043,7 +1063,12 @@ class Handler(SimpleHTTPRequestHandler):
                 "lease_owner": lease_owner,
                 "evidence_status": ev_status,
                 "created": str(fm.get("created", "")),
+                "createdAt": str(fm.get("created", "")),
                 "updated": str(fm.get("updated", "")),
+                "updatedAt": str(fm.get("updated", "")),
+                "workspace": t.get("workspace", slug),
+                "runState": ("running" if run.get("returncode") is None and run else
+                             "finished" if run else "none"),
             })
 
         agent_entries = self._agents(query)
@@ -1069,14 +1094,22 @@ class Handler(SimpleHTTPRequestHandler):
             "supports_unbacked_retry": False,
         }
 
+        dstatus = daemon.daemon_status()
         return {
             "provenance": "canonical_engine",
             "freshness": now(),
             "workspace": slug,
+            "workspaces": ws_mod.all_slugs(),
+            "vault": str(VAULT),
             "lock": lock_status(),
-            "daemon": daemon.read_heartbeat(),
+            "daemon": dstatus,
             "tasks": projected_tasks,
             "agents": agent_entries,
+            "leases": self._leases(query),
+            "handoffs": self._handoffs(query),
+            "context": self._context(query),
+            "logs": self._logs(query),
+            "graph": self._graph(query),
             "executors": executors,
             "capabilities": ui_capabilities,
         }

@@ -1,0 +1,27 @@
+{
+  "decision_id": "dec_20261113_00c423",
+  "task_id": "t-20261113-00c423",
+  "status": "AUTHORIZED",
+  "timestamp": "2026-11-13T12:21:56Z",
+  "round": 1,
+  "participants": [
+    "agy",
+    "claude",
+    "codex",
+    "opencode"
+  ],
+  "agreed_plan": [
+    "Consolidate useMissionControlState 8-endpoint barrage into /api/mission-control/state single fetch",
+    "Implement log stream batching in useLiveLogStream.ts with 50ms flush buffer to prevent re-render churn during bursts",
+    "Ensure projection endpoint provides backward-compatible fields (daemon, tasks, leases, handoffs, context, logs, graph, agents, capabilities)",
+    "Verify with tests/perf/test_projection_burst_benchmark.py, tests/test_sse_stream.py, and npm.cmd run build"
+  ],
+  "authorized_files": [
+    "brain/http.py",
+    "src/hooks/useLiveLogStream.ts",
+    "src/hooks/useMissionControlState.ts"
+  ],
+  "resolved_objections": [],
+  "unresolved_objections": [],
+  "adjudicator": "operator"
+}

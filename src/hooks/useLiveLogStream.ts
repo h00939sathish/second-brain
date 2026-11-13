@@ -69,38 +69,52 @@ export function useLiveLogStream(
       }
     });
 
+    const bufferRef: LogLine[] = [];
+    let flushTimer: number | null = null;
+
+    const flush = () => {
+      if (bufferRef.length > 0) {
+        const batch = bufferRef.splice(0, bufferRef.length);
+        setLines((prev) => [...prev.slice(-(1000 - batch.length)), ...batch]);
+        setStatus('streaming');
+      }
+      flushTimer = null;
+    };
+
+    const pushLine = (lineContent: string) => {
+      lineCounterRef.current += 1;
+      bufferRef.push({
+        id: lineCounterRef.current,
+        line: lineContent,
+        timestamp: new Date().toLocaleTimeString(),
+      });
+      if (flushTimer === null) {
+        flushTimer = window.setTimeout(flush, 50);
+      }
+    };
+
     eventSource.addEventListener('log', (e: MessageEvent) => {
       try {
         const data = JSON.parse(e.data);
-        lineCounterRef.current += 1;
-        setLines((prev) => [
-          ...prev.slice(-1000),
-          {
-            id: lineCounterRef.current,
-            line: data.line ?? String(e.data),
-            timestamp: new Date().toLocaleTimeString(),
-          },
-        ]);
-        setStatus('streaming');
+        pushLine(data.line ?? String(e.data));
       } catch {
-        lineCounterRef.current += 1;
-        setLines((prev) => [
-          ...prev.slice(-1000),
-          {
-            id: lineCounterRef.current,
-            line: e.data,
-            timestamp: new Date().toLocaleTimeString(),
-          },
-        ]);
+        pushLine(e.data);
       }
     });
 
     eventSource.onerror = () => {
+      if (flushTimer !== null) {
+        window.clearTimeout(flushTimer);
+        flush();
+      }
       setStatus('disconnected');
       eventSource.close();
     };
 
     return () => {
+      if (flushTimer !== null) {
+        window.clearTimeout(flushTimer);
+      }
       eventSource.close();
     };
   }, [taskId, workspace, enabled]);

@@ -27,6 +27,8 @@ export interface UseMissionControlStateResult {
   connectionStatus: ConnectionStatus;
   setKanbanTasks: React.Dispatch<React.SetStateAction<KanbanTask[]>>;
   setFileLeases: React.Dispatch<React.SetStateAction<FileLease[]>>;
+  setGraphNodes: React.Dispatch<React.SetStateAction<GraphNode[]>>;
+  setLogs: React.Dispatch<React.SetStateAction<LogEntry[]>>;
   refresh: () => Promise<void>;
 }
 
@@ -53,9 +55,31 @@ export function useMissionControlState(workspace: string): UseMissionControlStat
 
   const scope = workspace ? `?workspace=${encodeURIComponent(workspace)}` : '?all=1';
 
-  // 1. Authoritative snapshot fetch
+  // 1. Authoritative snapshot fetch (Consolidated endpoint with graceful fallback)
   const fetchSnapshot = useCallback(async () => {
     try {
+      const res = await fetch(`/api/mission-control/state${scope}`);
+      if (res.ok) {
+        const data = await res.json();
+        setDaemon(data.daemon ?? { active: false, detail: 'unreachable' });
+        setWorkspaces(data.workspaces ?? []);
+        setVaultPath(data.vault ?? '');
+
+        if (Array.isArray(data.tasks)) setKanbanTasks(data.tasks);
+        if (Array.isArray(data.leases)) setFileLeases(data.leases);
+        if (Array.isArray(data.handoffs)) setHandoffs(data.handoffs);
+        if (Array.isArray(data.context)) setContextMessages(data.context);
+        if (Array.isArray(data.logs)) setLogs(data.logs.slice(-500));
+        if (Array.isArray(data.graph)) setGraphNodes(data.graph);
+        if (Array.isArray(data.agents)) setAgents(data.agents);
+
+        setApiOnline(true);
+        setLastSuccessfulFetch(new Date().toLocaleTimeString());
+        setConnectionStatus((prev) => (prev === 'offline' ? 'connected' : prev));
+        return;
+      }
+
+      // Fallback: parallel fetch if consolidated endpoint returns non-200
       const responses = await Promise.all([
         fetch('/api/status'),
         fetch(`/api/tasks${scope}`),
@@ -96,6 +120,7 @@ export function useMissionControlState(workspace: string): UseMissionControlStat
 
       setApiOnline(true);
       setLastSuccessfulFetch(new Date().toLocaleTimeString());
+      setConnectionStatus((prev) => (prev === 'offline' ? 'connected' : prev));
     } catch {
       setApiOnline(false);
       setConnectionStatus('offline');
@@ -205,6 +230,8 @@ export function useMissionControlState(workspace: string): UseMissionControlStat
     connectionStatus,
     setKanbanTasks,
     setFileLeases,
+    setGraphNodes,
+    setLogs,
     refresh: fetchSnapshot,
   };
 }
