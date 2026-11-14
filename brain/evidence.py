@@ -377,6 +377,19 @@ def verify_task(task_id: str, workspace: str = "", test_status_claimed: str = ""
     if require_installed_trust is None:
         require_installed_trust = (os.environ.get("BRAIN_STRICT_TRUST") == "1")
 
+    # Explicit Trust Capability Gating (P0.1)
+    cap = attest.capability()
+    if cap == attest.CAPABILITY_COORDINATION_ONLY:
+        events.emit("EVIDENCE_REJECTED", stage="AUTHORIZE", workspace=slug, task_id=task_id,
+                    payload={"reason": "coordination-only mode active; evidence auto-completion disabled"})
+        return False, ("coordination-only mode active: evidence-based auto-completion is disabled; "
+                       "card transition requires operator review signoff (--force with audited notes)")
+    if cap == attest.CAPABILITY_UNAVAILABLE:
+        events.emit("EVIDENCE_REJECTED", stage="AUTHORIZE", workspace=slug, task_id=task_id,
+                    payload={"reason": "trust capability unavailable"})
+        return False, ("trust capability is unavailable (openssl missing or trust root unreadable); "
+                       "evidence cannot be verified; auto-completion is disabled")
+
     clean_ok, outside = check_working_tree(slug, leased_files=leased_files, cwd=cwd)
     if not clean_ok:
         return False, f"working tree contains changes outside session lease: {', '.join(outside)}"
@@ -408,20 +421,20 @@ def verify_task(task_id: str, workspace: str = "", test_status_claimed: str = ""
             return False, (f"execution receipt {latest['receipt_id']} failed with exit code "
                            f"{code} ({len(failed)} failing receipt(s) on record for this task)")
 
-        # Enforce fail-closed gate when trust is bootstrap / agent-readable under strict trust
+        # Enforce fail-closed gate when capability is trusted_witness or strict trust is requested
         trust_mode = latest.get("_trust_mode")
-        if require_installed_trust and trust_mode != "installed":
+        if (cap == attest.CAPABILITY_TRUSTED_WITNESS or require_installed_trust) and trust_mode != "installed":
             events.emit("EVIDENCE_REJECTED", stage="AUTHORIZE", workspace=slug, task_id=task_id,
                         payload={"receipt_id": latest.get("receipt_id"),
-                                 "reason": f"bootstrap trust rejected under strict release gate (mode={trust_mode})"})
+                                 "reason": f"bootstrap trust rejected under strict/witness release gate (mode={trust_mode})"})
             return False, (f"receipt {latest['receipt_id']} was signed with bootstrap trust: "
-                           "bootstrap trust cannot close cards under strict release gate; "
+                           "bootstrap trust cannot close cards under strict/witness release gate; "
                            "requires root-installed witness or audited human-approved --force")
 
         suffix = "" if len(usable) == 1 else f"; {len(usable) - 1} older attested receipt(s)"
         if tampered:
             suffix += f"; WARNING {len(tampered)} tampered receipt(s) present"
-        badge = "" if trust_mode == "installed" else f" [{trust_mode or '?'} trust]"
+        badge = " [trusted witness]" if trust_mode == "installed" else f" [{trust_mode or '?'} trust]"
         return True, f"verified execution receipt {latest['receipt_id']} (exit code 0{badge}){suffix}"
 
 

@@ -132,21 +132,21 @@ so their word was never the missing evidence.
 
 ---
 
-## 5. Two trust modes, and which defences need the first one
+## 5. Trust Capability States & Completion Policy (P0.1)
 
-`attest.mode()` reports which is live; `brain attest` prints it, `brain doctor` flags it.
+`attest.capability()` reports the active trust capability state; `attest.status()` and `brain attest` expose it to agents, Mission Control, and the review gates.
 
-**`installed`** — a root-owned `/etc/second-brain/attest.fpr` anchor exists. Agents can
-verify receipts and structurally cannot forge them. `attest.sign()` raises unless
-euid 0, so `evidence.record_receipt()` called in-process raises `PermissionError` and
-forces the request through `brain test` → `brain-witness`.
+| Capability State | Meaning | Signing Authority | Evidence auto-completion policy |
+|---|---|---|---|
+| **`trusted_witness`** | Root-installed `/etc/second-brain/attest.fpr` (or Windows ProgramData) anchor exists and matches the public key; private key sealed against uid 1000. | Privileged witness only (euid 0 / Service DACL) | **Enabled ONLY for receipts signed by trusted witness (exit 0).** Bootstrap receipts are refused. |
+| **`bootstrap`** | Vault-local keypair under `.trust/`; no root install. Agents can read the key. | In-process with vault-local key | Enabled only for development runs with explicit `[bootstrap trust]` labelling. **Under strict release gate (`BRAIN_STRICT_TRUST=1`), bootstrap evidence fails closed.** |
+| **`unavailable`** | Cryptographic primitives (`openssl`) missing, keys unreadable, or anchor mismatch. | None | **Disabled.** Receipts cannot be verified. Card completion requires explicit operator review signoff (`--force` with non-empty audited reason notes). |
+| **`coordination_only`** | Control plane operates strictly for leases, task DAG, and messages (`BRAIN_COORDINATION_ONLY=1`). | None / stub | **Disabled.** No weak evidence can auto-close work. Card completion requires explicit operator review signoff (`--force` with non-empty audited reason notes). |
 
-**`bootstrap`** — no anchor. The vault mints its own keypair under `.trust/` and signs
-with it, and every receipt carries `trust_mode: bootstrap`, which reads exactly as
-"signed, but any agent could have signed it". `evidence.witness_available()` is false, so
-execution is observed in-process. Gates that would otherwise lock the machine shut
-continue to work — refusing `BRAIN_BYPASS=1` before a human can mint a grant would
-protect nothing and cost everything.
+### Completion Policy Invariants:
+1. **No weak evidence auto-close:** Hand-written `--test-status` without an OS receipt, tampered transcripts, exit codes != 0, and unverified signatures are strictly rejected across all capability states.
+2. **Honest labels:** Receipts are badge-stamped with their true capability mode (`[trusted witness]` vs `[bootstrap trust]`).
+3. **Fail-closed strict gates:** When `BRAIN_STRICT_TRUST=1` is enforced, only `trusted_witness` receipts can advance a card to `done`.
 
 **This host is in `bootstrap` right now**: `/etc/second-brain` and
 `/usr/local/bin/brain-witness` do not exist.

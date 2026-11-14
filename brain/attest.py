@@ -48,6 +48,18 @@ FORGED = "forged"
 UNSIGNED = "unsigned"
 NO_TRUST_ROOT = "no_trust_root"
 
+# Explicit trust capability states (P0.1)
+CAPABILITY_TRUSTED_WITNESS = "trusted_witness"
+CAPABILITY_BOOTSTRAP = "bootstrap"
+CAPABILITY_UNAVAILABLE = "unavailable"
+CAPABILITY_COORDINATION_ONLY = "coordination_only"
+CAPABILITY_STATES = (
+    CAPABILITY_TRUSTED_WITNESS,
+    CAPABILITY_BOOTSTRAP,
+    CAPABILITY_UNAVAILABLE,
+    CAPABILITY_COORDINATION_ONLY,
+)
+
 ATTEST_FIELD = "attestation"
 
 
@@ -68,6 +80,29 @@ def mode() -> str:
     bootstrap   = no anchor yet; the vault signs with a key the agents can read, so
     every gate must report that it is not a real boundary."""
     return "installed" if installed() else "bootstrap"
+
+
+def capability() -> str:
+    """Return explicit trust capability state (P0.1):
+    - 'coordination_only': BRAIN_COORDINATION_ONLY=1 or explicitly set; coordination active without evidence gates.
+    - 'unavailable': openssl missing or key/trust root cannot be read.
+    - 'trusted_witness': root-installed trust anchor exists and matches public key.
+    - 'bootstrap': fallback vault-local keypair; advisory only.
+    """
+    if os.environ.get("BRAIN_COORDINATION_ONLY") == "1":
+        return CAPABILITY_COORDINATION_ONLY
+    if not _find_openssl():
+        return CAPABILITY_UNAVAILABLE
+    if installed():
+        root_ok, _ = trust_root_ok()
+        if not root_ok:
+            return CAPABILITY_UNAVAILABLE
+        return CAPABILITY_TRUSTED_WITNESS
+    try:
+        ensure_bootstrap_keypair()
+        return CAPABILITY_BOOTSTRAP
+    except Exception:
+        return CAPABILITY_UNAVAILABLE
 
 
 def signer_identity_ok() -> bool:
@@ -280,6 +315,7 @@ def seal_to_file(path: Path, data: dict) -> dict:
 def status() -> dict:
     return {
         "mode": mode(),
+        "capability": capability(),
         "installed": installed(),
         "public_key": str(public_key_path()),
         "key_fingerprint": fingerprint(),
