@@ -1551,6 +1551,24 @@ class Handler(SimpleHTTPRequestHandler):
             if path.startswith("/api/tasks/") and path.endswith("/terminate"):
                 task_id = path.split("/")[3]
                 return self._send({"success": True, **self._terminate(task_id, body, actor)})
+            if path.startswith("/api/tasks/") and path.endswith("/retry"):
+                task_id = path.split("/")[3]
+                return self._send({"success": True, **self._task_retry(task_id, body, actor)})
+            if path.startswith("/api/tasks/") and path.endswith("/rerun"):
+                task_id = path.split("/")[3]
+                return self._send({"success": True, **self._task_rerun(task_id, body, actor)})
+            if path.startswith("/api/tasks/") and path.endswith("/pause"):
+                task_id = path.split("/")[3]
+                return self._send({"success": True, **self._task_pause(task_id, body, actor)})
+            if path.startswith("/api/tasks/") and path.endswith("/revalidate"):
+                task_id = path.split("/")[3]
+                return self._send({"success": True, **self._task_revalidate(task_id, body, actor)})
+            if path.startswith("/api/tasks/") and path.endswith("/approve"):
+                task_id = path.split("/")[3]
+                return self._send({"success": True, **self._task_approve(task_id, body, actor)})
+            if path.startswith("/api/tasks/") and path.endswith("/reject"):
+                task_id = path.split("/")[3]
+                return self._send({"success": True, **self._task_reject(task_id, body, actor)})
             if path == "/api/dispatch":
                 result = dispatch.dispatch(body.get("task_id", ""), agent=body.get("agent", ""),
                                            workspace=body.get("workspace", ""),
@@ -1719,7 +1737,81 @@ class Handler(SimpleHTTPRequestHandler):
                 coordination.end(session["id"], summary="terminated by operator",
                                  workspace=slug)
         return board.move(task_id, "done", workspace=slug, agent="operator",
-                          notes="terminated by operator", actor=actor)
+                          notes="terminated by operator", force=True, actor=actor)
+
+    def _task_retry(self, task_id, body, actor):
+        slug = body.get("workspace", "")
+        found = board.get_task(task_id, slug)
+        if not found:
+            raise NotFound(f"task {task_id} not found")
+        slug = found[0]
+        allow_unbacked = bool(body.get("force"))
+        if not allow_unbacked:
+            from .evidence import witness_available
+            if not witness_available():
+                raise BrainError("retry refused: unbacked automatic retry is disabled under bootstrap trust")
+        daemon.clear_attempts(task_id, slug)
+        return board.move(task_id, "ready", workspace=slug, actor=actor, notes="retry authorized by operator")
+
+    def _task_rerun(self, task_id, body, actor):
+        slug = body.get("workspace", "")
+        found = board.get_task(task_id, slug)
+        if not found:
+            raise NotFound(f"task {task_id} not found")
+        slug = found[0]
+        for session in coordination.list_sessions(workspace=slug, active_only=True):
+            if str(session["fm"].get("task_id")) == task_id:
+                coordination.end(session["id"], summary="re-run initiated by operator", workspace=slug)
+        daemon.clear_attempts(task_id, slug)
+        board.move(task_id, "ready", workspace=slug, actor=actor, notes="re-run initiated by operator")
+        return dispatch.dispatch(task_id, workspace=slug)
+
+    def _task_pause(self, task_id, body, actor):
+        slug = body.get("workspace", "")
+        found = board.get_task(task_id, slug)
+        if not found:
+            raise NotFound(f"task {task_id} not found")
+        slug = found[0]
+        for session in coordination.list_sessions(workspace=slug, active_only=True):
+            if str(session["fm"].get("task_id")) == task_id:
+                coordination.end(session["id"], summary="paused by operator", workspace=slug)
+        return board.move(task_id, "blocked", workspace=slug, actor=actor, notes="paused by operator")
+
+    def _task_revalidate(self, task_id, body, actor):
+        slug = body.get("workspace", "")
+        found = board.get_task(task_id, slug)
+        if not found:
+            raise NotFound(f"task {task_id} not found")
+        slug = found[0]
+        task_record = found[1]
+        spec_id = task_record.get("fm", {}).get("spec_id")
+        return {
+            "task_id": task_id,
+            "status": "needs_revalidation",
+            "spec_id": spec_id,
+            "revalidated_by": actor,
+            "action": "revalidate",
+        }
+
+    def _task_approve(self, task_id, body, actor):
+        slug = body.get("workspace", "")
+        found = board.get_task(task_id, slug)
+        if not found:
+            raise NotFound(f"task {task_id} not found")
+        slug = found[0]
+        notes = body.get("notes") or "approved by reviewer"
+        tests = body.get("tests", "")
+        force = bool(body.get("force", False))
+        return board.move(task_id, "done", workspace=slug, actor=actor, notes=notes, tests=tests, force=force)
+
+    def _task_reject(self, task_id, body, actor):
+        slug = body.get("workspace", "")
+        found = board.get_task(task_id, slug)
+        if not found:
+            raise NotFound(f"task {task_id} not found")
+        slug = found[0]
+        reason = body.get("reason") or body.get("notes") or "rejected by reviewer"
+        return board.move(task_id, "ready", workspace=slug, actor=actor, notes=f"rejected: {reason}")
 
     def do_DELETE(self):
         path = urlparse(self.path).path
