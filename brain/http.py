@@ -1085,6 +1085,11 @@ class Handler(SimpleHTTPRequestHandler):
         }
 
         dstatus = daemon.daemon_status()
+        from . import attest
+        cap = attest.capability()
+        tmode = attest.mode()
+        active_sessions_data = [dict(s.get("fm", {}), id=s["id"]) for s in active_sessions]
+
         return {
             "provenance": "canonical_engine",
             "freshness": now(),
@@ -1093,8 +1098,12 @@ class Handler(SimpleHTTPRequestHandler):
             "vault": str(VAULT),
             "lock": lock_status(),
             "daemon": dstatus,
+            "health": {"ok": True, "time": now(), "vault": str(VAULT)},
+            "trust_capability": cap,
+            "trust_mode": tmode,
             "tasks": projected_tasks,
             "agents": agent_entries,
+            "sessions": active_sessions_data,
             "leases": self._leases(query),
             "handoffs": self._handoffs(query),
             "context": self._context(query),

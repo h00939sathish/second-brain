@@ -80,6 +80,14 @@ class TestMissionControlProjection(unittest.TestCase):
         self.assertTrue(data["freshness"])
         self.assertEqual(self.slug, data["workspace"])
 
+        # Hydration & Reconnect checks (P1.1)
+        self.assertIn("health", data)
+        self.assertTrue(data["health"]["ok"])
+        self.assertIn("trust_capability", data)
+        self.assertIn("trust_mode", data)
+        self.assertIn("sessions", data)
+        self.assertIsInstance(data["sessions"], list)
+
         # Tasks projection checks
         tasks = {t["id"]: t for t in data["tasks"]}
         self.assertIn(self.t1["id"], tasks)
