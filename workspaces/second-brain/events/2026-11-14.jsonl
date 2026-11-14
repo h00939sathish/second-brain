@@ -1,0 +1,1 @@
+{"event_id": "evt_20261114_001008", "sequence": 1008, "timestamp": "2026-11-14T05:16:00Z", "workspace": "second-brain", "schema_version": 1, "stage": "AUTHORIZE", "actor": "agent:research-crewai", "event_type": "LEASE_RELEASED", "execution_id": "", "task_id": "", "payload": {"session_id": "s-20261112-1256ee", "status": "stale", "target_agent": "", "test_status": ""}}

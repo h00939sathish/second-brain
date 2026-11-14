@@ -1,12 +1,12 @@
-# Second Brain — workspace bbrecon (2026-11-12T21:32:07Z)
+# Second Brain — workspace bbrecon (2026-11-14T05:17:10Z)
 # Start here: `brain brief` | `brain start --agent <you> --files ...` | `brain recall "..."`
 
 ## Board (done: 6)
 
 ## Recent context
-- [operator] ## Shim review - t-20261112-eb8048 round 1 (reviewer: qoder) (global)
-- [unknown] Trust install prep (qoder, Option A): witness SOURCE exists (tools/brain-witness.py… (global)
 - [operator] W1d reviewer probe (qoder): POST /api/notes authorized with the sealed token on the live… (global)
+- [operator] W1d rotation receipt (QI4): POST /api/notes authorized on the LIVE serve (PID 12520, no… (global)
+- [operator] ## Shim review - t-20261112-eb8048 round 1 (reviewer: qoder) (global)
 
 ## Knowledge — bbrecon (9)
 - No working Linux runner on this host: wsl -d Ubuntu fails with ERROR_PATH_NOT_FOUND (ext4.vhdx missing), no kali-linux distro registered… [[20261111-00b79f]]
