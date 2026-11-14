@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useRef, useMemo, useCallback } from 'react';
 import { DeskTile } from './DeskTile';
+import { PixelOffice } from './floor/PixelOffice';
 import {
   Activity,
   AlertCircle,
@@ -423,25 +424,12 @@ export const FloorView: React.FC<FloorViewProps> = ({
         />
       ) : (
         <>
-          <ul
-            aria-label="Agent Floor Desks"
-            className="grid list-none m-0 p-0 grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5"
-          >
-            {displayedAgents.map((agent) => {
-              const agentKey = `${agent.workspace}:${agent.id}`;
-              const isSelected = selectedAgentKey === agentKey;
-              return (
-                <DeskTile
-                  key={agentKey}
-                  agentKey={agentKey}
-                  agent={agent}
-                  isSelected={isSelected}
-                  shouldReduceMotion={!!shouldReduceMotion}
-                  onSelect={handleSelectDesk}
-                />
-              );
-            })}
-          </ul>
+          <PixelOffice
+            agents={filteredAgents}
+            displayLimit={displayLimit}
+            reducedMotion={!!shouldReduceMotion}
+            onSelect={handleSelectDesk}
+          />
           {filteredAgents.length > displayLimit && (
             <div className="flex justify-center mt-6">
               <button
@@ -449,7 +437,7 @@ export const FloorView: React.FC<FloorViewProps> = ({
                 onClick={() => setDisplayLimit((prev) => prev + 48)}
                 className="px-6 py-2.5 rounded-full bg-[#111111] hover:bg-[#1a1a1a] border border-white/10 hover:border-[#C9A86A]/40 text-xs font-code-sm text-white/80 transition-all cursor-pointer"
               >
-                Show More Desks ({displayedAgents.length} of {filteredAgents.length})
+                Show More Desks ({Math.min(displayLimit, filteredAgents.length)} of {filteredAgents.length})
               </button>
             </div>
           )}
