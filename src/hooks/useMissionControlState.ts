@@ -8,8 +8,9 @@ import {
   GraphNode,
   AgentPresence,
 } from '../types';
+import { useSSE, SSEConnectionStatus } from './useSSE';
 
-export type ConnectionStatus = 'connected' | 'connecting' | 'polling' | 'offline';
+export type ConnectionStatus = SSEConnectionStatus;
 
 export interface UseMissionControlStateResult {
   daemon: { active: boolean; detail: string; pid?: number };
@@ -22,6 +23,9 @@ export interface UseMissionControlStateResult {
   logs: LogEntry[];
   graphNodes: GraphNode[];
   agents: AgentPresence[];
+  trustCapability: string;
+  trustMode: string;
+  health: { ok: boolean; status: string; detail?: string } | null;
   apiOnline: boolean | null;
   lastSuccessfulFetch: string;
   connectionStatus: ConnectionStatus;
@@ -46,13 +50,13 @@ export function useMissionControlState(workspace: string): UseMissionControlStat
   const [logs, setLogs] = useState<LogEntry[]>([]);
   const [graphNodes, setGraphNodes] = useState<GraphNode[]>([]);
   const [agents, setAgents] = useState<AgentPresence[]>([]);
+  const [trustCapability, setTrustCapability] = useState<string>('bootstrap');
+  const [trustMode, setTrustMode] = useState<string>('bootstrap');
+  const [health, setHealth] = useState<{ ok: boolean; status: string; detail?: string } | null>(null);
   const [apiOnline, setApiOnline] = useState<boolean | null>(null);
   const [lastSuccessfulFetch, setLastSuccessfulFetch] = useState<string>('');
-  const [connectionStatus, setConnectionStatus] = useState<ConnectionStatus>('connecting');
 
-  const lastSeqRef = useRef<number>(0);
   const refreshTimerRef = useRef<number | null>(null);
-
   const scope = workspace ? `?workspace=${encodeURIComponent(workspace)}` : '?all=1';
 
   // 1. Authoritative snapshot fetch (Consolidated endpoint with graceful fallback)
@@ -64,6 +68,9 @@ export function useMissionControlState(workspace: string): UseMissionControlStat
         setDaemon(data.daemon ?? { active: false, detail: 'unreachable' });
         setWorkspaces(data.workspaces ?? []);
         setVaultPath(data.vault ?? '');
+        setTrustCapability(data.trust_capability || 'bootstrap');
+        setTrustMode(data.trust_mode || 'bootstrap');
+        setHealth(data.health || null);
 
         if (Array.isArray(data.tasks)) setKanbanTasks(data.tasks);
         if (Array.isArray(data.leases)) setFileLeases(data.leases);
@@ -75,7 +82,6 @@ export function useMissionControlState(workspace: string): UseMissionControlStat
 
         setApiOnline(true);
         setLastSuccessfulFetch(new Date().toLocaleTimeString());
-        setConnectionStatus((prev) => (prev === 'offline' ? 'connected' : prev));
         return;
       }
 
@@ -120,10 +126,8 @@ export function useMissionControlState(workspace: string): UseMissionControlStat
 
       setApiOnline(true);
       setLastSuccessfulFetch(new Date().toLocaleTimeString());
-      setConnectionStatus((prev) => (prev === 'offline' ? 'connected' : prev));
     } catch {
       setApiOnline(false);
-      setConnectionStatus('offline');
       setKanbanTasks([]);
       setFileLeases([]);
       setHandoffs([]);
@@ -144,75 +148,25 @@ export function useMissionControlState(workspace: string): UseMissionControlStat
     }, 150);
   }, [fetchSnapshot]);
 
-  // 2. Setup Server-Sent Events (SSE) stream with automatic polling fallback
+  // Initial fetch on mount or scope switch
   useEffect(() => {
-    let cancelled = false;
-    let pollInterval: number | null = null;
-    let eventSource: EventSource | null = null;
-
     fetchSnapshot();
+  }, [fetchSnapshot]);
 
-    const sseUrl = `/api/events/stream${scope}${
-      lastSeqRef.current > 0 ? `&since=${lastSeqRef.current}` : ''
-    }`;
-
-    try {
-      eventSource = new EventSource(sseUrl);
-
-      eventSource.onopen = () => {
-        if (cancelled) return;
-        setConnectionStatus('connected');
-        setApiOnline(true);
-        if (pollInterval !== null) {
-          window.clearInterval(pollInterval);
-          pollInterval = null;
-        }
-      };
-
-      eventSource.addEventListener('connected', (e: MessageEvent) => {
-        try {
-          const data = JSON.parse(e.data);
-          if (data.last_seq) lastSeqRef.current = data.last_seq;
-        } catch {}
-      });
-
-      // Handle live incoming domain events
-      eventSource.onmessage = (e: MessageEvent) => {
-        if (cancelled) return;
-        try {
-          const ev = JSON.parse(e.data);
-          if (ev.sequence) {
-            lastSeqRef.current = Math.max(lastSeqRef.current, ev.sequence);
-          }
-          scheduleRefresh();
-        } catch {}
-      };
-
-      eventSource.onerror = () => {
-        if (cancelled) return;
-        setConnectionStatus('polling');
-        if (pollInterval === null) {
-          pollInterval = window.setInterval(fetchSnapshot, 4000);
-        }
-      };
-    } catch {
-      setConnectionStatus('polling');
-      pollInterval = window.setInterval(fetchSnapshot, 4000);
-    }
-
-    return () => {
-      cancelled = true;
-      if (eventSource) {
-        eventSource.close();
-      }
-      if (pollInterval !== null) {
-        window.clearInterval(pollInterval);
-      }
-      if (refreshTimerRef.current !== null) {
-        window.clearTimeout(refreshTimerRef.current);
-      }
-    };
-  }, [scope, fetchSnapshot, scheduleRefresh]);
+  // 2. Setup Server-Sent Events (SSE) stream via useSSE
+  const sseEndpoint = `/api/events/stream${scope}`;
+  const sse = useSSE({
+    endpoint: sseEndpoint,
+    enabled: true,
+    fallbackPollInterval: 4000,
+    onPollFallback: fetchSnapshot,
+    onEvent: () => {
+      scheduleRefresh();
+    },
+    onConnected: () => {
+      setApiOnline(true);
+    },
+  });
 
   return {
     daemon,
@@ -225,9 +179,12 @@ export function useMissionControlState(workspace: string): UseMissionControlStat
     logs,
     graphNodes,
     agents,
+    trustCapability,
+    trustMode,
+    health,
     apiOnline,
     lastSuccessfulFetch,
-    connectionStatus,
+    connectionStatus: sse.status,
     setKanbanTasks,
     setFileLeases,
     setGraphNodes,
