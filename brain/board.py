@@ -414,7 +414,7 @@ def move(task_id: str, status: str, workspace: str = "", agent: str = "", notes:
     card_agent = resolve_agent(task["fm"].get("agent"))
     finished = finished_sessions(task_id, [slug])
     if status == DONE and not force and not finished:
-        raise BrainError(f"task {task_id} cannot reach [done] without an active or finished session linked to this task")
+        raise ReviewGate(f"task {task_id} cannot reach [done] without an active or finished session linked to this task")
 
     handoffs = [str(s["fm"].get("target_agent") or "") for s in finished]
     worker = resolve_agent(finished[-1]["fm"].get("agent")) if finished else ""

@@ -65,7 +65,7 @@ class TestInv005Events(unittest.TestCase):
         board.move(t1["id"], "review", workspace=self.slug, agent="codex")
         with mock.patch.dict(os.environ, {"BRAIN_BYPASS": "1"}):
             board.move(t1["id"], "done", workspace=self.slug, agent="agy",
-                       tests="tests pass", force=True)
+                       tests="tests pass", force=True, notes="break-glass force move for cascade test")
 
         # Check events for t1 and t2
         all_evs = events.read_events(workspace=self.slug, oldest=True)

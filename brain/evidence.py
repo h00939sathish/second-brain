@@ -424,11 +424,12 @@ def verify_task(task_id: str, workspace: str = "", test_status_claimed: str = ""
         # Enforce fail-closed gate when capability is trusted_witness or strict trust is requested
         trust_mode = latest.get("_trust_mode")
         if (cap == attest.CAPABILITY_TRUSTED_WITNESS or require_installed_trust) and trust_mode != "installed":
+            gate_desc = "strict release gate" if require_installed_trust else "strict/witness release gate"
             events.emit("EVIDENCE_REJECTED", stage="AUTHORIZE", workspace=slug, task_id=task_id,
                         payload={"receipt_id": latest.get("receipt_id"),
-                                 "reason": f"bootstrap trust rejected under strict/witness release gate (mode={trust_mode})"})
+                                 "reason": f"bootstrap trust rejected under {gate_desc} (mode={trust_mode})"})
             return False, (f"receipt {latest['receipt_id']} was signed with bootstrap trust: "
-                           "bootstrap trust cannot close cards under strict/witness release gate; "
+                           f"bootstrap trust cannot close cards under {gate_desc}; "
                            "requires root-installed witness or audited human-approved --force")
 
         suffix = "" if len(usable) == 1 else f"; {len(usable) - 1} older attested receipt(s)"

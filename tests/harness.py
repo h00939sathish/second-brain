@@ -33,6 +33,13 @@ os.environ["BRAIN_DISPATCH_WINDOW"] = "0"
 
 def reset_vault():
     """Wipe and re-initialise the temp vault. Called once per test case."""
+    if (VAULT / ".git").exists():
+        try:
+            import subprocess
+            subprocess.run(["git", "reset", "--hard", "HEAD"], cwd=str(VAULT), capture_output=True, timeout=5)
+            subprocess.run(["git", "clean", "-fdx"], cwd=str(VAULT), capture_output=True, timeout=5)
+        except Exception:
+            pass
     for child in VAULT.iterdir():
         if child.name in (".git",):
             continue

@@ -13,6 +13,19 @@ class TestInv004Claims(unittest.TestCase):
         h.reset_vault()
         self.slug = h.fresh_workspace("inv004")
 
+    def tearDown(self):
+        try:
+            import shutil
+            dep_file = paths.VAULT / "src" / "risk.py"
+            if dep_file.exists():
+                vcs._git(["rm", "-f", "--ignore-unmatch", "src/risk.py"])
+                vcs.commit("clean up test risk dependency", no_verify=True)
+            src_dir = paths.VAULT / "src"
+            if src_dir.exists():
+                shutil.rmtree(src_dir, ignore_errors=True)
+        except Exception:
+            pass
+
     def test_withheld_statuses_include_needs_revalidation(self):
         """INV-004.1: WITHHELD_STATUSES and STATUSES must include needs_revalidation."""
         self.assertIn("needs_revalidation", const.STATUSES)

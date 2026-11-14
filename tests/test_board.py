@@ -90,7 +90,7 @@ class ReviewGateEnforcement(unittest.TestCase):
                        agent="operator")
         with mock.patch.dict(os.environ, {"BRAIN_BYPASS": "1"}):
             board.move(self.card["id"], "done", workspace=self.slug, force=True,
-                       agent="operator")
+                       agent="operator", notes="break glass")
         self.assertEqual(store.read_record("tasks", self.card["id"], self.slug)["fm"]["status"],
                          "done")
 
@@ -155,7 +155,7 @@ class CardOwnership(unittest.TestCase):
         """--force is the human's break-glass on the evidence, not a way to sign the work."""
         card = board.create_task("unreviewed", workspace=self.slug, agent="opencode")
         with mock.patch.dict(os.environ, {"BRAIN_AGENT": "claude", "BRAIN_BYPASS": "1"}):
-            board.move(card["id"], "done", workspace=self.slug, agent="claude", force=True)
+            board.move(card["id"], "done", workspace=self.slug, agent="claude", force=True, notes="break glass")
         self.assertEqual(store.read_record("tasks", card["id"], self.slug)["fm"]["agent"],
                          "opencode")
 
