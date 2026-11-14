@@ -73,11 +73,14 @@ class TestUIComponentsAndAccessibilityBenchmark(unittest.TestCase):
         floor_file = self.components_dir / "FloorView.tsx"
         self.assertTrue(floor_file.exists(), "FloorView.tsx must exist")
         content = floor_file.read_text(encoding="utf-8")
+        desk_tile_file = self.components_dir / "DeskTile.tsx"
+        tile_content = desk_tile_file.read_text(encoding="utf-8") if desk_tile_file.exists() else ""
+        combined_content = content + "\n" + tile_content
 
         # 1. Check whether DeskTile is wrapped in React.memo
-        has_memo = bool(re.search(r"React\.memo\s*\(\s*DeskTile\s*\)", content) or
-                       re.search(r"memo\s*\(\s*DeskTile\s*\)", content) or
-                       re.search(r"const\s+DeskTile\s*=\s*React\.memo", content))
+        has_memo = bool(re.search(r"React\.memo\s*\(\s*DeskTile\s*\)", combined_content) or
+                       re.search(r"memo\s*\(\s*DeskTile\s*\)", combined_content) or
+                       re.search(r"const\s+DeskTile\s*=\s*React\.memo", combined_content))
 
         # 2. Check for inline arrow function in DeskTile onSelect
         has_inline_handler = "onSelect={(el) =>" in content or "onSelect={() =>" in content

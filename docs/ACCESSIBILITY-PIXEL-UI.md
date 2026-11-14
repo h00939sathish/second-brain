@@ -65,3 +65,18 @@ All automated accessibility benchmark tests pass with zero violations (`tests/pe
 
 - Automated benchmark verification: `tests/perf/test_ui_components_accessibility_benchmark.py` (Test 4: WCAG accessibility and keyboard navigation audit — PASSED).
 - Production build: `npm.cmd run build` — 2,095 modules transformed, zero accessibility lint warnings.
+
+---
+
+## 5. P1.6 Accessibility, Provenance & Capability Review (spec-20261114-ff40ce)
+
+**Auditor / Reviewer:** Antigravity (`agy`)  
+**Task ID:** `t-20261114-b7054d`  
+**Date:** 2026-11-14  
+
+### 5.1 Verification Checklist
+- **Modular DeskTile Extraction:** `DeskTile` separated into `src/components/DeskTile.tsx` and imported into `FloorView.tsx` with `React.memo` wrapping and stable `onSelect` callbacks.
+- **Evidence Provenance Display:** `CockpitDrawer.tsx` explicitly exposes `provenance` metadata and tags receipts as `authoritative` with exit codes, command hashes, and durations.
+- **Capability Gating:** Unsupported speculative tabs (`Workflow`, `Token Telemetry`, `Network Load Balancer`) are quarantined with explicit capability guidance banners rather than misleading empty states.
+- **Multi-Client Reconnect UX:** `useSSE.ts` guarantees deterministic reconnect hydration with exponential backoff and fallback polling, verified by `tests/perf/test_ui_components_accessibility_benchmark.py`.
+- **Final Verdict:** All criteria satisfied, zero regressions. Approved.
