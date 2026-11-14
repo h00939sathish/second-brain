@@ -17,7 +17,7 @@ from pathlib import Path
 from unittest import mock
 
 import tests.harness as h
-from brain import agents, board, const, dispatch, store
+from brain import agents, board, const, dispatch, models, store
 
 
 def _tmp():
@@ -263,6 +263,91 @@ class StallKillsWholeTree(unittest.TestCase):
             time.sleep(0.2)
         self.assertFalse(_process_alive(pid),
                          f"grandchild {pid} survived the stall termination")
+
+
+class AdapterVerificationP22(unittest.TestCase):
+    """P2.2 Agent adapter and dispatch verification (spec-20261114-ff40ce).
+    
+    Verifies agy --prompt, opencode, Codex, and Claude adapters have focused
+    tests and clean seat attribution.
+    """
+
+    def setUp(self):
+        h.reset_vault()
+        self.slug = h.fresh_workspace("p22-adapters")
+        self.patchers = [mock.patch.object(agents, "find_cli", return_value=str(sys.executable))]
+        for p in self.patchers:
+            p.start()
+            self.addCleanup(p.stop)
+
+    def test_agy_adapter_cli_argv_and_prompt_flag(self):
+        argv = dispatch.cli_argv("agy", prompt="review task 123")
+        self.assertIsNotNone(argv)
+        self.assertIn("--prompt", argv)
+        self.assertEqual(argv[argv.index("--prompt") + 1], "review task 123")
+
+        argv_no_prompt = dispatch.cli_argv("agy")
+        self.assertIsNotNone(argv_no_prompt)
+        self.assertNotIn("--prompt", argv_no_prompt)
+
+    def test_opencode_adapter_cli_argv(self):
+        argv = dispatch.cli_argv("opencode")
+        self.assertIsNotNone(argv)
+        self.assertIn("run", argv)
+        self.assertIn("--standalone", argv)
+        self.assertIn("--auto", argv)
+        self.assertIn("-m", argv)
+
+    def test_codex_adapter_cli_argv(self):
+        argv = dispatch.cli_argv("codex")
+        self.assertIsNotNone(argv)
+        self.assertIn("exec", argv)
+        self.assertIn("-", argv)
+
+    def test_claude_adapter_cli_argv(self):
+        argv = dispatch.cli_argv("claude")
+        self.assertIsNotNone(argv)
+        self.assertIn("-p", argv)
+
+    def test_clean_seat_attribution_for_all_four_adapters(self):
+        for seat in ("agy", "opencode", "codex", "claude"):
+            card = board.create_task(
+                title=f"Test task for {seat}",
+                workspace=self.slug,
+                agent=seat,
+                files="work.py",
+            )
+            marker = _tmp() / f"seat-{seat}.out"
+            capture = (
+                "import os,sys\n"
+                "p=sys.argv[1]\n"
+                "open(p,'w',encoding='utf-8').write(os.environ.get('BRAIN_AGENT',''))"
+            )
+            argv = [sys.executable, "-c", capture, str(marker)]
+            with mock.patch.object(dispatch, "cli_argv", return_value=argv), \
+                 mock.patch.dict("os.environ", {}, clear=False):
+                os.environ.pop("BRAIN_AGENT", None)
+                result = dispatch.dispatch(card["id"], workspace=self.slug, wait=True)
+
+            self.assertTrue(result["ok"], f"dispatch failed for {seat}: {result}")
+            self.assertEqual(result["agent"], seat)
+            child_agent = Path(marker).read_text(encoding="utf-8")
+            self.assertEqual(child_agent, seat, f"child environment BRAIN_AGENT was {child_agent!r}, expected {seat}")
+
+            run = dispatch.read_run_record(self.slug, card["id"])
+            self.assertIsNotNone(run)
+            self.assertEqual(run["agent"], seat)
+            self.assertEqual(run["returncode"], 0)
+
+    def test_executor_adapter_for_all_four_adapters(self):
+        for seat in ("agy", "opencode", "codex", "claude"):
+            adapter = models.get_executor_adapter("cli", workspace=self.slug, agent=seat)
+            info = adapter.describe()
+            self.assertEqual(info["name"], "local_process")
+            self.assertEqual(info["agent"], seat)
+            self.assertTrue(info["cli_installed"])
+            self.assertIn("run", info["commands"])
+            self.assertIn("capabilities", info["commands"])
 
 
 if __name__ == "__main__":
