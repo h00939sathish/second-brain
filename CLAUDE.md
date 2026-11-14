@@ -1,48 +1,24 @@
 # CLAUDE.md
 
-Claude Code: read **`AGENTS.md`** in this directory first — it is the tool-agnostic
-protocol, and it is also served at `http://127.0.0.1:8000/agent/bootstrap` and printed
-by `brain bootstrap`.
+Claude Code must read the repository-wide `AGENTS.md` first. It is the tool-agnostic contract for every agent. Then load the applicable `.context/` manifests and the active Second Brain task card.
 
-## Non-negotiables
+## Claude-specific requirements
 
-1. `brain start --agent claude` before your first write. Add `--files a.py,b.py` for
-   anything you will modify: those become refusals for any other agent.
-2. Do not edit vault markdown by hand. Use `brain` so the record is validated,
-   indexed and committed correctly.
-3. `brain end <session-id> --summary ... --test-status ...` before you finish. A card
-   cannot reach `done` without that evidence.
-4. Durable fact → `brain claim "<text>" --source <path>`. Verified it → `brain review <id>`.
+1. Open a Second Brain session before the first write:
+   `brain start --agent claude --task "<task>" --files "path/a,path/b"`
+2. Do not edit another agent’s leased files. Do not impersonate another seat.
+3. Use the builder/verifier workflow in `.context/BUILDER-VERIFIER-RUBRIC.md`.
+4. Record durable facts with `brain claim "<text>" --source <path-or-receipt>`.
+5. End the session with exact validation results and an explicit handoff:
+   `brain end <session-id> --summary "..." --test-status "..."`
 
-A `PreToolUse` hook (installed by `brain setup`) runs `brain guard --stdin-json` before
-every edit. It reads the file path out of the hook payload and refuses when you have no
-session of your own, or when the file you are about to touch is leased by another live
-agent. `BRAIN_BYPASS=1` is the documented break-glass path.
+## Repository checks
 
-The same `brain setup` writes a `SKILL.md` into `~/.agents/skills/second-brain/` (and
-into each bound project's `.agents/skills/`), so Claude Code discovers the brain on its
-own with no configuration.
-
-## Where things live
-
-```bash
-brain whoami        # your agent, role, workspace, session
-brain brief         # your workspace context: leases, board, notes, top claims
-brain recall "..."  # knowledge from other agents (BM25, scoped)
-brain repair --help # recovery tools
+```text
+python -m unittest discover -s tests -t .
+npm run lint
+npm run build
+python engine.py doctor
 ```
 
-Vault: `/mnt/shared/projects/second-brain`. Layout and design notes: `README.md`.
-Python API: the `brain/` package, one module per concern — `knowledge.py` (claims),
-`board.py` (tasks/specs), `coordination.py` (sessions/leases), `agents.py` (setup).
-
-## Working on the brain itself
-
-```bash
-python3 -m unittest discover -s tests -t .   # must stay green
-npm run lint && npm run build                 # dashboard
-python3 engine.py doctor                      # end-to-end self check
-```
-
-The test suite runs against a throwaway vault in `/tmp`; it never touches this one.
-If you add a behaviour to a rule, add the test that proves it is enforced.
+Run only the checks relevant to the task, but always report the exact command and result. If a required tool or service is unavailable, mark the task `blocked` or `coordination-only`; do not silently substitute weaker evidence.
