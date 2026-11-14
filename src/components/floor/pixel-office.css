@@ -1,0 +1,126 @@
+/* Pixel Office Animated Sprite & Tilemap Styles */
+
+.pixel-office-container {
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+  position: relative;
+  background-color: #0c0c0e;
+  border-radius: 1.5rem;
+  border: 1px solid rgba(255, 255, 255, 0.1);
+  overflow: hidden;
+}
+
+.pixel-tilemap {
+  background-image: url('../../assets/office/tilemap.png');
+  background-repeat: repeat;
+  background-size: 256px 256px;
+  position: relative;
+  min-height: 520px;
+  width: 100%;
+}
+
+.pixel-sprite {
+  width: 32px;
+  height: 32px;
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+  display: inline-block;
+  background-repeat: no-repeat;
+}
+
+/* Keyframes using steps(3) across 96px total width */
+@keyframes pixel-anim-typing-kf {
+  from {
+    background-position: 0px 0px;
+  }
+  to {
+    background-position: -96px 0px;
+  }
+}
+
+@keyframes pixel-anim-reading-kf {
+  from {
+    background-position: 0px 0px;
+  }
+  to {
+    background-position: -96px 0px;
+  }
+}
+
+@keyframes pixel-anim-waiting-kf {
+  from {
+    background-position: 0px 0px;
+  }
+  to {
+    background-position: -96px 0px;
+  }
+}
+
+@keyframes pixel-anim-idle-kf {
+  from {
+    background-position: 0px 0px;
+  }
+  to {
+    background-position: -96px 0px;
+  }
+}
+
+.pixel-anim-typing {
+  background-image: url('../../assets/office/typing.png');
+  animation: pixel-anim-typing-kf 0.6s steps(3) infinite;
+}
+
+.pixel-anim-reading {
+  background-image: url('../../assets/office/reading.png');
+  animation: pixel-anim-reading-kf 1.2s steps(3) infinite;
+}
+
+.pixel-anim-waiting {
+  background-image: url('../../assets/office/waiting.png');
+  animation: pixel-anim-waiting-kf 1.5s steps(3) infinite;
+}
+
+.pixel-anim-idle {
+  background-image: url('../../assets/office/idle.png');
+  animation: pixel-anim-idle-kf 2.0s steps(3) infinite;
+}
+
+.pixel-static {
+  background-image: url('../../assets/office/stale.png');
+  background-position: 0px 0px;
+  animation: none !important;
+}
+
+/* Character Button & Focus Ring */
+.pixel-agent-btn {
+  position: absolute;
+  cursor: pointer;
+  outline: none;
+  transition: transform 0.2s ease, opacity 0.2s ease;
+  user-select: none;
+}
+
+.pixel-agent-btn:focus-visible {
+  ring: 2px solid #c9a86a;
+  outline: 2px solid #c9a86a;
+  outline-offset: 4px;
+}
+
+.pixel-agent-btn:hover {
+  transform: translateY(-2px);
+  z-index: 20;
+}
+
+/* Reduced Motion Overrides */
+@media (prefers-reduced-motion: reduce) {
+  .pixel-anim-typing,
+  .pixel-anim-reading,
+  .pixel-anim-waiting,
+  .pixel-anim-idle {
+    animation: none !important;
+  }
+
+  .pixel-agent-btn {
+    transition: none !important;
+  }
+}
