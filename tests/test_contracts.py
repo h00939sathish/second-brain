@@ -31,11 +31,31 @@ class TestCanonicalContracts(unittest.TestCase):
         self.assertIn("tampered", events.EVIDENCE_STATES)
         self.assertIn("installed", events.ATTESTATION_STATES)
         self.assertIn("unavailable", events.ATTESTATION_STATES)
+        self.assertIn("trusted_witness", events.TRUST_CAPABILITY_STATES)
+        self.assertIn("coordination_only", events.TRUST_CAPABILITY_STATES)
+        self.assertIn("running", events.AGENT_PRESENCE_STATES)
+        self.assertIn("stale", events.AGENT_PRESENCE_STATES)
         self.assertIn("peer_reviewed", events.REVIEW_STATES)
         self.assertIn("healthy", events.HEALTH_STATES)
         self.assertIn("degraded", events.HEALTH_STATES)
         self.assertIn("unauthorized", events.ERROR_STATES)
         self.assertIn("gate_refused", events.ERROR_STATES)
+
+    def test_validate_state_across_vocabularies(self):
+        """Verify validate_state accepts valid values and rejects illegal ones."""
+        for vocab_name, valid_values in events.VOCABULARIES.items():
+            for v in valid_values:
+                ok, reason = events.validate_state(vocab_name, v)
+                self.assertTrue(ok, f"Expected {v} in {vocab_name} to be valid: {reason}")
+            # Invalid value check
+            ok, reason = events.validate_state(vocab_name, "fictional_state_xyz")
+            self.assertFalse(ok)
+            self.assertIn("invalid", reason.lower())
+
+        # Unknown vocabulary check
+        ok, reason = events.validate_state("unknown_vocab_abc", "active")
+        self.assertFalse(ok)
+        self.assertIn("unknown vocabulary", reason.lower())
 
     def test_valid_task_transitions(self):
         """Test valid state transitions according to canonical task state machine."""

@@ -309,6 +309,14 @@ ATTESTATION_STATES = (
     "none", "bootstrap", "installed", "unavailable"
 )
 
+TRUST_CAPABILITY_STATES = (
+    "trusted_witness", "bootstrap", "unavailable", "coordination_only"
+)
+
+AGENT_PRESENCE_STATES = (
+    "running", "blocked", "review", "idle", "stale"
+)
+
 REVIEW_STATES = (
     "unreviewed", "pending_evidence", "peer_reviewed", "approved", "rejected"
 )
@@ -379,6 +387,36 @@ def evaluate_dag_node_state(task_id: str, depends_on: list, task_status_lookup: 
             return "unmet_prerequisites"
 
     return "ready"
+
+
+VOCABULARIES = {
+    "task": TASK_STATES,
+    "dag_node": DAG_NODE_STATES,
+    "session": WORKER_SESSION_STATES,
+    "lease": LEASE_STATES,
+    "claim": CLAIM_STATES,
+    "evidence": EVIDENCE_STATES,
+    "attestation": ATTESTATION_STATES,
+    "trust_capability": TRUST_CAPABILITY_STATES,
+    "agent_presence": AGENT_PRESENCE_STATES,
+    "review": REVIEW_STATES,
+    "health": HEALTH_STATES,
+    "error": ERROR_STATES,
+}
+
+
+def validate_state(vocabulary: str, value: str) -> tuple:
+    """Validate a state value against a canonical vocabulary.
+
+    Returns (is_valid: bool, reason: str).
+    """
+    vocab = VOCABULARIES.get(vocabulary)
+    if vocab is None:
+        return False, f"unknown vocabulary: {vocabulary!r}; available: {sorted(VOCABULARIES.keys())}"
+    v = (value or "").strip().lower()
+    if v in vocab:
+        return True, "valid"
+    return False, f"invalid {vocabulary} state: {v!r}; must be one of {vocab}"
 
 
 def check_legacy_field(field_name: str) -> tuple:

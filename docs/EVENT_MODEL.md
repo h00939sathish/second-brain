@@ -208,4 +208,31 @@ Self-contained, portable JSON bundle enabling zero-hosted workspace replication 
 ```
 Import round-trips cleanly into any local workspace without requiring cloud services or data loss.
 
+---
+
+## 7. Canonical State Vocabularies & Transition Machine (P0.3)
+
+All system events, projections, and API endpoints adhere strictly to the versioned canonical state vocabularies:
+
+| Vocabulary | Canonical Values |
+|---|---|
+| `task` | `backlog`, `blocked`, `planning`, `coordinating`, `ready`, `running`, `review`, `done` |
+| `dag_node` | `unmet_prerequisites`, `ready`, `in_progress`, `satisfied`, `failed` |
+| `session` | `active`, `ended`, `stale`, `interrupted` |
+| `lease` | `granted`, `contested`, `released`, `expired`, `denied` |
+| `claim` | `provisional`, `established`, `canonical`, `needs_revalidation`, `superseded`, `disputed`, `expired` |
+| `evidence` | `unattested`, `bootstrap_verified`, `witness_verified`, `forged`, `tampered`, `rejected` |
+| `attestation` | `none`, `bootstrap`, `installed`, `unavailable` |
+| `trust_capability` | `trusted_witness`, `bootstrap`, `unavailable`, `coordination_only` |
+| `agent_presence` | `running`, `blocked`, `review`, `idle`, `stale` |
+| `review` | `unreviewed`, `pending_evidence`, `peer_reviewed`, `approved`, `rejected` |
+| `health` | `healthy`, `degraded`, `failing`, `offline`, `unauthorized`, `unavailable` |
+| `error` | `unauthorized`, `unavailable`, `conflict`, `stale_lease`, `gate_refused`, `timeout` |
+
+### Invariant Rules:
+1. **No Speculative States:** Unknown or legacy states are rejected at ingest; speculative telemetry is deprecated.
+2. **Terminal Done:** `done` is terminal; completed tasks cannot jump back to `running` or `review` without an explicit re-open workflow.
+3. **DAG Consistency:** Tasks with unmet antecedent edges evaluate deterministically to `unmet_prerequisites` or `blocked`.
+
+
 
