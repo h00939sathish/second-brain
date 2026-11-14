@@ -111,7 +111,7 @@ class TestWitnessService(unittest.TestCase):
             self.assertIn("privileged witness", str(ctx.exception))
 
     def test_witness_cli_status(self):
-        """'brain witness status' reports mode, key fingerprint, pipe reachability, service state."""
+        """'brain witness status' reports mode, key fingerprint, pipe reachability, service state, capability, auto_completion."""
         out = cli.Out(as_json=True)
         args = mock.Mock()
         args.action = "status"
@@ -124,6 +124,46 @@ class TestWitnessService(unittest.TestCase):
         self.assertIn("key_fingerprint", data)
         self.assertIn("pipe_reachability", data)
         self.assertIn("service_state", data)
+        self.assertIn("capability", data)
+        self.assertIn("auto_completion", data)
+
+    def test_witness_cli_status_text_formatting(self):
+        """'brain witness status' human-readable text contains capability and auto-completion labels."""
+        out = cli.Out(as_json=False)
+        args = mock.Mock()
+        args.action = "status"
+        sink = io.StringIO()
+        with mock.patch("sys.stdout", sink):
+            code = witness.cmd_witness(args, out, {})
+        self.assertEqual(0, code)
+        text = sink.getvalue()
+        self.assertIn("capability:", text)
+        self.assertIn("auto-completion:", text)
+
+    def test_is_auto_completion_allowed_strict_gate_disabled_on_windows(self):
+        """P0.2: On Windows under strict trust, unreachable pipe disables auto-completion."""
+        with mock.patch("brain.witness.pipe_is_reachable", return_value=False), \
+             mock.patch.dict(os.environ, {"BRAIN_STRICT_TRUST": "1"}):
+            allowed, reason = witness.is_auto_completion_allowed()
+            self.assertFalse(allowed)
+            self.assertIn("strict release gate", reason)
+            self.assertIn("unreachable", reason)
+
+    def test_is_auto_completion_allowed_trusted_witness_enabled_on_windows(self):
+        """P0.2: On Windows, when witness pipe is reachable and trust anchor is installed, auto-completion is enabled."""
+        with mock.patch("brain.witness.pipe_is_reachable", return_value=True), \
+             mock.patch("brain.attest.installed", return_value=True), \
+             mock.patch("brain.attest.capability", return_value=attest.CAPABILITY_TRUSTED_WITNESS):
+            allowed, reason = witness.is_auto_completion_allowed()
+            self.assertTrue(allowed)
+            self.assertIn("trusted witness verified", reason)
+
+    def test_is_auto_completion_allowed_coordination_only(self):
+        """P0.2: When in coordination-only mode, auto-completion is strictly disabled."""
+        with mock.patch("brain.attest.capability", return_value=attest.CAPABILITY_COORDINATION_ONLY):
+            allowed, reason = witness.is_auto_completion_allowed()
+            self.assertFalse(allowed)
+            self.assertIn("coordination-only mode active", reason)
 
     def test_witness_cli_install_refuses_when_not_elevated(self):
         """'brain witness install' requires elevation; says so and prints elevated PS command."""

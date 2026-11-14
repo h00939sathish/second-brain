@@ -77,6 +77,33 @@ def transact(request: dict, pipe_name: str = PIPE_NAME, timeout: float = 60.0) -
         raise RuntimeError(f"witness service unreachable at {pipe_name}: {exc}") from exc
 
 
+def is_auto_completion_allowed() -> tuple:
+    """Evaluate whether evidence-based task auto-completion is allowed on this host (P0.2).
+
+    Returns (allowed: bool, reason: str).
+    """
+    cap = attest.capability()
+    if cap == attest.CAPABILITY_COORDINATION_ONLY:
+        return False, "coordination-only mode active: evidence-based auto-completion disabled"
+    if cap == attest.CAPABILITY_UNAVAILABLE:
+        return False, "trust capability unavailable: evidence-based auto-completion disabled"
+    strict = (os.environ.get("BRAIN_STRICT_TRUST") == "1")
+    if os.name == "nt":
+        pipe_reach = pipe_is_reachable()
+        if not pipe_reach:
+            if strict:
+                return False, "strict release gate: Windows witness named pipe unreachable"
+            return True, "bootstrap mode: witness unreachable, advisory execution evidence accepted"
+        if not attest.installed():
+            if strict:
+                return False, "strict release gate: root trust anchor is not installed"
+            return True, "bootstrap mode with witness pipe reachable"
+        return True, "trusted witness verified on Windows"
+    if strict and not attest.installed():
+        return False, "strict release gate: POSIX witness trust root not installed"
+    return True, "witness or bootstrap execution allowed"
+
+
 def last_sealed_receipt(workspace: str = "") -> dict | None:
     """Find the most recent sealed receipt across workspaces."""
     vault = paths.VAULT
@@ -134,17 +161,28 @@ def cmd_witness(args, out, cfg) -> int:
 
     if action == "status":
         mode = attest.mode()
+        cap = attest.capability()
         fpr = attest.fingerprint() or "(none)"
         pipe_reach = pipe_is_reachable()
         svc_state = service.service_state()
         last_rcpt = last_sealed_receipt()
+        allowed, auto_reason = is_auto_completion_allowed()
+
+        if pipe_reach and attest.installed():
+            auto_status_label = "enabled (trusted witness active)"
+        elif cap == attest.CAPABILITY_BOOTSTRAP and os.environ.get("BRAIN_STRICT_TRUST") != "1":
+            auto_status_label = "advisory (bootstrap trust; disabled under strict release gate)"
+        else:
+            auto_status_label = f"disabled ({auto_reason})"
 
         status_data = {
             "mode": mode,
+            "capability": cap,
             "key_fingerprint": fpr,
             "pipe_reachability": "reachable" if pipe_reach else "unreachable",
             "pipe_path": PIPE_NAME,
             "service_state": svc_state,
+            "auto_completion": auto_status_label,
             "last_sealed_receipt": last_rcpt,
         }
 
@@ -155,9 +193,11 @@ def cmd_witness(args, out, cfg) -> int:
         text_lines = [
             "== WITNESS STATUS ==",
             f"  trust mode:         {mode}",
+            f"  capability:         {cap}",
             f"  key fingerprint:    {fpr}",
             f"  pipe reachability:  {'yes (' + PIPE_NAME + ')' if pipe_reach else 'unreachable'}",
             f"  service state:      {svc_state}",
+            f"  auto-completion:    {auto_status_label}",
             f"  last receipt:       {rcpt_str}",
         ]
         return out.payload(status_data, "\n".join(text_lines))
