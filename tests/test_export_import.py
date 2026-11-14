@@ -32,7 +32,7 @@ class TestWorkspaceCockpitAndExportImport(unittest.TestCase):
 
     def setUp(self):
         h.reset_vault()
-        self.slug = h.fresh_workspace("ws_cockpit")
+        self.slug = h.fresh_workspace("ws-cockpit")
         trust = h.VAULT / ".trust"
         trust.mkdir(parents=True, exist_ok=True)
         (trust / "http-token").write_text("test-token\n", encoding="utf-8")
@@ -137,6 +137,30 @@ class TestWorkspaceCockpitAndExportImport(unittest.TestCase):
         self.assertEqual(1, len(imported_claims))
         self.assertEqual("Cockpit plumbing is verified locally", imported_claims[0]["fm"]["claim"])
         self.assertEqual(target_ws, imported_claims[0]["fm"]["workspace"])
+
+    def test_cli_export_and_import(self):
+        target_ws = h.fresh_workspace("ws-cli-imp")
+        import tempfile
+        from pathlib import Path
+        with tempfile.TemporaryDirectory() as td:
+            bundle_file = str(Path(td) / "bundle.json")
+            # Test CLI export
+            code, out, err = h.run("export", "-w", self.slug, "--output", bundle_file)
+            self.assertEqual(0, code)
+            self.assertTrue(Path(bundle_file).is_file())
+            content = json.loads(Path(bundle_file).read_text(encoding="utf-8"))
+            self.assertEqual("1.0", content["metadata"]["version"])
+            self.assertGreaterEqual(len(content["records"].get("tasks", [])), 1)
+
+            # Test CLI import
+            code_imp, out_imp, err_imp = h.run("import", "-w", target_ws, bundle_file)
+            self.assertEqual(0, code_imp)
+            self.assertIn(target_ws, out_imp)
+
+            # Check target records
+            tasks = store.all_records("tasks", [target_ws])
+            self.assertEqual(1, len(tasks))
+            self.assertEqual("Cockpit Task", tasks[0]["fm"]["title"])
 
 
 if __name__ == "__main__":

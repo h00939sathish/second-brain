@@ -1932,6 +1932,28 @@ def cmd_reindex(args, out, cfg):
     return out.payload({"indexed": count}, f"reindexed {count} document(s)")
 
 
+def cmd_export(args, out, cfg):
+    slug = _slug(args)
+    bundle = store.export_bundle(slug)
+    if getattr(args, "output", ""):
+        out_path = Path(args.output).resolve()
+        out_path.write_text(json.dumps(bundle, indent=2, ensure_ascii=False), encoding="utf-8")
+        return out.payload(bundle, f"exported {slug} bundle to {out_path}")
+    return out.payload(bundle, json.dumps(bundle, indent=2))
+
+
+def cmd_import(args, out, cfg):
+    target_ws = _slug(args)
+    file_path = Path(args.file).resolve()
+    if not file_path.is_file():
+        raise NotFound(f"bundle file not found: {file_path}")
+    bundle = json.loads(file_path.read_text(encoding="utf-8"))
+    result = store.import_bundle(bundle, target_ws)
+    counts = result.get("imported_counts", {})
+    summary = f"imported bundle into {target_ws}: {', '.join(f'{k}={v}' for k, v in counts.items())}"
+    return out.payload(result, summary)
+
+
 # ---- argument parsing ----------------------------------------------------
 
 
@@ -1969,6 +1991,11 @@ def build_parser() -> argparse.ArgumentParser:
     add("doctor", "diagnose this installation end to end")
     add("reindex", "force a full search index rebuild").add_argument("--verbose",
                                                                     action="store_true")
+    exp = add("export", "export workspace bundle (tasks, claims, events, evidence)")
+    exp.add_argument("--output", "-o", default="", help="destination file path")
+
+    imp = add("import", "import workspace bundle")
+    imp.add_argument("file", help="bundle JSON file to import")
     add("brief", "print the L0 brief for this workspace (this is your context)").add_argument(
         "--write", action="store_true", help="also regenerate the cached files")
     add("whoami", "what the brain thinks you are and where you are").add_argument(
@@ -2347,7 +2374,7 @@ def build_parser() -> argparse.ArgumentParser:
 HANDLERS = {
     "init": cmd_init, "migrate": cmd_migrate, "status": cmd_status, "doctor": cmd_doctor,
     "lock": cmd_lock,
-    "reindex": cmd_reindex, "brief": cmd_brief, "whoami": cmd_whoami,
+    "reindex": cmd_reindex, "export": cmd_export, "import": cmd_import, "brief": cmd_brief, "whoami": cmd_whoami,
     "claim": cmd_claim, "review": cmd_review, "revalidate": cmd_revalidate, "elevate": cmd_elevate,
     "supersede": cmd_supersede,
     "dispute": cmd_dispute, "promote": cmd_promote, "recall": cmd_recall,

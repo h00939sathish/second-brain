@@ -95,9 +95,9 @@ def fresh_workspace(prefix="test"):
     slug = f"{prefix}-{uuid.uuid4().hex[:6]}"
     path = _TMP / "projects" / slug
     path.mkdir(parents=True, exist_ok=True)
-    ws_mod.register(slug, path=str(path), description="test workspace")
-    ws_mod.ensure_workspace_dirs(slug)
-    return slug
+    canonical = ws_mod.register(slug, path=str(path), description="test workspace")
+    ws_mod.ensure_workspace_dirs(canonical)
+    return canonical
 
 
 def cwd_workspace(tmpdir: Path, slug: str):
