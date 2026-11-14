@@ -31,7 +31,7 @@ DEFAULT_VAULT = str(Path(__file__).resolve().parent.parent)
 VAULT = os.environ.get("SECOND_BRAIN_VAULT", DEFAULT_VAULT)
 sys.path.insert(0, VAULT)
 
-from brain import cli, store  # noqa: E402
+from brain import app, cli, store  # noqa: E402
 from brain.errors import BrainError, LeaseConflict, NotFound, ReviewGate  # noqa: E402
 from brain.paths import lock  # noqa: E402
 
@@ -86,7 +86,8 @@ def _run(handler, **kwargs):
             with redirect_stdout(stdout), redirect_stderr(stderr):
                 code = handler(args, out, cfg)
         else:
-            with lock(), redirect_stdout(stdout), redirect_stderr(stderr):
+            with app.mutation_context(command=f"MCP {handler.__name__}", workspace=merged.get("workspace", "")), \
+                 redirect_stdout(stdout), redirect_stderr(stderr):
                 code = handler(args, out, cfg)
         text = "\n".join(p for p in (stdout.getvalue().strip(),
                                      stderr.getvalue().strip()) if p)

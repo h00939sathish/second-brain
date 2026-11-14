@@ -228,29 +228,18 @@ class Handler(SimpleHTTPRequestHandler):
         if origin and self._session_ok():
             return True
         supplied = self.headers.get("Authorization", "")
-        prefix = "Bearer "
         message = ("browser session or bearer token required" if origin
                    else "bearer token required")
-        if not supplied.startswith(prefix) or not hmac.compare_digest(
-                supplied[len(prefix):], ensure_token()):
+        from . import app
+        if not app.verify_token(supplied, ensure_token()):
             self._error(BrainError(message), status=401)
             return False
         return True
 
     def _token_actor(self, body=None):
-        """A body can name a target agent; the token's serving seat is the actor.
-
-        Amendment 1 (msg-20261112080539Z-qoder): while trust is bootstrap, an
-        explicit agent named in the request body wins over the serving seat —
-        parity with the CLI's BRAIN_AGENT assertion, so a proxy write lands as
-        the caller, not the token's seat. An unresolvable name falls back to
-        the serving seat rather than inventing an identity.
-        """
-        seat = board.resolve_agent(os.environ.get("BRAIN_AGENT", "")) or "operator"
-        explicit = board.resolve_agent(str((body or {}).get("agent") or ""))
-        if explicit and explicit != "unknown":
-            return f"agent:{explicit}", explicit
-        return f"seat:{seat}", seat
+        """A body can name a target agent; the token's serving seat is the actor. Delegated to app.resolve_actor."""
+        from . import app
+        return app.resolve_actor(body=body)
 
     def _send(self, payload, status=200, content_type="application/json; charset=utf-8"):
         if isinstance(payload, (dict, list)):
@@ -305,8 +294,9 @@ class Handler(SimpleHTTPRequestHandler):
                              "every workspace")
 
     def _mutation_lock(self, method, path, workspace=""):
-        return lock(timeout=HTTP_LOCK_TIMEOUT, command=f"HTTP {method} {path}",
-                    workspace=workspace)
+        from . import app
+        return app.mutation_context(command=f"HTTP {method} {path}", workspace=workspace,
+                                    timeout=HTTP_LOCK_TIMEOUT)
 
     # ---- GET ----
 
