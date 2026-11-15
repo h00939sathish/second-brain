@@ -46,3 +46,22 @@ class OpenRoomLiveParticipants(unittest.TestCase):
             ctx = deliberation.open_room(task["id"], workspace=self.slug,
                                          participants=["codex", "claude"])
         self.assertEqual(ctx["required_participants"], ["claude", "codex"])
+
+
+class ElectRoles(unittest.TestCase):
+    def test_first_claim_wins_and_busy_skipped(self):
+        seats = [_seat("opencode"), _seat("agy", "reviewer"),
+                 _seat("codex", "planner", busy=True)]
+        with mock.patch.object(debate_loop, "self_select",
+                               side_effect=["builder", "reviewer"]) as sel:
+            elected = debate_loop.elect_roles(seats, "q")
+        self.assertEqual(elected, {"opencode": "builder", "agy": "reviewer"})
+        self.assertEqual(sel.call_count, 2)  # the busy seat is never asked
+
+    def test_stops_when_all_roles_claimed(self):
+        seats = [_seat(f"a{i}") for i in range(7)]
+        with mock.patch.object(debate_loop, "self_select",
+                               side_effect=list(const.ROLES) + ["builder", "builder"]):
+            elected = debate_loop.elect_roles(seats, "q")
+        self.assertEqual(len(elected), len(const.ROLES))
+        self.assertEqual(set(elected.values()), set(const.ROLES))

@@ -320,6 +320,25 @@ def self_select(seat: Seat, question: str, open_roles: list[str], roster: str,
     return seat.declared_role if seat.declared_role in choices else choices[0]
 
 
+def elect_roles(seats: list[Seat], question: str, roster: str = "") -> dict[str, str]:
+    """First-claim-wins execution-role election across available seats.
+
+    Debate roles are per-round and advisory; these are the final execution
+    assignments the decision record carries.
+    """
+    elected: dict[str, str] = {}
+    for s in seats:
+        if not s.available:
+            continue
+        remaining = [r for r in ROUND_ROLES if r not in elected.values()]
+        if not remaining:
+            break
+        role = self_select(s, question, remaining, roster, sorted(elected.values()))
+        if role:
+            elected[s.agent] = role
+    return elected
+
+
 # ---------------------------------------------------------------------------
 # turn
 # ---------------------------------------------------------------------------
