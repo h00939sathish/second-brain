@@ -30,5 +30,39 @@ class TestCanonicalRoles(unittest.TestCase):
         self.assertNotIn("qa", const.ROLES)
 
 
+class TestSquadMigration(unittest.TestCase):
+    def setUp(self):
+        h.reset_vault()
+        self.slug = h.fresh_workspace("roles-mig")
+
+    def test_legacy_squad_yaml_migrates_to_canonical(self):
+        from brain import squad
+        squad.save_squad({"name": "old", "roles": {
+            "lead": "claude", "builder": "codex", "reviewer": "agy", "qa": "opencode",
+        }}, self.slug)
+        # Force legacy names onto disk to simulate a pre-Phase-1 file; agents
+        # deliberately differ from the defaults so only real migration passes.
+        path = squad.squad_path(self.slug)
+        path.write_text(
+            "name: old\nroles:\n  lead: hermes\n  builder: codex\n"
+            "  reviewer: agy\n  qa: crush\n", encoding="utf-8")
+        loaded = squad.load_squad(self.slug)
+        self.assertEqual("hermes", loaded["roles"]["orchestrator"])
+        self.assertEqual("crush", loaded["roles"]["tester"])
+        self.assertNotIn("lead", loaded["roles"])
+        self.assertNotIn("qa", loaded["roles"])
+
+    def test_route_stage_uses_canonical_roles(self):
+        from brain import squad
+        squad.save_squad({"name": "r", "roles": {
+            "orchestrator": "claude", "planner": "codex", "builder": "opencode",
+            "reviewer": "agy", "tester": "crush",
+        }}, self.slug)
+        self.assertEqual("claude", squad.route_stage("planning", self.slug))
+        self.assertEqual("opencode", squad.route_stage("running", self.slug))
+        self.assertEqual("agy", squad.route_stage("review", self.slug))
+        self.assertEqual("crush", squad.route_stage("done", self.slug))
+
+
 if __name__ == "__main__":
     unittest.main()

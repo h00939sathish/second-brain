@@ -50,6 +50,11 @@ def load_squad(workspace: str = "") -> dict:
         raise BrainError(f"squad.yaml must be a YAML mapping, got {type(data).__name__}")
 
     raw_roles = data.get("roles") or {}
+    # One-time legacy migration on read: pre-Phase-1 files use lead/qa. The
+    # canonical rewrite happens on the next save.
+    _LEGACY = {"lead": "orchestrator", "qa": "tester"}
+    if isinstance(raw_roles, dict):
+        raw_roles = {_LEGACY.get(r, r): a for r, a in raw_roles.items()}
     roles = dict(const.DEFAULT_SQUAD_ROLES)
     if isinstance(raw_roles, dict):
         for r, a in raw_roles.items():
@@ -214,10 +219,11 @@ def decide_roles(workspace: str = "", force: bool = False, actor: str = "squad")
     avail = agent_availability(slug)
 
     role_affinities = {
-        "lead": ["claude", "hermes", "codex", "gemini", "opencode", "agy"],
+        "orchestrator": ["claude", "hermes", "codex", "gemini", "opencode", "agy"],
+        "planner": ["codex", "gemini", "claude", "hermes", "opencode"],
         "builder": ["opencode", "claude", "crush", "freebuff", "codex", "gemini", "agy"],
         "reviewer": ["agy", "gemini", "claude", "opencode", "hermes", "codex"],
-        "qa": ["opencode", "crush", "freebuff", "agy", "claude", "gemini"],
+        "tester": ["opencode", "crush", "freebuff", "agy", "claude", "gemini"],
     }
 
     new_roles = dict(current_roles)
@@ -294,8 +300,8 @@ def decide_roles(workspace: str = "", force: bool = False, actor: str = "squad")
     try:
         coordination.post(
             f"Agents autonomously decided roles based on availability: "
-            f"lead={new_roles['lead']}, builder={new_roles['builder']}, "
-            f"reviewer={new_roles['reviewer']}, qa={new_roles['qa']}",
+            f"orchestrator={new_roles['orchestrator']}, builder={new_roles['builder']}, "
+            f"reviewer={new_roles['reviewer']}, tester={new_roles['tester']}",
             workspace=slug, agent=actor or "squad", topic="squad-sync"
         )
     except Exception:
@@ -323,15 +329,15 @@ def route_stage(status: str, workspace: str = "", auto_balance: bool = True) -> 
     roles = squad["roles"]
 
     if status in ("planning", "backlog", "coordinating"):
-        role_key = "lead"
+        role_key = "orchestrator"
     elif status in ("running", "ready"):
         role_key = "builder"
     elif status in ("review", "blocked"):
         role_key = "reviewer"
     elif status == "done":
-        role_key = "qa"
+        role_key = "tester"
     else:
-        role_key = "lead"
+        role_key = "orchestrator"
 
     designated = roles.get(role_key) or roles.get("builder", "") or "opencode"
 

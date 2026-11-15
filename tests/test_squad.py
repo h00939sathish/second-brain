@@ -16,19 +16,20 @@ class TestSquad(unittest.TestCase):
     def test_default_squad_loadout_when_unconfigured(self):
         sq = squad.load_squad(self.slug)
         self.assertFalse(sq["configured"])
-        self.assertEqual("claude", sq["roles"]["lead"])
+        self.assertEqual("claude", sq["roles"]["orchestrator"])
         self.assertEqual("codex", sq["roles"]["builder"])
         self.assertEqual("agy", sq["roles"]["reviewer"])
-        self.assertEqual("opencode", sq["roles"]["qa"])
+        self.assertEqual("opencode", sq["roles"]["tester"])
+        self.assertEqual("codex", sq["roles"]["planner"])
 
     def test_save_and_load_squad(self):
         data = {
             "name": "titan-core",
             "roles": {
-                "lead": "opencode",
+                "orchestrator": "opencode",
                 "builder": "codex",
                 "reviewer": "agy",
-                "qa": "claude",
+                "tester": "claude",
             },
         }
         res = squad.save_squad(data, self.slug)
@@ -37,8 +38,8 @@ class TestSquad(unittest.TestCase):
         loaded = squad.load_squad(self.slug)
         self.assertTrue(loaded["configured"])
         self.assertEqual("titan-core", loaded["name"])
-        self.assertEqual("opencode", loaded["roles"]["lead"])
-        self.assertEqual("claude", loaded["roles"]["qa"])
+        self.assertEqual("opencode", loaded["roles"]["orchestrator"])
+        self.assertEqual("claude", loaded["roles"]["tester"])
 
     def test_set_role_updates_configuration(self):
         squad.save_squad({"name": "test-team", "roles": {}}, self.slug)
@@ -54,10 +55,10 @@ class TestSquad(unittest.TestCase):
         squad.save_squad({
             "name": "routing-team",
             "roles": {
-                "lead": "claude",
+                "orchestrator": "claude",
                 "builder": "codex",
                 "reviewer": "agy",
-                "qa": "opencode",
+                "tester": "opencode",
             }
         }, self.slug)
 
@@ -72,7 +73,7 @@ class TestSquad(unittest.TestCase):
         # 1. show default
         code, out, err = h.run("squad", "-w", self.slug, expect=0)
         self.assertIn("default (unconfigured)", out)
-        self.assertIn("lead", out)
+        self.assertIn("orchestrator", out)
         self.assertIn("claude", out)
 
         # 2. init
@@ -109,7 +110,7 @@ class TestSquad(unittest.TestCase):
         from brain import coordination
         squad.save_squad({
             "name": "test-team",
-            "roles": {"lead": "claude", "builder": "opencode", "reviewer": "agy", "qa": "crush"}
+            "roles": {"orchestrator": "claude", "builder": "opencode", "reviewer": "agy", "tester": "crush"}
         }, self.slug)
         # opencode is busy
         coordination.start(agent="opencode", workspace=self.slug, task="Auditing core")
@@ -128,7 +129,7 @@ class TestSquad(unittest.TestCase):
         from brain import coordination
         squad.save_squad({
             "name": "busy-team",
-            "roles": {"lead": "codex", "builder": "opencode", "reviewer": "agy", "qa": "claude"}
+            "roles": {"orchestrator": "codex", "builder": "opencode", "reviewer": "agy", "tester": "claude"}
         }, self.slug)
         # Initially opencode is idle
         self.assertEqual("opencode", squad.route_stage("ready", self.slug))
