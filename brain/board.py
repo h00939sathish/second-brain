@@ -645,8 +645,6 @@ def role_of(name, workspace: str = "") -> str:
             roles = sq.get("roles", {})
             for role_name, agent_name in roles.items():
                 if resolve_agent(agent_name) == canonical:
-                    if role_name == "lead":
-                        return "planner"
                     return role_name
     except Exception:
         pass

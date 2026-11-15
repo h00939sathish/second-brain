@@ -64,5 +64,25 @@ class TestSquadMigration(unittest.TestCase):
         self.assertEqual("crush", squad.route_stage("done", self.slug))
 
 
+class TestRoleOf(unittest.TestCase):
+    def setUp(self):
+        h.reset_vault()
+        self.slug = h.fresh_workspace("roles-of")
+
+    def test_role_of_returns_canonical_from_squad(self):
+        from brain import board, squad
+        squad.save_squad({"name": "x", "roles": {
+            "orchestrator": "claude", "planner": "codex", "builder": "opencode",
+            "reviewer": "agy", "tester": "crush",
+        }}, self.slug)
+        self.assertEqual("orchestrator", board.role_of("claude", self.slug))
+        self.assertEqual("tester", board.role_of("crush", self.slug))
+
+    def test_role_of_falls_back_to_affinity(self):
+        from brain import board
+        # Unconfigured squad → affinity from AGENT_ROLES.
+        self.assertEqual("builder", board.role_of("opencode", self.slug))
+
+
 if __name__ == "__main__":
     unittest.main()
