@@ -22,9 +22,10 @@ import os
 import pathlib
 import re
 import unittest
+from unittest import mock
 
 import tests.harness as h
-from brain import cli, const, deliberation, events
+from brain import cli, const, debate_loop, deliberation, events
 
 
 def _surface():
@@ -98,6 +99,15 @@ class TestDeliberationRoom(unittest.TestCase):
                               expect=None)
         self.assertEqual(0, code, out + err)
         self.task = re.search(r"(t-\d{8}-[0-9a-f]{6})", out).group(1)
+
+        # Stub seat probes: tests never launch real CLIs. The roster mirrors the
+        # pre-T1 high-risk default so the full-quorum test keeps its semantics.
+        seats = [debate_loop.Seat(agent=a, declared_role="builder", healthy=True)
+                 for a in ("claude", "codex", "opencode", "agy")]
+        for name, value in (("probe_all", seats), ("busy_agents", set())):
+            patcher = mock.patch.object(debate_loop, name, return_value=value)
+            patcher.start()
+            self.addCleanup(patcher.stop)
 
     def tearDown(self):
         if self._seat is None:
