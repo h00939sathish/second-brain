@@ -65,8 +65,23 @@ WORKSPACE_MARKER = ".brain-workspace"
 
 # ---- squads (OpenRig RigSpec pods) ----
 SQUAD_FILE = "squad.yaml"
-SQUAD_ROLES = ("lead", "builder", "reviewer", "qa")
-DEFAULT_SQUAD_ROLES = {"lead": "claude", "builder": "codex", "reviewer": "agy", "qa": "opencode"}
+# ---- canonical roles: one vocabulary for debate, squad, and the gate ----
+ROLES = ("orchestrator", "planner", "builder", "reviewer", "tester")
+ROLE_DUTIES = {
+    "orchestrator": "Chair. Summarise the disagreement, name what is genuinely unresolved, and state what evidence would settle it.",
+    "planner": "Draft the position. Argue what the evidence supports, and what would change your mind.",
+    "builder": "Decide what to actually do with it: build, defer, or delete. Say which file you would touch first.",
+    "reviewer": "Attack it. Name the specific claim that is unsupported, the file:line that breaks it, and the strongest argument against your own prior.",
+    "tester": "Prove it. Write and run the test that would catch the failure, and report the measured result.",
+}
+SQUAD_ROLES = ROLES
+DEFAULT_SQUAD_ROLES = {
+    "orchestrator": "claude",
+    "planner": "codex",
+    "builder": "codex",
+    "reviewer": "agy",
+    "tester": "opencode",
+}
 
 WS_SUBDIRS = ("claims", "specs", "tasks", "sessions", "context", "context/archive", "logs", "events", "receipts", "deliberation", "messages")
 EVENT_SCHEMA_VERSION = 1
@@ -106,7 +121,7 @@ DELIBERATION_MESSAGE_TYPES = (
 DELIBERATION_SEVERITIES = ("low", "medium", "high", "blocking")
 DELIBERATION_PRESENCE_STATES = ("ANALYZING", "PROPOSING", "REVIEWING", "OBJECTING", "IDLE")
 
-# ---- roles: which stage of the pipeline an agent owns ----
+# ---- default role affinity per agent (a starting suggestion, NOT a constraint) ----
 AGENT_ROLES = {
     "codex": "planner",
     "opencode": "builder",
