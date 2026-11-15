@@ -64,22 +64,13 @@ _ARGV: dict[str, list[str]] = {
 
 _STDIN_AGENTS = {"codex", "opencode", "claude", "qoder", "freebuff", "crush"}
 
-#: Roles a round can hand out. A seat may only self-select a role consistent
-#: with its declared role in const.AGENT_ROLES.
-ROUND_ROLES = {
-    "planner": "Draft the position. Argue what the evidence supports, and what would change your mind.",
-    "reviewer": "Attack it. Name the specific claim that is unsupported, the file:line that breaks it, and the strongest argument against your own prior.",
-    "builder": "Decide what to actually do with it: build, defer, or delete. Say which file you would touch first.",
-    "orchestrator": "Chair. Summarise the disagreement, name what is genuinely unresolved, and state what evidence would settle it.",
-}
+#: Roles a round can hand out — the one canonical vocabulary.
+ROUND_ROLES = dict(const.ROLE_DUTIES)
 
-#: Which round roles each declared role is allowed to take.
+#: Any live seat may self-select any canonical role; availability and
+#: first-claim-wins are the only constraints (Phase 1: declared role is affinity).
 _ELIGIBLE: dict[str, set[str]] = {
-    "planner": {"planner", "builder", "reviewer", "orchestrator"},
-    "reviewer": {"reviewer", "builder", "planner", "orchestrator"},
-    "builder": {"builder", "reviewer", "planner", "orchestrator"},
-    "orchestrator": {"orchestrator", "planner", "reviewer", "builder"},
-    "operator": {"orchestrator", "planner", "reviewer", "builder"},
+    declared: set(const.ROLES) for declared in set(const.AGENT_ROLES.values())
 }
 
 PROBE_MARKER = "SEAT_OK"
