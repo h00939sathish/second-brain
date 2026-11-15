@@ -1,0 +1,1 @@
+{"event_id": "evt_20261115_001222", "sequence": 1222, "timestamp": "2026-11-15T05:43:02Z", "workspace": "second-brain", "schema_version": 1, "stage": "AUTHORIZE", "actor": "agent:opencode", "event_type": "LEASE_RELEASED", "execution_id": "", "task_id": "t-20261113-00c423", "payload": {"session_id": "s-20261113-2bb40a", "status": "stale", "target_agent": "", "test_status": ""}}
