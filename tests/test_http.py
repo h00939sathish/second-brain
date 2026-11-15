@@ -5,10 +5,11 @@ import json
 import os
 import threading
 import unittest
+from unittest import mock
 import urllib.request
 
 import tests.harness as h
-from brain import board, coordination, http, messaging, store
+from brain import board, coordination, debate_loop, http, messaging, store
 
 
 class TestHttpApi(unittest.TestCase):
@@ -105,12 +106,15 @@ class TestHttpApi(unittest.TestCase):
         t = board.create_task("Deliberation test task", workspace=self.slug, agent="claude")
         task_id = t["id"]
 
-        # Open deliberation room
-        status, res = self._post("/api/deliberation/open", {
-            "task_id": task_id,
-            "workspace": self.slug,
-            "risk": "normal",
-        })
+        # Open deliberation room (stub seat probes: tests never launch real CLIs)
+        seats = [debate_loop.Seat(agent="claude", declared_role="builder", healthy=True)]
+        with mock.patch.object(debate_loop, "probe_all", return_value=seats), \
+             mock.patch.object(debate_loop, "busy_agents", return_value=set()):
+            status, res = self._post("/api/deliberation/open", {
+                "task_id": task_id,
+                "workspace": self.slug,
+                "risk": "normal",
+            })
         self.assertEqual(200, status)
         self.assertTrue(res["success"])
 
