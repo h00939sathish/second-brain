@@ -391,7 +391,18 @@ def adjudicate(task_id: str, workspace: str = "", actor: str = "control-plane",
             "reason": f"required participants did not contribute: {', '.join(sorted(missing))}",
         }
 
-    # 4. Consensus reached: synthesize agreed plan and authorized files
+    # 4. Council role quorum: the decision must name a builder and a reviewer,
+    # or there is nobody elected to execute and check the work.
+    if ctx.get("mode") == "council":
+        elected = ctx.get("elected_roles") or {}
+        if not {"builder", "reviewer"} <= set(elected.values()):
+            return {
+                "ok": False,
+                "status": "BLOCKED",
+                "reason": "role quorum not met: builder and reviewer must be elected",
+            }
+
+    # 5. Consensus reached: synthesize agreed plan and authorized files
     agreed_plan = []
     authorized_files = set()
     for p in proposals:
@@ -408,6 +419,7 @@ def adjudicate(task_id: str, workspace: str = "", actor: str = "control-plane",
         "timestamp": stamp,
         "round": ctx.get("current_round", 1),
         "participants": sorted(active_senders),
+        "elected_roles": ctx.get("elected_roles") or {},
         "agreed_plan": agreed_plan,
         "authorized_files": sorted(authorized_files),
         "resolved_objections": [o["message_id"] for o in objections if o not in unresolved],

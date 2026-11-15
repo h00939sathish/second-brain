@@ -107,3 +107,56 @@ class RunForTask(unittest.TestCase):
         self.assertEqual(res["status"], "BLOCKED")
         self.assertEqual(res["elected_roles"], {})
         self.assertFalse(deliberation.has_room(self.task["id"], self.slug))
+
+
+class CouncilQuorum(unittest.TestCase):
+    def setUp(self):
+        h.reset_vault()
+        self.slug = h.fresh_workspace("phase2")
+
+    def _room(self, elected):
+        task = board.create_task(title="Council", workspace=self.slug,
+                                 coordination_required=True)
+        ctx = deliberation.open_room(task["id"], workspace=self.slug, mode="council",
+                                     participants=["opencode", "agy"])
+        deliberation.submit_proposal(task["id"], agent="opencode", plan=["do it"],
+                                     files_expected=["brain/x.py"], workspace=self.slug)
+        deliberation.post_message(task["id"], sender="agy", msg_type="ACKNOWLEDGEMENT",
+                                  body="agree", workspace=self.slug)
+        if elected is not None:
+            rdir = deliberation.room_dir(task["id"], self.slug)
+            ctx["elected_roles"] = elected
+            (rdir / "context.json").write_text(json.dumps(ctx, indent=2),
+                                               encoding="utf-8")
+        return task["id"]
+
+    def test_blocks_without_builder_and_reviewer(self):
+        tid = self._room({"opencode": "planner"})
+        res = deliberation.adjudicate(tid, workspace=self.slug)
+        self.assertFalse(res["ok"])
+        self.assertIn("role quorum", res["reason"])
+
+    def test_blocks_when_no_election_happened(self):
+        tid = self._room(None)
+        res = deliberation.adjudicate(tid, workspace=self.slug)
+        self.assertFalse(res["ok"])
+
+    def test_authorizes_with_quorum_and_records_elected_roles(self):
+        elected = {"opencode": "builder", "agy": "reviewer"}
+        tid = self._room(elected)
+        res = deliberation.adjudicate(tid, workspace=self.slug)
+        self.assertTrue(res["ok"])
+        self.assertEqual(res["decision"]["elected_roles"], elected)
+
+    def test_normal_mode_unaffected(self):
+        task = board.create_task(title="Normal", workspace=self.slug,
+                                 coordination_required=True)
+        deliberation.open_room(task["id"], workspace=self.slug,
+                               participants=["opencode", "agy"])
+        deliberation.submit_proposal(task["id"], agent="opencode", plan=["do it"],
+                                     workspace=self.slug)
+        deliberation.post_message(task["id"], sender="agy", msg_type="ACKNOWLEDGEMENT",
+                                  body="ok", workspace=self.slug)
+        res = deliberation.adjudicate(task["id"], workspace=self.slug)
+        self.assertTrue(res["ok"])
+        self.assertEqual(res["decision"]["elected_roles"], {})
