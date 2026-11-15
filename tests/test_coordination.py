@@ -113,6 +113,28 @@ class Leases(unittest.TestCase):
         self.assertEqual(record["fm"]["status"], "review")
         self.assertEqual(record["fm"]["agent"], "opencode")
 
+    def test_ending_a_session_leaves_a_done_card_alone(self):
+        """A card that already reached [done] is terminal: ending a session
+        without a handoff target must not demote it back to review."""
+        card = board.create_task(title="card", workspace=self.slug, agent="opencode")
+        session = coordination.start(agent="opencode", workspace=self.slug,
+                                     task_id=card["id"], files="a.py")
+        coordination.end(session["id"], summary="built it", target_agent="agy",
+                         test_status="pytest: 3 passed", workspace=self.slug)
+        from brain import evidence
+        evidence.record_receipt(task_id=card["id"], command="pytest -q", exit_code=0,
+                                stdout="3 passed", workspace=self.slug,
+                                session_id=session["id"])
+        board.move(card["id"], "done", workspace=self.slug)
+        self.assertEqual(store.read_record("tasks", card["id"], self.slug)["fm"]["status"],
+                         "done")
+
+        followup = coordination.start(agent="opencode", workspace=self.slug,
+                                      task_id=card["id"])
+        coordination.end(followup["id"], summary="tidied up", workspace=self.slug)
+        record = store.read_record("tasks", card["id"], self.slug)
+        self.assertEqual(record["fm"]["status"], "done")
+
 
 class Scratchpad(unittest.TestCase):
     def setUp(self):

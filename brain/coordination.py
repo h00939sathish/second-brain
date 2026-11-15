@@ -127,10 +127,13 @@ def start(agent: str, workspace: str = "", project: str = "", task: str = "",
                 payload={"session_id": session_id, "files": targets, "lease_expires": lease_expires})
 
     # A builder session implies its card is running. Keep them consistent.
+    # [done] is terminal for this hook: a finished card must not be reopened.
     if task_id:
         try:
-            board.move(task_id, "running", workspace=slug, agent=agent,
-                       notes=f"session {session_id} opened")
+            found = board.get_task(task_id, slug)
+            if found and str(found[1]["fm"].get("status")) != board.DONE:
+                board.move(task_id, "running", workspace=slug, agent=agent,
+                           notes=f"session {session_id} opened")
         except (BrainError, NotFound):
             pass
     return {"id": session_id, "workspace": slug, "path": str(path),
@@ -312,15 +315,19 @@ def end(session_id: str, summary: str = "", target_agent: str = "", next_steps: 
             store.update_record("tasks", task_rec, workspace=slug)
 
     # Route the card forward so the board reflects reality without a second command.
+    # [done] is terminal for this hook: a finished card must never be demoted back.
     if task_id:
         try:
-            if board.role_of(session["fm"]["target_agent"] if session["fm"].get("target_agent")
-                             else "") == "reviewer":
-                board.move(task_id, "review", workspace=slug,
-                           notes=f"handed off by session {session_id}")
-            elif status == ENDED and not session["fm"].get("target_agent"):
-                board.move(task_id, "review", workspace=slug,
-                           notes=f"session {session_id} finished")
+            found = board.get_task(task_id, slug)
+            card_status = str(found[1]["fm"].get("status")) if found else ""
+            if card_status != board.DONE:
+                if board.role_of(session["fm"]["target_agent"] if session["fm"].get("target_agent")
+                                 else "") == "reviewer":
+                    board.move(task_id, "review", workspace=slug,
+                               notes=f"handed off by session {session_id}")
+                elif status == ENDED and not session["fm"].get("target_agent"):
+                    board.move(task_id, "review", workspace=slug,
+                               notes=f"session {session_id} finished")
         except (BrainError, NotFound):
             pass
     return {"id": session_id, "workspace": slug, "status": status}
