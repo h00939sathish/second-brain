@@ -65,3 +65,45 @@ class ElectRoles(unittest.TestCase):
             elected = debate_loop.elect_roles(seats, "q")
         self.assertEqual(len(elected), len(const.ROLES))
         self.assertEqual(set(elected.values()), set(const.ROLES))
+
+
+class RunForTask(unittest.TestCase):
+    def setUp(self):
+        h.reset_vault()
+        self.slug = h.fresh_workspace("phase2")
+        self.task = board.create_task(title="Hard card", workspace=self.slug,
+                                      agent="opencode", files=["brain/x.py"],
+                                      coordination_required=True)
+
+    def test_debate_mirrors_turns_and_elects(self):
+        seats = [_seat("opencode"), _seat("agy", "reviewer"), _seat("codex", "planner")]
+        turns = {"builder": "build plan", "reviewer": "objection: add tests",
+                 "planner": "the plan"}
+        with mock.patch.object(debate_loop, "probe_all", return_value=seats), \
+             mock.patch.object(debate_loop, "busy_agents", return_value=set()), \
+             mock.patch.object(debate_loop, "self_select",
+                               side_effect=["builder", "reviewer", "planner"] * 2), \
+             mock.patch.object(debate_loop, "take_turn",
+                               side_effect=lambda s, r, q, t: turns[r]):
+            res = debate_loop.run_for_task(self.task["id"], workspace=self.slug, rounds=1)
+        self.assertEqual(res["status"], "DEBATED")
+        self.assertEqual(res["elected_roles"],
+                         {"opencode": "builder", "agy": "reviewer", "codex": "planner"})
+        room = deliberation.get_room(self.task["id"], self.slug)
+        self.assertEqual(room["context"]["mode"], "council")
+        self.assertEqual(room["context"]["required_participants"],
+                         ["agy", "codex", "opencode"])
+        self.assertEqual(room["context"]["elected_roles"], res["elected_roles"])
+        types = [m["type"] for m in room["messages"]]
+        self.assertIn("PROPOSAL", types)
+        self.assertIn("OBJECTION", types)
+        self.assertIn("ACKNOWLEDGEMENT", types)
+        self.assertTrue(room["proposals"])
+
+    def test_blocks_with_fewer_than_two_live_seats(self):
+        with mock.patch.object(debate_loop, "probe_all", return_value=[_seat("opencode")]), \
+             mock.patch.object(debate_loop, "busy_agents", return_value=set()):
+            res = debate_loop.run_for_task(self.task["id"], workspace=self.slug)
+        self.assertEqual(res["status"], "BLOCKED")
+        self.assertEqual(res["elected_roles"], {})
+        self.assertFalse(deliberation.has_room(self.task["id"], self.slug))

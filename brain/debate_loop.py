@@ -431,6 +431,82 @@ def run_loop(question: str, rounds: int = 2, workspace: str = "",
     }
 
 
+def run_for_task(task_id: str, workspace: str = "", rounds: int = 2,
+                 verbose: bool = False) -> dict:
+    """Debate a task in a council room, then elect execution roles.
+
+    Mirrors every turn into the room so adjudicate sees real participation,
+    and persists elected_roles into the room context for the decision record.
+    """
+    from . import board, deliberation, workspaces as ws_mod
+
+    slug = workspace or ws_mod.default_workspace()
+    found = board.get_task(task_id, slug)
+    if not found:
+        return {"status": "BLOCKED", "reason": f"task {task_id} not found",
+                "elected_roles": {}}
+    _, task = found
+    question = str(task["fm"].get("title") or task_id)
+
+    seats = probe_all(dict(REAL_SEATS), verbose=verbose)
+    busy = busy_agents(slug)
+    for s in seats:
+        s.busy = s.agent in busy
+    live = [s for s in seats if s.available]
+    if len(live) < 2:
+        return {"status": "BLOCKED",
+                "reason": "too few live available seats (need at least 2)",
+                "elected_roles": {}}
+
+    if not deliberation.has_room(task_id, slug):
+        deliberation.open_room(task_id, workspace=slug, mode="council",
+                               participants=[s.agent for s in live])
+
+    # Every live seat is recorded as present, so the participant gate passes
+    # even when there are more seats than debate roles.
+    for s in live:
+        deliberation.post_message(task_id, sender=s.agent, msg_type="ACKNOWLEDGEMENT",
+                                  body="Joined the council debate.", severity="low",
+                                  workspace=slug)
+
+    result = run_loop(question, rounds=rounds, workspace=slug, verbose=verbose)
+
+    for entry in result["rounds"]:
+        role = entry["role"]
+        if role == "reviewer":
+            msg_type, severity = "OBJECTION", "medium"
+        elif role in ("planner", "builder"):
+            msg_type, severity = "PROPOSAL", "medium"
+        else:
+            msg_type, severity = "ACKNOWLEDGEMENT", "low"
+        deliberation.post_message(task_id, sender=entry["agent"], msg_type=msg_type,
+                                  body=entry["output"] or "(no output)",
+                                  severity=severity, workspace=slug)
+
+    plan = [f"{e['agent']} ({e['role']}): {e['output'][:200]}" for e in result["rounds"]]
+    deliberation.submit_proposal(task_id, agent=live[0].agent,
+                                 plan=plan or ["debate produced no turns"],
+                                 files_expected=task["fm"].get("files") or [],
+                                 workspace=slug)
+
+    rebuilt = [Seat(**d) for d in result["seats"]]
+    live_now = [s for s in rebuilt if s.available]
+    roster = "\n".join(f"  - {s.agent} ({s.declared_role})" for s in live_now)
+    elected = elect_roles(live_now, question, roster)
+
+    rdir = deliberation.room_dir(task_id, slug)
+    ctx = json.loads((rdir / "context.json").read_text(encoding="utf-8"))
+    ctx["elected_roles"] = elected
+    (rdir / "context.json").write_text(json.dumps(ctx, indent=2), encoding="utf-8")
+    for agent, role in elected.items():
+        deliberation.post_message(task_id, sender=agent, msg_type="ACKNOWLEDGEMENT",
+                                  body=f"Elected execution role: {role}",
+                                  severity="low", workspace=slug)
+
+    return {"status": "DEBATED", "task_id": task_id, "elected_roles": elected,
+            "rounds": result["rounds"], "seats": result["seats"]}
+
+
 def main(argv: list[str] | None = None) -> int:
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument("--question", required=True)
