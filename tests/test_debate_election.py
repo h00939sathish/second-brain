@@ -160,3 +160,32 @@ class CouncilQuorum(unittest.TestCase):
         res = deliberation.adjudicate(task["id"], workspace=self.slug)
         self.assertTrue(res["ok"])
         self.assertEqual(res["decision"]["elected_roles"], {})
+
+
+class CliRun(unittest.TestCase):
+    def setUp(self):
+        h.reset_vault()
+        self.slug = h.fresh_workspace("phase2")
+
+    def test_run_action_reports_elected_roles(self):
+        task = board.create_task(title="CLI council", workspace=self.slug,
+                                 coordination_required=True)
+        canned = {"status": "DEBATED", "task_id": task["id"],
+                  "elected_roles": {"opencode": "builder", "agy": "reviewer"},
+                  "rounds": [], "seats": []}
+        old = os.environ.get("BRAIN_AGENT")
+        os.environ["BRAIN_AGENT"] = "opencode"
+        try:
+            with mock.patch.object(debate_loop, "run_for_task",
+                                   return_value=canned) as run:
+                code, stdout, _ = h.run("deliberate", "run", "--task", task["id"],
+                                        "-w", self.slug)
+            self.assertEqual(code, 0)
+            self.assertIn("opencode: builder", stdout)
+            run.assert_called_once()
+            self.assertEqual(run.call_args.kwargs.get("workspace"), self.slug)
+        finally:
+            if old is None:
+                os.environ.pop("BRAIN_AGENT", None)
+            else:
+                os.environ["BRAIN_AGENT"] = old

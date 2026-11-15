@@ -13,10 +13,10 @@ import subprocess
 import sys
 from pathlib import Path
 
-from . import (agents, attest, board, const, coordination, daemon, deliberation,
-               dispatch, events, evidence, frontmatter, grants, goals, index, knowledge,
-               l0, maintenance, messaging, seats, squad, store, telemetry, topology, tui,
-               vcs, workspaces as ws_mod)
+from . import (agents, attest, board, const, coordination, daemon, debate_loop,
+               deliberation, dispatch, events, evidence, frontmatter, grants, goals,
+               index, knowledge, l0, maintenance, messaging, seats, squad, store,
+               telemetry, topology, tui, vcs, workspaces as ws_mod)
 from .errors import BrainError, CycleDetectedError, DeliberationGate, DependencyBlockedError, LeaseConflict, NotFound, ReviewGate, TopologyError, UnverifiedEvidenceError
 from .paths import VAULT, lock, lock_status, stdout_utf8, time_ago
 
@@ -616,7 +616,7 @@ def cmd_deliberate(args, out, cfg):
         raise BrainError("a task ID is required for deliberation")
     slug = _slug(args)
 
-    if action in ("open", "post", "propose", "object", "resolve", "presence", "adjudicate"):
+    if action in ("open", "post", "propose", "object", "resolve", "presence", "adjudicate", "run"):
         caller = board.resolve_agent(os.environ.get("BRAIN_AGENT", "").strip())
         if not caller:
             raise BrainError(
@@ -714,6 +714,18 @@ def cmd_deliberate(args, out, cfg):
             workspace=slug,
         )
         return out.payload(res, f"Presence updated: {res['agent']} [{res['state']}] - {res['focus']}")
+
+    if action == "run":
+        res = debate_loop.run_for_task(task_id, workspace=slug,
+                                       rounds=getattr(args, "max_rounds", 3) or 3)
+        if res.get("status") == "DEBATED":
+            lines = [f"== COUNCIL DEBATE COMPLETE: {task_id} ==", "  Elected roles:"]
+            for agent, role in res["elected_roles"].items():
+                lines.append(f"    - {agent}: {role}")
+            lines.append(f"  Turns recorded: {len(res['rounds'])}")
+            lines.append(f"  Next: brain deliberate adjudicate --task {task_id}")
+            return out.payload(res, "\n".join(lines))
+        return out.payload(res, f"== COUNCIL DEBATE BLOCKED ==\n  Reason: {res.get('reason')}")
 
     if action == "adjudicate":
         res = deliberation.adjudicate(
@@ -2202,7 +2214,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     delib = add("deliberate", "multi-agent deliberation room protocol", aliases=("room",))
     delib.add_argument("action", nargs="?", default="status",
-                       choices=["open", "post", "propose", "object", "resolve", "presence", "adjudicate", "status", "verify"],
+                       choices=["open", "post", "propose", "object", "resolve", "presence", "adjudicate", "run", "status", "verify"],
                        help="deliberation action")
     delib.add_argument("--task", default="", help="task ID")
     delib.add_argument("--risk", default="normal", choices=["normal", "high", "critical"])
