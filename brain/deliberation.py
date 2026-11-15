@@ -54,12 +54,15 @@ def open_room(task_id: str, workspace: str = "", risk: str = "normal",
     task_files = task["fm"].get("files") or []
     detected_domains = domains or telemetry._detect_domains(task_title, task_files)
 
-    # Determine required participants if not explicitly provided
+    # Determine required participants if not explicitly provided: the live,
+    # available seats, not a hardcoded roster that may be dead or busy.
     if not participants:
-        if mode == "council" or risk in ("high", "critical"):
-            participants = ["codex", "claude", "opencode", "antigravity"]
-        else:
-            participants = ["codex", "claude", "opencode"]
+        from . import debate_loop
+        seats = debate_loop.probe_all(dict(debate_loop.REAL_SEATS), verbose=False)
+        busy = debate_loop.busy_agents(slug)
+        participants = [s.agent for s in seats if s.healthy and s.agent not in busy]
+        if not participants:
+            raise BrainError("no live available seats: cannot open a deliberation room")
     # Canonical seats only: "antigravity" is an alias, and every message records the
     # resolved "agy", so a room that asked for the alias could never reach its own quorum.
     participants = sorted({board.resolve_agent(p) or p for p in participants})

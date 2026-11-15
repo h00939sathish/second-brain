@@ -2,9 +2,10 @@
 """INV-008: Execution requires a valid Deliberation Record for tasks requiring coordination."""
 
 import unittest
+from unittest import mock
 
 import tests.harness as h
-from brain import board, deliberation, events
+from brain import board, debate_loop, deliberation, events
 from brain.errors import DeliberationGate
 
 
@@ -167,7 +168,10 @@ class TestInv008Deliberation(unittest.TestCase):
         """INV-008.5: Agent presence tracks live focus, state, and files."""
         task = board.create_task(title="Presence test", workspace=self.slug, coordination_required=True)
         task_id = task["id"]
-        deliberation.open_room(task_id, workspace=self.slug)
+        seats = [debate_loop.Seat(agent="claude", declared_role="builder", healthy=True)]
+        with mock.patch.object(debate_loop, "probe_all", return_value=seats), \
+             mock.patch.object(debate_loop, "busy_agents", return_value=set()):
+            deliberation.open_room(task_id, workspace=self.slug)
 
         deliberation.update_presence(
             task_id=task_id,
