@@ -885,10 +885,11 @@ def cmd_squad(args, out, cfg):
         roles = res["roles"]
         lines = [
             f"Autonomous role decision for squad in '{slug}':",
-            f"  lead:     {roles.get('lead')}",
-            f"  builder:  {roles.get('builder')}",
-            f"  reviewer: {roles.get('reviewer')}",
-            f"  qa:       {roles.get('qa')}",
+            f"  orchestrator: {roles.get('orchestrator')}",
+            f"  planner:      {roles.get('planner')}",
+            f"  builder:      {roles.get('builder')}",
+            f"  reviewer:     {roles.get('reviewer')}",
+            f"  tester:       {roles.get('tester')}",
         ]
         if res.get("reasons"):
             lines.append("\nDecisions made based on availability:")
@@ -933,10 +934,11 @@ def cmd_role(args, out, cfg):
         roles = res["roles"]
         lines = [
             f"Autonomous role decision based on availability in '{slug}':",
-            f"  lead:     {roles.get('lead')}",
-            f"  builder:  {roles.get('builder')}",
-            f"  reviewer: {roles.get('reviewer')}",
-            f"  qa:       {roles.get('qa')}",
+            f"  orchestrator: {roles.get('orchestrator')}",
+            f"  planner:      {roles.get('planner')}",
+            f"  builder:      {roles.get('builder')}",
+            f"  reviewer:     {roles.get('reviewer')}",
+            f"  tester:       {roles.get('tester')}",
         ]
         if res.get("reasons"):
             lines.append("\nDecisions made based on availability:")
