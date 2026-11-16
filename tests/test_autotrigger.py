@@ -181,3 +181,126 @@ class TestRunCouncil(unittest.TestCase):
             autotrigger.run_council(task["id"], self.slug, "qoder", "high")
         self.assertEqual(run.call_args.kwargs["rounds"], 3)
         self.assertEqual(run.call_args.kwargs["extra_participants"], ["qoder"])
+
+
+class TestEnsureAuthority(unittest.TestCase):
+    def setUp(self):
+        h.reset_vault()
+        self.slug = h.fresh_workspace("phase4")
+        _write_topology(self.slug, ALLOWING_YAML)   # qoder -> opencode | agy
+        self.task = board.create_task(title=HARD_TITLE, workspace=self.slug,
+                                      agent="opencode")
+
+    def _authorize(self, elected=None):
+        return _authorize(self.slug, self.task["id"], elected)
+
+    def _deny_static_route(self):
+        _write_topology(self.slug)                  # qoder has no edges
+
+    def test_runs_the_council_when_no_decision_exists(self):
+        decision = {"decision_id": "dec_x", "task_id": self.task["id"],
+                    "status": "AUTHORIZED",
+                    "elected_roles": {"qoder": "orchestrator", "opencode": "builder"}}
+        with mock.patch.object(autotrigger, "run_council",
+                               return_value={"status": "DEBATED"}) as run, \
+             mock.patch.object(autotrigger.deliberation, "adjudicate",
+                               return_value={"ok": True, "status": "AUTHORIZED",
+                                             "decision": decision}):
+            res = autotrigger.ensure_authority(self.task["id"], self.slug,
+                                               "qoder", "opencode")
+        self.assertTrue(res["ok"], res)
+        run.assert_called_once()
+        self.assertEqual(res["target"], "opencode")
+        self.assertEqual(res["path"], "static")
+
+    def test_blocked_debate_is_an_honest_refusal(self):
+        with mock.patch.object(autotrigger, "run_council",
+                               return_value={"status": "BLOCKED",
+                                             "reason": "too few live available seats (need at least 2)"}):
+            res = autotrigger.ensure_authority(self.task["id"], self.slug, "qoder", "opencode")
+        self.assertFalse(res["ok"])
+        self.assertTrue(res["blocked"])
+        self.assertIn("too few live available seats", res["detail"])
+
+    def test_blocked_adjudication_is_an_honest_refusal(self):
+        with mock.patch.object(autotrigger, "run_council",
+                               return_value={"status": "DEBATED"}), \
+             mock.patch.object(autotrigger.deliberation, "adjudicate",
+                               return_value={"ok": False, "status": "BLOCKED",
+                                             "reason": "required participants did not contribute: agy"}):
+            res = autotrigger.ensure_authority(self.task["id"], self.slug, "qoder", "opencode")
+        self.assertFalse(res["ok"])
+        self.assertIn("required participants did not contribute", res["detail"])
+
+    def test_existing_authorized_decision_is_reused(self):
+        self._authorize()
+        with mock.patch.object(autotrigger, "run_council",
+                               side_effect=AssertionError("must not debate twice")), \
+             mock.patch.object(autotrigger.deliberation, "adjudicate",
+                               side_effect=AssertionError("must not adjudicate twice")):
+            res = autotrigger.ensure_authority(self.task["id"], self.slug, "qoder", "opencode")
+        self.assertTrue(res["ok"], res)
+        self.assertEqual(res["target"], "opencode")
+        self.assertEqual(res["path"], "static")
+
+    def test_mints_a_mandate_when_the_signed_edge_denies(self):
+        self._deny_static_route()
+        self._authorize()
+        with mock.patch.object(autotrigger, "run_council",
+                               side_effect=AssertionError("decision already exists")):
+            res = autotrigger.ensure_authority(self.task["id"], self.slug, "qoder", "opencode")
+        self.assertTrue(res["ok"], res)
+        self.assertEqual(res["path"], "mandate-minted")
+        self.assertEqual(res["role"], "orchestrator")
+        ok, why = grants.check_mandate("qoder", "qoder", "opencode", self.task["id"],
+                                       "orchestrator", self.slug)
+        self.assertTrue(ok, why)
+
+    def test_reuses_a_live_mandate(self):
+        self._deny_static_route()
+        self._authorize()
+        autotrigger.ensure_authority(self.task["id"], self.slug, "qoder", "opencode")
+        with mock.patch.object(autotrigger.grants, "mint_council_mandate",
+                               side_effect=AssertionError("must reuse the live mandate")):
+            res = autotrigger.ensure_authority(self.task["id"], self.slug, "qoder", "opencode")
+        self.assertTrue(res["ok"], res)
+        self.assertEqual(res["path"], "mandate-reused")
+
+    def test_re_mints_only_after_the_mandate_was_spent(self):
+        self._deny_static_route()
+        self._authorize()
+        autotrigger.ensure_authority(self.task["id"], self.slug, "qoder", "opencode")
+        grants.consume_mandate("qoder", "qoder", "opencode", self.task["id"],
+                               "orchestrator", self.slug)
+        res = autotrigger.ensure_authority(self.task["id"], self.slug, "qoder", "opencode")
+        self.assertTrue(res["ok"], res)
+        self.assertEqual(res["path"], "mandate-minted")
+
+    def test_absent_policy_refuses_with_a_reason(self):
+        _write_topology(self.slug, SEATS_YAML.split("council_grants:")[0])
+        self._authorize()
+        res = autotrigger.ensure_authority(self.task["id"], self.slug, "qoder", "opencode")
+        self.assertFalse(res["ok"])
+        self.assertIn("no council_grants policy", res["detail"])
+
+    def test_caller_without_an_elected_role_is_refused(self):
+        self._deny_static_route()
+        self._authorize(elected={"opencode": "builder", "agy": "reviewer"})
+        res = autotrigger.ensure_authority(self.task["id"], self.slug, "qoder", "opencode")
+        self.assertFalse(res["ok"])
+        self.assertIn("holds no elected role", res["detail"])
+
+    def test_static_edge_needs_no_policy(self):
+        _write_topology(self.slug, ALLOWING_YAML.split("council_grants:")[0])
+        self._authorize()
+        res = autotrigger.ensure_authority(self.task["id"], self.slug, "qoder", "opencode")
+        self.assertTrue(res["ok"], res)
+        self.assertEqual(res["path"], "static")
+
+    def test_elected_builder_overrides_the_card_default(self):
+        self._deny_static_route()
+        self._authorize(elected={"qoder": "orchestrator", "agy": "builder",
+                                 "opencode": "reviewer"})
+        res = autotrigger.ensure_authority(self.task["id"], self.slug, "qoder", "opencode")
+        self.assertTrue(res["ok"], res)
+        self.assertEqual(res["target"], "agy")
