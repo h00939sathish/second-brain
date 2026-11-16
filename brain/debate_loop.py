@@ -520,7 +520,7 @@ def run_loop(question: str, rounds: int = 2, workspace: str = "",
 
 
 def run_for_task(task_id: str, workspace: str = "", rounds: int = 2,
-                 verbose: bool = False) -> dict:
+                 verbose: bool = False, extra_participants=None) -> dict:
     """Debate a task in a council room, then elect execution roles.
 
     Mirrors every turn into the room so adjudicate sees real participation,
@@ -546,9 +546,12 @@ def run_for_task(task_id: str, workspace: str = "", rounds: int = 2,
                 "reason": "too few live available seats (need at least 2)",
                 "elected_roles": {}}
 
+    observers = [board.resolve_agent(p) or p for p in (extra_participants or [])]
+    observers = [p for p in observers if p not in {s.agent for s in live}]
+
     if not deliberation.has_room(task_id, slug):
         deliberation.open_room(task_id, workspace=slug, mode="council",
-                               participants=[s.agent for s in live])
+                               participants=[s.agent for s in live] + observers)
 
     # Every live seat is recorded as present, so the participant gate passes
     # even when there are more seats than debate roles.
@@ -556,6 +559,10 @@ def run_for_task(task_id: str, workspace: str = "", rounds: int = 2,
         deliberation.post_message(task_id, sender=s.agent, msg_type="ACKNOWLEDGEMENT",
                                   body="Joined the council debate.", severity="low",
                                   workspace=slug)
+    for observer in observers:
+        deliberation.post_message(task_id, sender=observer, msg_type="ACKNOWLEDGEMENT",
+                                  body="Joined the council as an observer.",
+                                  severity="low", workspace=slug)
 
     result = run_loop(question, rounds=rounds, workspace=slug, verbose=verbose)
 

@@ -95,3 +95,29 @@ class TestDecisionLookups(unittest.TestCase):
         self.assertEqual(deliberation.elected_seat(decision, "builder"), "opencode")
         self.assertEqual(deliberation.elected_seat(decision, "tester"), "")
         self.assertEqual(deliberation.elected_seat({}, "builder"), "")
+
+
+class TestRunForTaskObservers(unittest.TestCase):
+    def setUp(self):
+        h.reset_vault()
+        self.slug = h.fresh_workspace("phase4")
+        _write_topology(self.slug)
+
+    def test_extra_participants_join_the_room_and_take_no_turn(self):
+        task = board.create_task(title="Wide council", workspace=self.slug,
+                                 agent="opencode")
+        seats = [_seat("opencode", "builder"), _seat("agy", "reviewer")]
+        with mock.patch.object(debate_loop, "probe_all", return_value=seats), \
+             mock.patch.object(debate_loop, "busy_agents", return_value=set()), \
+             mock.patch.object(debate_loop, "take_turn", return_value="ok"), \
+             mock.patch.object(debate_loop, "self_select",
+                               side_effect=["builder", "reviewer", "builder", "reviewer"]):
+            res = debate_loop.run_for_task(task["id"], workspace=self.slug, rounds=1,
+                                           extra_participants=["qoder"])
+        self.assertEqual(res["status"], "DEBATED")
+        room = deliberation.get_room(task["id"], self.slug)
+        self.assertIn("qoder", room["context"]["required_participants"])
+        self.assertEqual(room["context"]["elected_roles"],
+                         {"opencode": "builder", "agy": "reviewer"})
+        self.assertIn("qoder", {m["sender"] for m in room["messages"]})
+        self.assertNotIn("qoder", {r["agent"] for r in res["rounds"]})
