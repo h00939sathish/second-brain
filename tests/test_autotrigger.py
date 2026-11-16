@@ -121,3 +121,63 @@ class TestRunForTaskObservers(unittest.TestCase):
                          {"opencode": "builder", "agy": "reviewer"})
         self.assertIn("qoder", {m["sender"] for m in room["messages"]})
         self.assertNotIn("qoder", {r["agent"] for r in res["rounds"]})
+
+
+from brain import autotrigger
+
+
+class TestClassify(unittest.TestCase):
+    def setUp(self):
+        h.reset_vault()
+        self.slug = h.fresh_workspace("phase4")
+
+    def _task(self, title, body=""):
+        created = board.create_task(title=title, workspace=self.slug, agent="opencode")
+        _slug, task = board.get_task(created["id"], self.slug)  # the {"fm": ...} record
+        if body:
+            task["body"] = body
+        return task
+
+    def test_hard_title_is_complex(self):
+        hard, score, signals = autotrigger.classify(self._task(HARD_TITLE))
+        self.assertTrue(hard)
+        self.assertGreaterEqual(score, 3)
+        self.assertTrue(signals)
+
+    def test_easy_title_is_not_complex(self):
+        hard, score, _ = autotrigger.classify(self._task(EASY_TITLE))
+        self.assertFalse(hard)
+        self.assertLess(score, 3)
+
+    def test_body_is_part_of_the_complexity_input(self):
+        hard, _score, signals = autotrigger.classify(
+            self._task("tidy up", body="refactor the database schema"))
+        self.assertTrue(hard)
+        self.assertIn("keywords(3)", signals[0])
+
+    def test_risk_defaults_to_normal(self):
+        self.assertEqual(autotrigger.council_risk(self._task(EASY_TITLE)), "normal")
+
+
+class TestRunCouncil(unittest.TestCase):
+    def setUp(self):
+        h.reset_vault()
+        self.slug = h.fresh_workspace("phase4")
+        _write_topology(self.slug)
+
+    def test_normal_risk_runs_two_rounds_without_the_caller(self):
+        task = board.create_task(title=HARD_TITLE, workspace=self.slug, agent="opencode")
+        with mock.patch.object(autotrigger.debate_loop, "run_for_task",
+                               return_value={"status": "DEBATED"}) as run:
+            res = autotrigger.run_council(task["id"], self.slug, "qoder", "normal")
+        self.assertEqual(res["status"], "DEBATED")
+        self.assertEqual(run.call_args.kwargs["rounds"], 2)
+        self.assertIsNone(run.call_args.kwargs["extra_participants"])
+
+    def test_high_risk_widens_with_caller_and_three_rounds(self):
+        task = board.create_task(title=HARD_TITLE, workspace=self.slug, agent="opencode")
+        with mock.patch.object(autotrigger.debate_loop, "run_for_task",
+                               return_value={"status": "DEBATED"}) as run:
+            autotrigger.run_council(task["id"], self.slug, "qoder", "high")
+        self.assertEqual(run.call_args.kwargs["rounds"], 3)
+        self.assertEqual(run.call_args.kwargs["extra_participants"], ["qoder"])
