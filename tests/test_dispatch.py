@@ -148,6 +148,27 @@ class DispatchFlow(unittest.TestCase):
         self.assertFalse(result["ok"])
         self.assertIn("not found on PATH", result["detail"])
 
+    def test_dispatch_of_a_review_card_does_not_demote_it(self):
+        """Regression t-20261115-463281: the auto-session hook moved review -> running
+        on a close-only turn (card already reviewed, nothing left to do)."""
+        session_id = dispatch.dispatch(self.card["id"], workspace=self.slug,
+                                       wait=True)["session_id"]
+        coordination.end(session_id, workspace=self.slug)          # running -> review
+        result = dispatch.dispatch(self.card["id"], workspace=self.slug, wait=True)
+        self.assertTrue(result["ok"], result)
+        self.assertEqual("review",
+                         store.read_record("tasks", self.card["id"], self.slug)["fm"]["status"])
+
+    def test_dispatch_of_a_done_card_leaves_it_done(self):
+        session_id = dispatch.dispatch(self.card["id"], workspace=self.slug,
+                                       wait=True)["session_id"]
+        coordination.end(session_id, workspace=self.slug, test_status="pytest: 1 passed")
+        board.move(self.card["id"], "done", workspace=self.slug)
+        result = dispatch.dispatch(self.card["id"], workspace=self.slug, wait=True)
+        self.assertTrue(result["ok"], result)
+        self.assertEqual("done",
+                         store.read_record("tasks", self.card["id"], self.slug)["fm"]["status"])
+
     def test_redispatched_card_reuses_its_session(self):
         first = dispatch.dispatch(self.card["id"], workspace=self.slug, wait=True)
         second = dispatch.dispatch(self.card["id"], workspace=self.slug, wait=True)

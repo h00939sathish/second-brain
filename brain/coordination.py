@@ -61,7 +61,8 @@ def _may_touch(session, slug: str, action: str = "") -> None:
 
 def start(agent: str, workspace: str = "", project: str = "", task: str = "",
           task_id: str = "", files="", branch: str = "", worktree: str = "",
-          lease_mins: int = 0, force: bool = False, cfg=None) -> dict:
+          lease_mins: int = 0, force: bool = False, cfg=None,
+          move_card: bool = True) -> dict:
     agent = board.resolve_agent(agent)
     if not agent:
         raise BrainError("a session needs an agent name")
@@ -128,7 +129,9 @@ def start(agent: str, workspace: str = "", project: str = "", task: str = "",
 
     # A builder session implies its card is running. Keep them consistent.
     # [done] is terminal for this hook: a finished card must not be reopened.
-    if task_id:
+    # move_card=False lets a caller open a session on a card already in
+    # review/done (a close-only dispatch) without demoting it (t-20261115-463281).
+    if task_id and move_card:
         try:
             found = board.get_task(task_id, slug)
             if found and str(found[1]["fm"].get("status")) != board.DONE:

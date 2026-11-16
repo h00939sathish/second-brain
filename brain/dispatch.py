@@ -316,6 +316,10 @@ def dispatch(task_id: str, agent: str = "", workspace: str = "", tab: bool = Fal
     # Auto-session: identical re-dispatch must not pile up sessions.
     existing = [s for s in coordination.list_sessions(workspace=slug, active_only=True)
                 if str(s["fm"].get("task_id")) == task_id]
+    # A card already in review/done is being re-dispatched for a close-only
+    # turn: the session still opens (the in-flight guard and leases hold) but
+    # must not demote the card back to running (t-20261115-463281).
+    card_status = str(task["fm"].get("status") or "")
     if existing:
         session_id = existing[0]["id"]
     else:
@@ -328,6 +332,7 @@ def dispatch(task_id: str, agent: str = "", workspace: str = "", tab: bool = Fal
                     agent=canonical, workspace=slug, project=str(task["fm"].get("project") or slug),
                     task=str(task["fm"].get("title") or ""), task_id=task_id,
                     files=task["fm"].get("files"), force=True,
+                    move_card=card_status not in (board.REVIEW, board.DONE),
                 )
             session_id = session["id"]
         finally:
