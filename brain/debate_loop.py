@@ -33,6 +33,7 @@ import argparse
 import json
 import os
 import re
+import secrets
 import shutil
 import signal
 import subprocess
@@ -245,6 +246,24 @@ def _argv_binary(agent: str) -> str:
     return agents_mod.find_cli(agent) or shutil.which(agent) or ""
 
 
+def _probe_prompt() -> tuple[str, str]:
+    """The probe prompt plus the exact token a real answer must contain.
+
+    t-20261115-33fb3e: the prompt used to carry PROBE_MARKER itself, so a
+    seat whose model is blocked (codex/gpt-6-luna, 2026-11-15) still read
+    healthy by echoing its prompt back. The nonce is now requested in
+    UPPERCASE: a verbatim echo prints the lowercase original and can never
+    match, while any real model reply contains the uppercase token. The
+    nonce must contain a letter or uppercase(x) == x and the echo wins.
+    """
+    nonce = ""
+    while not any(c.isalpha() for c in nonce):
+        nonce = secrets.token_hex(6)
+    prompt = (f"Reply with exactly one word and nothing else: "
+              f"{PROBE_MARKER}-{nonce} in UPPERCASE")
+    return prompt, f"{PROBE_MARKER}-{nonce}".upper()
+
+
 def probe_seat(agent: str, declared_role: str) -> Seat:
     """Real round trip. `--version` is not a liveness test."""
     seat = Seat(agent=agent, declared_role=declared_role)
@@ -260,14 +279,14 @@ def probe_seat(agent: str, declared_role: str) -> Seat:
         seat.probe_note = "not installed"
         return seat
 
-    prompt = f"Reply with exactly one word and nothing else: {PROBE_MARKER}"
+    prompt, expected = _probe_prompt()
     if agent in _STDIN_AGENTS:
         code, out, err = _run(argv, prompt + "\n", PROBE_TIMEOUT)
     else:
         code, out, err = _run(argv + [prompt], None, PROBE_TIMEOUT)
 
     blob = out + err
-    if PROBE_MARKER in blob:
+    if expected in blob:
         seat.healthy = True
     elif "not logged in" in blob.lower():
         seat.probe_note = "not logged in (run `qodercli login`)"

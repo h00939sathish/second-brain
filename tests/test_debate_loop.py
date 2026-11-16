@@ -13,6 +13,7 @@ import sys
 import tempfile
 import time
 import unittest
+from unittest import mock
 
 import tests.harness as h  # noqa: F401
 from brain import debate_loop
@@ -132,6 +133,45 @@ class RunTimeoutLauncherExited(unittest.TestCase):
             if gc_pid is None:
                 self.fail("grandchild never wrote its pid file")
             _reap(gc_pid)
+
+
+class ProbeEchoImmunity(unittest.TestCase):
+    """probe_seat (t-20261115-33fb3e): a CLI whose model is blocked can still
+    echo the probe prompt verbatim, and the probe prompt contains the marker.
+    Health must be decided by something an echo cannot satisfy: the seat is
+    asked to reproduce a per-probe nonce in UPPERCASE, so the echoed
+    lowercase prompt never matches. Real subprocesses throughout; _run is
+    not mocked.
+    """
+
+    _GOOD = (
+        "import re, sys\n"
+        "t = re.search(r'SEAT_OK-[0-9a-f]+', sys.argv[-1]).group(0)\n"
+        "sys.stdout.write(t.upper())\n"  # a compliant model uppercases the token
+    )
+    _ECHO = "import sys; sys.stdout.write(sys.argv[-1])\n"  # blocked-model shape
+
+    def _probe(self, td: str, name: str, source: str) -> debate_loop.Seat:
+        script = os.path.join(td, name)
+        with open(script, "w", encoding="utf-8") as f:
+            f.write(source)
+        with mock.patch.object(debate_loop, "_argv_binary",
+                               return_value=sys.executable), \
+             mock.patch.object(debate_loop, "_argv_for",
+                               return_value=[sys.executable, script]):
+            return debate_loop.probe_seat("gemini", "reviewer")
+
+    def test_prompt_echo_is_not_healthy(self):
+        with tempfile.TemporaryDirectory() as td:
+            seat = self._probe(td, "echo.py", self._ECHO)
+        self.assertFalse(seat.healthy,
+                         "an echo of the probe prompt must not read healthy")
+
+    def test_marker_nonce_answer_is_healthy(self):
+        with tempfile.TemporaryDirectory() as td:
+            seat = self._probe(td, "good.py", self._GOOD)
+        self.assertTrue(seat.healthy,
+                        "a genuine uppercase nonce answer must read healthy")
 
 
 if __name__ == "__main__":
