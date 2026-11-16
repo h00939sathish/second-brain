@@ -2304,7 +2304,9 @@ def build_parser() -> argparse.ArgumentParser:
     dispatch_p.add_argument("--tab", action="store_true", help="open it in a terminal window")
     dispatch_p.add_argument("--wait", action="store_true", help="block until it exits")
     dispatch_p.add_argument("--timeout", type=int, default=0)
-    add("auto-cycle", "dispatch the next actionable card exactly once")
+    auto_cycle_p = add("auto-cycle", "dispatch the next actionable card exactly once")
+    auto_cycle_p.add_argument("--project", default="")
+    auto_cycle_p.add_argument("--tab", action="store_true", help="open it in a terminal window")
     runs = add("runs", "dispatch history with exit codes")
     runs.add_argument("--limit", type=int, default=10)
     daemon_p = add("daemon", "poll the board and drive it continuously")
@@ -2485,10 +2487,12 @@ def main(argv=None) -> int:
         if args.cmd in ("daemon", "serve"):
             # Long-running processes manage their own locking.
             return handler(args, out, cfg)
-        if args.cmd in ("guard", "brief", "whoami", "bootstrap", "status", "doctor", "lock", "serve", "events", "receipts", "telemetry", "topology", "seat", "squad", "role", "models", "tui", "attest", "witness", "transcript", "grants", "bypass-grant", "verify-boundary", "wait", "watch", "dispatch"):
+        if args.cmd in ("guard", "brief", "whoami", "bootstrap", "status", "doctor", "lock", "serve", "events", "receipts", "telemetry", "topology", "seat", "squad", "role", "models", "tui", "attest", "witness", "transcript", "grants", "bypass-grant", "verify-boundary", "wait", "watch", "dispatch", "auto-cycle"):
             # Read-only, self-contained, or self-locking: no lock across the whole
             # handler. dispatch self-locks around its board mutations only, so the
             # first-output watchdog never blocks the worker it just launched.
+            # auto-cycle does the same (short-locked move, self-locked dispatch),
+            # otherwise it holds the lock across the watchdog wait.
             return handler(args, out, cfg)
         with lock():
             return handler(args, out, cfg)

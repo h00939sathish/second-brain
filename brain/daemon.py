@@ -15,7 +15,7 @@ import os
 import time
 
 from . import board, coordination, dispatch, workspaces as ws_mod
-from .paths import VAULT, atomic_write, heartbeat_path, now, read_json
+from .paths import VAULT, atomic_write, heartbeat_path, lock, now, read_json
 
 MAX_ATTEMPTS = 3
 
@@ -110,9 +110,12 @@ def auto_cycle(workspace: str = "", project: str = "", tab: bool = False,
 
     slug = step["workspace"]
     if step["from_backlog"]:
+        # Short vault lock, never held across the dispatch wait below: the
+        # daemon loop and /api/auto-cycle call this with no outer lock.
         try:
-            board.move(step["task_id"], "planning", workspace=slug,
-                       notes="picked up by auto-cycle")
+            with lock(command=f"auto-cycle {step['task_id']}", workspace=slug):
+                board.move(step["task_id"], "planning", workspace=slug,
+                           notes="picked up by auto-cycle")
         except Exception as exc:  # keep the loop alive; report instead of dying
             return {"ok": False, "action": "move", "task_id": step["task_id"],
                     "detail": f"could not advance from backlog: {exc}"}
@@ -125,7 +128,10 @@ def auto_cycle(workspace: str = "", project: str = "", tab: bool = False,
         return {"ok": True, "action": "skip", "task_id": step["task_id"],
                 "status": step["status"], "agent": step["agent"], "detail": why}
 
-    result = dispatch.dispatch(step["task_id"], agent=step["agent"], workspace=slug, tab=tab)
+    # self_lock: scope the vault locks to dispatch's own board mutations, so
+    # the first-output watchdog waits lock-free.
+    result = dispatch.dispatch(step["task_id"], agent=step["agent"], workspace=slug,
+                               tab=tab, self_lock=True)
     result.update({"action": "dispatch", "status": step["status"], "detail": why})
     if result.get("ok"):
         clear_attempts(step["task_id"], slug)
