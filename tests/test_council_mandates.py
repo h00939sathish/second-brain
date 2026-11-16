@@ -121,3 +121,112 @@ class TestDecisionAttestation(unittest.TestCase):
         self.assertEqual(deliberation.elected_role(tid, "agy", self.slug), "reviewer")
         self.assertEqual(deliberation.elected_role(tid, "nobody", self.slug), "")
         self.assertEqual(deliberation.elected_role("t-00000000-000000", "agy", self.slug), "")
+
+
+class TestMandateMint(unittest.TestCase):
+    def setUp(self):
+        h.reset_vault()
+        self.slug = h.fresh_workspace("phase3")
+        _write_topology(self.slug)
+        self.tid, self.decision = _authorized_decision(self.slug)
+
+    def _mint(self, seat="qoder", role="orchestrator", source="qoder", target="agy",
+              ttl=600):
+        return grants.mint_council_mandate(self.decision["decision_id"], seat, role,
+                                           source, target, ttl_seconds=ttl,
+                                           workspace=self.slug)
+
+    def test_mint_succeeds_for_an_elected_seat(self):
+        ok, rec = self._mint()
+        self.assertTrue(ok, rec)
+        self.assertEqual(rec["kind"], "council-mandate")
+        self.assertEqual(rec["task_id"], self.tid)
+        self.assertEqual(rec["route"], {"from": "qoder", "to": "agy"})
+        self.assertEqual(rec["decision_id"], self.decision["decision_id"])
+        self.assertEqual(attest.VERIFIED, attest.verify(rec))
+
+    def test_mint_refuses_unelected_seat_role_pair(self):
+        ok, why = self._mint(seat="agy", role="builder")
+        self.assertFalse(ok)
+        self.assertIn("did not elect", why)
+
+    def test_mint_refuses_role_outside_policy(self):
+        _write_topology(self.slug, SEATS_YAML.replace(
+            "[orchestrator, builder, reviewer]", "[orchestrator, builder]"))
+        ok, why = self._mint(seat="agy", role="reviewer")
+        self.assertFalse(ok)
+        self.assertIn("policy does not allow", why)
+
+    def test_mint_refuses_ttl_over_policy_max(self):
+        ok, why = self._mint(ttl=901)
+        self.assertFalse(ok)
+        self.assertIn("exceeds policy maximum", why)
+
+    def test_mint_refuses_after_count_bound(self):
+        self.assertTrue(self._mint(target="agy")[0])
+        self.assertTrue(self._mint(target="opencode")[0])
+        ok, why = self._mint(target="agy", role="reviewer", seat="qoder")
+        self.assertFalse(ok)
+        self.assertIn("maximum for mandates per decision", why)
+
+    def test_mint_refuses_tampered_decision(self):
+        path = deliberation.room_dir(self.tid, self.slug) / "decision.json"
+        data = json.loads(path.read_text(encoding="utf-8"))
+        data.pop("attestation", None)
+        path.write_text(json.dumps(data, indent=2), encoding="utf-8")
+        ok, why = self._mint()
+        self.assertFalse(ok)
+        self.assertIn("not witness-attested", why)
+
+    def test_mint_refuses_without_policy(self):
+        _write_topology(self.slug, SEATS_YAML.split("council_grants:")[0])
+        ok, why = self._mint()
+        self.assertFalse(ok)
+        self.assertIn("no council_grants policy", why)
+
+    def test_mint_requires_operator_pin_under_installed_trust(self):
+        with mock.patch.object(attest, "installed", return_value=True):
+            ok, why = self._mint()
+        self.assertFalse(ok)
+        self.assertIn("not operator-pinned", why)
+
+
+class TestMandateCheck(unittest.TestCase):
+    def setUp(self):
+        h.reset_vault()
+        self.slug = h.fresh_workspace("phase3")
+        _write_topology(self.slug)
+        self.tid, self.decision = _authorized_decision(self.slug)
+        ok, self.rec = grants.mint_council_mandate(
+            self.decision["decision_id"], "qoder", "orchestrator", "qoder", "agy",
+            ttl_seconds=600, workspace=self.slug)
+        self.assertTrue(ok, self.rec)
+
+    def test_check_accepts_the_exact_tuple(self):
+        ok, why = grants.check_mandate("qoder", "qoder", "agy", self.tid,
+                                       "orchestrator", self.slug)
+        self.assertTrue(ok, why)
+        self.assertIn(self.decision["decision_id"], why)
+
+    def test_check_denies_any_mismatch(self):
+        self.assertFalse(grants.check_mandate("qoder", "qoder", "opencode", self.tid,
+                                              "orchestrator", self.slug)[0])
+        self.assertFalse(grants.check_mandate("qoder", "qoder", "agy", self.tid,
+                                              "builder", self.slug)[0])
+        self.assertFalse(grants.check_mandate("qoder", "qoder", "agy", "t-other",
+                                              "orchestrator", self.slug)[0])
+        self.assertFalse(grants.check_mandate("qoder", "qoder", "agy", self.tid,
+                                              "orchestrator", "other-ws")[0])
+
+    def test_expired_mandate_is_denied(self):
+        past = grants._plus(grants._stamp(), -60)
+        rec = dict(self.rec)
+        rec.pop("attestation", None)
+        rec["expires"] = past
+        signed = attest.sign(rec)
+        path = grants.grants_dir() / f"{rec['grant_id']}.json"
+        path.write_text(json.dumps(signed, indent=2), encoding="utf-8")
+        ok, why = grants.check_mandate("qoder", "qoder", "agy", self.tid,
+                                       "orchestrator", self.slug)
+        self.assertFalse(ok)
+        self.assertIn("expired", why)
