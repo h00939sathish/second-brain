@@ -54,6 +54,29 @@ def load_decision(decision_id: str, workspace: str = "") -> Optional[dict]:
     return None
 
 
+def decision_for_task(task_id: str, workspace: str = "") -> Optional[dict]:
+    """The sealed decision record for a task, or None when none was authorized."""
+    slug = workspace or ws_mod.default_workspace()
+    path = room_dir(task_id, slug) / "decision.json"
+    if not path.exists():
+        return None
+    try:
+        record = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    return record if isinstance(record, dict) else None
+
+
+def elected_seat(decision: dict, role: str) -> str:
+    """The agent elected to `role` in this decision, or ''."""
+    if not isinstance(decision, dict) or not role:
+        return ""
+    for seat, elected in (decision.get("elected_roles") or {}).items():
+        if elected == role:
+            return str(seat)
+    return ""
+
+
 def elected_role(task_id: str, seat: str, workspace: str = "") -> str:
     """The execution role this seat was elected to for this task, or ''."""
     slug = workspace or ws_mod.default_workspace()
