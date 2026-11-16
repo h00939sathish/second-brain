@@ -331,3 +331,23 @@ class TestDispatchBurn(unittest.TestCase):
                 res = dispatch.dispatch(self.tid, agent="agy", workspace=self.slug, wait=True)
         self.assertFalse(res["ok"])
         self.assertIn("could not be burned", res["detail"])
+
+
+class TestMandateCli(unittest.TestCase):
+    def setUp(self):
+        h.reset_vault()
+        self.slug = h.fresh_workspace("phase3")
+        _write_topology(self.slug)
+        self.tid, self.decision = _authorized_decision(self.slug)
+
+    def test_mint_then_list(self):
+        code, stdout, stderr = h.run(
+            "mandate", "mint", "--decision", self.decision["decision_id"],
+            "--seat", "qoder", "--role", "orchestrator", "--to", "agy",
+            "-w", self.slug)
+        self.assertEqual(code, 0, stderr)
+        self.assertIn("mandate_", stdout)
+        code, stdout, _ = h.run("mandate", "list", "-w", self.slug)
+        self.assertEqual(code, 0)
+        self.assertIn("qoder", stdout)
+        self.assertIn("agy", stdout)

@@ -1275,6 +1275,45 @@ def cmd_grants(args, out, cfg):
     return out.payload(payload, "\n".join(lines))
 
 
+def cmd_mandate(args, out, cfg):
+    from . import grants
+    action = getattr(args, "action", "") or "list"
+    workspace = getattr(args, "workspace", "") or ""
+
+    if action == "list":
+        rows = grants.list_mandates(workspace=workspace)
+        payload = {"trust_mode": attest.mode(), "mandates": rows}
+        lines = [f"== COUNCIL MANDATES == ({attest.mode()})"]
+        if not rows:
+            lines.append("  none live. Mint one from an attested decision:\n"
+                         "    brain mandate mint --decision <id> --seat <seat> "
+                         "--role <role> --to <target> --ttl 600")
+        for m in rows:
+            route = m.get("route") or {}
+            flag = "EXPIRED" if m["expired"] else str(m["attestation"]).upper()
+            lines.append(f"  {m['grant_id']}  {m['seat']}={m['role']}  "
+                         f"{route.get('from')}->{route.get('to')}  {flag}  "
+                         f"until {m['expires']}")
+        return out.payload(payload, "\n".join(lines))
+
+    if action == "mint":
+        if not (args.decision and args.seat and args.role and args.target):
+            raise BrainError("mandate mint needs --decision, --seat, --role and --to")
+        source = args.source or args.seat
+        ok, result = grants.mint_council_mandate(
+            args.decision, args.seat, args.role, source, args.target,
+            ttl_seconds=args.ttl, workspace=workspace)
+        if not ok:
+            raise BrainError(f"mint refused: {result}")
+        route = result.get("route") or {}
+        return out.payload(
+            {"mandate": result},
+            f"minted {result['grant_id']}: {result['seat']}={result['role']} "
+            f"{route.get('from')}->{route.get('to')} until {result['expires']}")
+
+    raise BrainError(f"unknown mandate action: {action!r}")
+
+
 def cmd_bypass_grant(args, out, cfg):
     """Ask the privileged witness for a grant. It demands a password, so an agent that
     runs this command is refused — which is the point of the whole exercise."""
@@ -2311,6 +2350,14 @@ def build_parser() -> argparse.ArgumentParser:
     bg.add_argument("--reason", required=True, help="the emergency, >= 10 chars")
     bg.add_argument("--minutes", type=int, default=30, help="validity window (max 240)")
     add("grants", "list unspent bypass grants and how far they can be trusted")
+    man = add("mandate", "mint and list council-mandates derived from an attested decision")
+    man.add_argument("action", nargs="?", default="list", choices=["mint", "list"])
+    man.add_argument("--decision", default="", help="decision ID")
+    man.add_argument("--seat", default="", help="elected seat the mandate covers")
+    man.add_argument("--role", default="", choices=list(const.ROLES), help="elected role")
+    man.add_argument("--to", default="", dest="target", help="target seat of the route")
+    man.add_argument("--source", default="", help="source seat of the route (defaults to --seat)")
+    man.add_argument("--ttl", type=int, default=600, help="validity window in seconds")
     add("verify-boundary", "run the adversarial probes and report n blocked / n open")
 
     test_cmd = add("test", "execute tests for a task and record machine receipt")
@@ -2404,7 +2451,7 @@ HANDLERS = {
     "check-files": cmd_check_files, "end": cmd_end, "sessions": cmd_sessions,
     "events": cmd_events,
     "record-evidence": cmd_record_evidence, "attest": cmd_attest, "witness": cmd_witness, "test": cmd_test, "receipts": cmd_receipts,
-    "bypass-grant": cmd_bypass_grant, "grants": cmd_grants,
+    "bypass-grant": cmd_bypass_grant, "grants": cmd_grants, "mandate": cmd_mandate,
     "verify-boundary": cmd_verify_boundary,
     "telemetry": cmd_telemetry,
     "post": cmd_post, "read": cmd_read, "guard": cmd_guard,
