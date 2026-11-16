@@ -1,8 +1,11 @@
 # -*- coding: utf-8 -*-
 """Dispatch must be platform-neutral, and must never spawn a real agent in tests."""
 
+import json
 import pathlib
+import shutil
 import sys
+import tempfile
 import textwrap
 import threading
 import time
@@ -10,7 +13,7 @@ import unittest
 from unittest import mock
 
 import tests.harness as h
-from brain import agents, board, const, coordination, daemon, dispatch, store
+from brain import agents, board, const, coordination, daemon, dispatch, evidence, store
 from brain.paths import lock, lock_status
 
 
@@ -328,6 +331,176 @@ class VaultLockScope(unittest.TestCase):
                 # Exit 0 on a clean launch, 1 when the watchdog terminated the
                 # silent child — both are correct dispatch outcomes.
                 self.assertIn(result_box.get("result"), (0, 1), result_box)
+
+
+class PostLaunchRecordLoss(unittest.TestCase):
+    """Regression t-20261116-3723eb: a post-launch vault write must never be
+    lost because the freshly launched child grabbed the vault lock first.
+
+    The child runs brain commands from its first second and can hold .lock
+    for minutes (its own `engine.py test` receipt holds it by design). The
+    post-launch record and receipt writes took the full-length lock, so the
+    acquire raised TimeoutError *after* a successful launch — no run record,
+    no ok:True, and the caller lost the pid/session it had just started
+    (live 2026-11-16, twice).
+
+    The lock here is the real `brain.paths.lock` against the real launch
+    path — nothing is mocked. Every hold is bounded and every wait has an
+    explicit deadline, so the suite cannot hang.
+    """
+
+    HOLD = 16.0  # just past the parent's default 15s lock-acquire window
+
+    def setUp(self):
+        h.reset_vault()
+        self.slug = h.fresh_workspace("postlock")
+        self.card = board.create_task(title="Do work", workspace=self.slug,
+                                      agent="opencode", files="a.py")
+        self.repo = pathlib.Path(dispatch.__file__).resolve().parent.parent
+        self.tmp = pathlib.Path(tempfile.mkdtemp(prefix="dispatch-postlock-"))
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+
+    def _wait_lock_free(self, seconds=30):
+        """Bounded hygiene wait so a still-holding stub can never stall the
+        next test's reset_vault (an open .lock handle cannot be unlinked on
+        Windows). Never raises."""
+        deadline = time.monotonic() + seconds
+        while time.monotonic() < deadline:
+            if not lock_status()["locked"]:
+                return True
+            time.sleep(0.1)
+        return False
+
+    def _holder_thread(self, hold, wait_for=None, on_held=None, timeout=30):
+        """A thread that takes the REAL vault lock and holds it past the
+        parent's acquire window — the live-incident contention, in-process.
+        wait_for: path that must exist before the lock is taken."""
+        def run():
+            deadline = time.monotonic() + timeout
+            while wait_for is not None and not wait_for.exists():
+                if time.monotonic() > deadline:
+                    return
+                time.sleep(0.05)
+            try:
+                with lock(timeout=60, command="test-holder", workspace=self.slug):
+                    if on_held is not None:
+                        on_held()
+                    time.sleep(hold)
+            except TimeoutError:
+                pass
+        thread = threading.Thread(target=run, daemon=True)
+        thread.start()
+        return thread
+
+    def test_background_record_survives_child_holding_the_lock(self):
+        """The launched child itself takes the vault lock before producing
+        its first output byte: the post-launch record write must not raise
+        and must not be lost."""
+        helper = self.tmp / "lock_helper.py"
+        helper.write_text(textwrap.dedent("""
+            import os, sys, time
+            sys.path.insert(0, os.environ["STUB_REPO"])
+            from brain.paths import lock
+            # Acquire FIRST, then produce output: the parent passing its
+            # first-output watchdog is the proof the child owns .lock now.
+            with lock(timeout=60, command="stub-child",
+                      workspace=os.environ["STUB_WS"]):
+                sys.stdout.write("child holds the vault lock\\n")
+                sys.stdout.flush()
+                time.sleep(float(os.environ["STUB_HOLD"]))
+        """).lstrip(), encoding="utf-8")
+        try:
+            with mock.patch.object(dispatch, "cli_argv",
+                                   return_value=[sys.executable, str(helper)]), \
+                 mock.patch.dict("os.environ", {
+                     "BRAIN_DISPATCH_WINDOW": "8",
+                     "STUB_REPO": str(self.repo),
+                     "STUB_WS": self.slug,
+                     "STUB_HOLD": str(self.HOLD),
+                 }):
+                result = dispatch.dispatch(self.card["id"], workspace=self.slug,
+                                           self_lock=True)
+            self.assertTrue(result["ok"], result)
+            self.assertTrue(result.get("pid"))
+            # The stub child still owns the lock right now, so the record
+            # below was written under contention, not after a lucky window.
+            self.assertTrue(lock_status()["locked"],
+                            "stub child was not holding the lock during the write")
+            run = dispatch.read_run_record(self.slug, self.card["id"])
+            self.assertEqual(run["session_id"], result["session_id"])
+            self.assertEqual(run["agent"], "opencode")
+            self.assertEqual(run["mode"], "background")
+        finally:
+            self._wait_lock_free()
+
+    def test_tab_record_survives_a_holder_that_grabbed_the_lock(self):
+        """Tab mode shares the defect: its record write happens after the
+        launch and must survive a lock holder too. The session is pre-opened
+        so dispatch's tab path contains no pre-launch lock site and the
+        holder can own the lock from the start deterministically."""
+        coordination.start(agent="opencode", workspace=self.slug, project=self.slug,
+                           task="Do work", task_id=self.card["id"], files=["a.py"],
+                           force=True, move_card=True)
+        holder = self._holder_thread(self.HOLD)
+        try:
+            # Headless: open_tab must not open a real terminal window; the
+            # site under test is the record write that follows the launch.
+            with mock.patch.object(dispatch, "TERMINALS", ()):
+                result = dispatch.dispatch(self.card["id"], workspace=self.slug,
+                                           tab=True, self_lock=True)
+            self.assertTrue(result["ok"], result)
+            self.assertTrue(lock_status()["locked"],
+                            "holder was not holding the lock during the write")
+            run = dispatch.read_run_record(self.slug, self.card["id"])
+            self.assertEqual(run["session_id"], result["session_id"])
+            self.assertEqual(run["mode"], "tab")
+        finally:
+            self._wait_lock_free()
+            holder.join(timeout=30)
+
+    def test_wait_receipt_survives_a_holder_when_the_child_exits(self):
+        """Wait mode: the child exits 0 while a third party holds the lock,
+        so both the record and the sealed receipt must still be filed."""
+        marker = self.tmp / "child-ran.txt"
+        ready = self.tmp / "holder-holds.txt"
+        helper = self.tmp / "exit_helper.py"
+        helper.write_text(textwrap.dedent("""
+            import os, pathlib, time
+            pathlib.Path(os.environ["STUB_MARKER"]).write_text("ran", encoding="utf-8")
+            deadline = time.time() + 30
+            while not pathlib.Path(os.environ["STUB_READY"]).exists():
+                if time.time() > deadline:
+                    break
+                time.sleep(0.05)
+        """).lstrip(), encoding="utf-8")
+        holder = self._holder_thread(self.HOLD, wait_for=marker,
+                                     on_held=lambda: ready.write_text("go", encoding="utf-8"))
+        try:
+            with mock.patch.object(dispatch, "cli_argv",
+                                   return_value=[sys.executable, str(helper)]), \
+                 mock.patch.dict("os.environ", {
+                     "STUB_REPO": str(self.repo),
+                     "STUB_MARKER": str(marker),
+                     "STUB_READY": str(ready),
+                 }):
+                result = dispatch.dispatch(self.card["id"], workspace=self.slug,
+                                           wait=True, self_lock=True)
+            self.assertTrue(marker.exists(), "stub child never ran")
+            self.assertTrue(result["ok"], result)
+            self.assertTrue(lock_status()["locked"],
+                            "holder was not holding the lock during the writes")
+            run = dispatch.read_run_record(self.slug, self.card["id"])
+            self.assertEqual(run["returncode"], 0)
+            self.assertEqual(run["session_id"], result["session_id"])
+            receipts = sorted(evidence.receipts_dir(self.slug).glob("rcpt_*.json"))
+            self.assertTrue(receipts, "no receipt was filed for the completed run")
+            sealed = json.loads(receipts[-1].read_text(encoding="utf-8"))
+            self.assertEqual(sealed["task_id"], self.card["id"])
+            self.assertEqual(sealed["session_id"], result["session_id"])
+            self.assertEqual(sealed["exit_code"], 0)
+        finally:
+            self._wait_lock_free()
+            holder.join(timeout=30)
 
 
 class Heartbeat(unittest.TestCase):

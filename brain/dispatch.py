@@ -18,7 +18,7 @@ import signal
 import subprocess
 import sys
 import time
-from contextlib import nullcontext
+from contextlib import ExitStack, contextmanager, nullcontext
 
 from . import board, const, coordination, store, workspaces as ws_mod
 from .errors import AgentUnavailable, NotFound
@@ -77,6 +77,13 @@ def get_executor(agent: str, workspace: str = ""):
 
 def run_dir(workspace: str):
     return logs_dir(workspace)
+
+
+# Brief acquire window for the post-launch writes. Uncontended acquisition is
+# instant, so this still serializes with other mutations in the normal case;
+# a holder that outlasts it is exactly the case where waiting longer changes
+# nothing but latency (the launched child can hold the lock for minutes).
+POST_LAUNCH_LOCK_SECONDS = 2.0
 
 
 def _terminate(proc) -> int:
@@ -271,10 +278,12 @@ def dispatch(task_id: str, agent: str = "", workspace: str = "", tab: bool = Fal
              first_output_seconds: float = None, self_lock: bool = False):
     """Start one agent on one card. Returns a result dict (never raises for a missing CLI).
 
-    self_lock: take short vault locks around the board mutations. Off by
-    default because the CLI and auto-cycle already hold the lock around the
-    whole call; when off, the caller's lock covers the watchdog too — which
-    is exactly the defect this flag lets cmd_dispatch opt out of.
+    self_lock: take the vault locks around the board mutations. Off by default
+    for callers that already hold the lock around the whole call (HTTP); the
+    CLI and auto-cycle pass True so the first-output watchdog waits lock-free.
+    Post-launch writes use _post_launch_lock below — a child that grabs the
+    vault lock first must not cost dispatch its run record or its result
+    (t-20261116-3723eb).
     """
     found = board.get_task(task_id, workspace)
     if not found:
@@ -287,6 +296,35 @@ def dispatch(task_id: str, agent: str = "", workspace: str = "", tab: bool = Fal
         if not self_lock:
             return nullcontext()
         return lock(command=f"dispatch {task_id}", workspace=slug)
+
+    @contextmanager
+    def _post_launch_lock():
+        """Lock for the writes that happen after the child exists: brief
+        acquire, lock-free fallback — never raise after a successful launch.
+
+        The child runs brain commands from its first second and can hold the
+        vault lock for minutes (its own `engine.py test` receipt holds it by
+        design), so the full-length acquire here raised TimeoutError after the
+        launch had already succeeded — no run record, no ok:True, and the
+        caller lost the pid/session it had just started (t-20261116-3723eb,
+        live 2026-11-16 twice). Both post-launch writes are consistent
+        without the global lock: write_run_record is one atomic_write of one
+        per-task file whose readers (read_run_record/all_run_records) never
+        take the lock, and record_receipt seals a uniquely named file and
+        appends events under the event stream's own narrow lock. The brief
+        window still serializes with other mutations in the uncontended case;
+        when a holder outlasts it, writing anyway beats losing the record.
+        Pre-launch sites keep the full-length _vault_lock discipline.
+        """
+        with ExitStack() as stack:
+            if self_lock:
+                try:
+                    stack.enter_context(
+                        lock(timeout=POST_LAUNCH_LOCK_SECONDS,
+                             command=f"dispatch {task_id}", workspace=slug))
+                except TimeoutError:
+                    pass
+            yield
 
     caller = board.resolve_agent(os.environ.get("BRAIN_AGENT", "").strip())
     from . import autotrigger, deliberation, topology
@@ -385,7 +423,7 @@ def dispatch(task_id: str, agent: str = "", workspace: str = "", tab: bool = Fal
     started = now()
     if tab:
         launch = open_tab(f"{canonical}: {task_id}", argv, prompt_file, directory)
-        with _vault_lock():
+        with _post_launch_lock():
             write_run_record(slug, task_id, {
                 "task_id": task_id, "workspace": slug, "agent": canonical,
                 "session_id": session_id, "mode": "tab", "started": started,
@@ -441,7 +479,7 @@ def dispatch(task_id: str, agent: str = "", workspace: str = "", tab: bool = Fal
         return {"ok": False, "agent": canonical, "task_id": task_id, "workspace": slug,
                 "session_id": session_id, "detail": f"failed to start {canonical}: {exc}"}
 
-    with _vault_lock():
+    with _post_launch_lock():
         write_run_record(slug, task_id, {
             "task_id": task_id, "workspace": slug, "agent": canonical,
             "session_id": session_id, "mode": "background", "started": started,
@@ -464,7 +502,7 @@ def dispatch(task_id: str, agent: str = "", workspace: str = "", tab: bool = Fal
         prev_seat = os.environ.get("BRAIN_AGENT")
         try:
             os.environ["BRAIN_AGENT"] = canonical
-            with _vault_lock():
+            with _post_launch_lock():
                 evidence.record_receipt(
                     task_id=task_id,
                     command=" ".join(argv),
