@@ -322,22 +322,19 @@ def mint_council_mandate(decision_id: str, seat: str, role: str, source: str,
     from . import deliberation, topology, workspaces as ws_mod
 
     slug = workspace or ws_mod.default_workspace()
+    if attest.installed():
+        pinned, detail = topology.policy_is_pinned(VAULT, slug)
+        if not pinned:
+            return False, f"council_grants policy is not operator-pinned: {detail}"
     decision = deliberation.load_decision(decision_id, slug)
     if not decision:
         return False, f"no decision {decision_id} on record"
-    try:
-        policy = topology.council_policy(slug)
-    except topology.TopologyError as exc:
-        return False, f"council_grants policy is not operator-pinned: {exc}"
+    policy = topology.council_policy(slug)
     ok, why = validate_mandate_mint(decision, seat, role, source, target,
                                     ttl_seconds, policy, mandate_count(decision_id))
     if not ok:
         return False, why
-    if attest.installed():
-        state, detail = topology.pin_status(slug)
-        if state != "pinned":
-            return False, f"council_grants policy is not operator-pinned: {detail}"
-        if not attest.signer_identity_ok():
+    if attest.installed() and not attest.signer_identity_ok():
             from . import witness
             try:
                 resp = witness.transact({

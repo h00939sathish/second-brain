@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """Phase 3: council-mandate authority (attested decision -> scoped route -> burn)."""
 
+import hashlib
 import json
 import os
 import sys
@@ -8,8 +9,8 @@ import unittest
 from unittest import mock
 
 import tests.harness as h  # noqa: F401  (must import first: redirects the vault)
-from brain import (attest, board, const, deliberation, dispatch, grants, topology,
-                   workspaces as ws_mod)
+from brain import (attest, board, const, deliberation, dispatch, grants, paths,
+                   topology, workspaces as ws_mod)
 from brain.errors import TopologyError
 
 SEATS_YAML = """
@@ -88,6 +89,20 @@ class TestPolicy(unittest.TestCase):
         policy = topology.council_policy(self.slug)
         self.assertEqual(policy["allowed_roles"], ["orchestrator", "builder", "reviewer"])
         self.assertEqual(policy["max_ttl_seconds"], 900)
+
+    def test_policy_is_pinned_checks_hash_and_signature(self):
+        topo = _write_topology(self.slug)
+        digest = hashlib.sha256(topo.read_bytes()).hexdigest()
+        pin = topo.parent / "topology.pin.json"
+        pin.write_text(json.dumps(attest.sign({"kind": "topology-pin",
+                                               "sha256": digest})), encoding="utf-8")
+        ok, why = topology.policy_is_pinned(paths.VAULT, self.slug)
+        self.assertTrue(ok, why)
+        topo.write_text(topo.read_text(encoding="utf-8") + "\n# edited\n",
+                        encoding="utf-8")
+        ok, why = topology.policy_is_pinned(paths.VAULT, self.slug)
+        self.assertFalse(ok)
+        self.assertIn("edited after", why)
 
 
 class TestDecisionAttestation(unittest.TestCase):

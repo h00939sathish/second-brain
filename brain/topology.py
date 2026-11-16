@@ -131,6 +131,33 @@ def council_policy(workspace: str = "") -> dict | None:
     return policy if isinstance(policy, dict) else None
 
 
+def policy_is_pinned(vault_root: Path, workspace: str) -> tuple:
+    """Is the policy block the operator approved? Pure path-based, no globals.
+
+    The witness process holds a `vault` argument, not this module's VAULT, so the
+    check must be expressible against an explicit root.
+    """
+    from . import attest
+
+    meta = Path(vault_root) / "workspaces" / workspace / const.META_DIR
+    topo_path = meta / TOPOLOGY_FILE
+    pin_path_ = meta / PIN_FILE
+    if not topo_path.exists():
+        return False, "no topology.yaml"
+    if not pin_path_.exists():
+        return False, "no signed pin"
+    try:
+        record = json.loads(pin_path_.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return False, "pin is unreadable"
+    if attest.verify(record) != attest.VERIFIED:
+        return False, "pin failed attestation"
+    digest = hashlib.sha256(topo_path.read_bytes()).hexdigest()
+    if str(record.get("sha256") or "") != digest:
+        return False, "topology.yaml was edited after it was pinned"
+    return True, f"sha256={digest[:12]}…"
+
+
 def _validate(data: dict):
     """Validate the topology structure and detect cycles."""
     seats = data.get("seats")

@@ -8,6 +8,7 @@ import time
 import unittest
 import uuid
 from pathlib import Path
+from unittest import mock
 
 import tests.harness as h
 from brain import attest, grants, paths, service, witness
@@ -83,3 +84,17 @@ class WitnessCouncilVerbs(unittest.TestCase):
                                 pipe_name=self.pipe, timeout=10.0)
         self.assertEqual("error", resp.get("status"))
         self.assertIn("not witness-attested", resp.get("error", ""))
+
+    def test_mint_verb_refuses_unpinned_policy(self):
+        with mock.patch.object(attest, "installed", return_value=True):
+            resp = witness.transact(
+                {"action": "mint-council-mandate", "workspace": self.slug,
+                 "decision_id": self.decision["decision_id"],
+                 "seat": "qoder", "role": "orchestrator",
+                 "source": "qoder", "target": "agy", "ttl_seconds": 300},
+                pipe_name=self.pipe, timeout=10.0)
+        self.assertEqual("error", resp.get("status"), resp)
+        self.assertIn("not operator-pinned", resp.get("error", ""))
+        rec, _ = grants.find_mandate("qoder", "qoder", "agy", self.tid,
+                                     "orchestrator", self.slug)
+        self.assertIsNone(rec)

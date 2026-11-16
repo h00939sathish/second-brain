@@ -976,6 +976,15 @@ def _handle_mint_council_mandate(h_pipe, req: dict, vault: Path,
                              kernel32)
         return
 
+    if attest.installed():
+        pinned, detail = topology.policy_is_pinned(vault, workspace)
+        if not pinned:
+            _write_pipe_response(h_pipe, {
+                "status": "error",
+                "error": f"council_grants policy is not operator-pinned: {detail}",
+            }, kernel32)
+            return
+
     decision = None
     room = vault / "workspaces" / workspace / "deliberation"
     if room.is_dir():
