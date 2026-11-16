@@ -1,0 +1,70 @@
+You have been dispatched by the Second Brain board.
+
+Task:    t-20261115-2b801d — Dynamic roles Phase 1: unify canonical role vocabulary
+Status:  [review]        Role: builder (opencode)
+Project: dynamic-roles  Workspace: second-brain
+Files:   brain/const.py,brain/squad.py,brain/debate_loop.py,brain/board.py,brain/telemetry.py,tests/test_roles.py,tests/test_debate_roles.py,tests/test_squad.py,docs/superpowers/plans/2026-11-15-dynamic-roles-phase1.md
+
+## Linked spec [[spec-20261115-9f374c]]
+# Spec: Dynamic roles + debate layer — Phase 1: role unification
+
+## Overview
+Build Phase 1 (role unification) of the dynamic-roles + debate-layer feature.
+
+READ FIRST, in order:
+1. Implementation plan (task-by-task, red-first TDD): `docs/superpowers/plans/2026-11-15-dynamic-roles-phase1.md`
+2. Design spec (architecture + invariants): `docs/superpowers/specs/2026-11-15-dynamic-roles-debate-layer-design.md`
+
+Execute the plan's Tasks 1-5 in order. Canonical role set, verbatim:
+`("orchestrator", "planner", "builder", "reviewer", "tester")`; map squad
+`lead -> orchestrator`, `qa -> tester`. Keep the existing pytest baseline green
+(421 passed / 1 xfailed); never skip, delete, or weaken a test. Updating an
+assertion from a legacy role name to the canonical name is an intentional
+contract change and must preserve behavioral coverage. Commit per task; do not push.
+
+## RESUME STATE (2026-11-15, final close)
+ALL BUILD WORK IS DONE AND REVIEWED. Do not write or change any code.
+- Commits: bd7fc39 (const), 6da0b81 (squad), 0f10518 (debate), 297a2e3 (role_of),
+  3a311a0 (cli display). Nothing pushed.
+- Reviewer verdict APPROVED, posted as ctx-20261115-d94813.
+- Attested execution receipt on file: rcpt_20261115_1794737629675_5b38
+  (pytest tests/ -q, exit 0, attest=OK): 538 passed, 1 skipped, 1 xfailed.
+- Card t-20261115-2b801d is in [review]. Session s-20261115-57f4f1 is finished.
+
+REMAINING WORK (protocol close only, no code):
+KNOWN BUG t-20261115-35e01c: ending a session with no handoff target moves the
+card to [review] EVEN IF IT IS ALREADY [done]. The previous close bounced
+done->review for this reason. Therefore the ORDER below is mandatory:
+1. FIRST end the session this dispatch opened for you (it holds the leases):
+   `"C:\Python314\python.exe" "D:\projects\second-brain\engine.py" -w second-brain end <session-id> --summary "Phase 1 close session"` — no target.
+   The card will sit in [review]; that is expected.
+2. THEN move the card to done:
+   `"C:\Python314\python.exe" "D:\projects\second-brain\engine.py" -w second-brain move t-20261115-2b801d --status done --closure completed
+   --tests "pytest: 538 passed, 1 skipped, 1 xfailed"
+   --notes "Reviewer approved (ctx-20261115-d94813); receipt rcpt_20261115_1794737629675_5b38"`
+   Ownership: you are the worker, so this move is yours to make. Do NOT use --force.
+   If the evidence gate refuses, stop and report the exact refusal — do not bypass it.
+3. Do NOT open any new session after the move (no `brain start`); a new session
+   would re-trigger the demotion bug. Verify with `brain tasks` that the card
+   shows under DONE, and report.
+
+## Execution Phases
+- [ ] **Phase 1:** P1 canonical roles
+
+## Protocol
+
+Your session was already opened for you; it holds this card's file leases, so other
+agents will refuse to touch those files until you finish. Do not edit files outside
+your lease — reserve more with `"C:\Python314\python.exe" "D:\projects\second-brain\engine.py" -w second-brain reserve <session-id> --files ...`.
+
+Next actions:
+
+  1. "C:\Python314\python.exe" "D:\projects\second-brain\engine.py" -w second-brain start --agent opencode --task-id t-20261115-2b801d --files brain/const.py,brain/squad.py,brain/debate_loop.py,brain/board.py,brain/telemetry.py,tests/test_roles.py,tests/test_debate_roles.py,tests/test_squad.py,docs/superpowers/plans/2026-11-15-dynamic-roles-phase1.md
+  2. implement, then run the tests
+  3. "C:\Python314\python.exe" "D:\projects\second-brain\engine.py" -w second-brain end <session-id> --summary "..." --target-agent <the seat you are handing off to> --test-status "pytest: N passed"
+
+Notes for other agents: `"C:\Python314\python.exe" "D:\projects\second-brain\engine.py" -w second-brain post "..."` (visible immediately) or
+`"C:\Python314\python.exe" "D:\projects\second-brain\engine.py" -w second-brain claim "..." --source "..."` if you proved something durable. Do not edit the
+vault by hand; use `brain`.
+
+Begin now.

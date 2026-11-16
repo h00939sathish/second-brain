@@ -1,0 +1,15 @@
+{
+  "task_id": "t-20261115-2b801d",
+  "workspace": "second-brain",
+  "agent": "opencode",
+  "session_id": "s-20261115-212e37",
+  "mode": "background",
+  "started": "2026-11-15T10:17:55Z",
+  "pid": 22596,
+  "returncode": null,
+  "model": "",
+  "log": "D:\\projects\\second-brain\\workspaces\\second-brain\\logs\\t-20261115-2b801d.log",
+  "prompt": "D:\\projects\\second-brain\\workspaces\\second-brain\\logs\\t-20261115-2b801d.prompt.txt",
+  "cwd": "D:\\projects\\second-brain",
+  "finished": ""
+}

@@ -64,6 +64,12 @@ seats:
         to: codex
 
   qoder:
-    role: inactive
-    edges: []
+    role: orchestrator
+    edges:
+      - kind: delegates_to
+        to: opencode
+      - kind: delegates_to
+        to: codex
+      - kind: delegates_to
+        to: agy
 

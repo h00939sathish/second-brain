@@ -1,0 +1,109 @@
+{
+  "card": "t-20261105-48c184",
+  "reviewer": "opencode (t-20261105-9f06e3)",
+  "url": "http://127.0.0.1:3000",
+  "timestamp": "2026-11-15T11:11:32Z",
+  "results": [
+    {
+      "name": "populated-floor-desks-visible",
+      "ok": true,
+      "detail": "48 desk buttons"
+    },
+    {
+      "name": "no-fake-status-or-uptime",
+      "ok": true,
+      "detail": "matches: []"
+    },
+    {
+      "name": "stale-filter-pill-present",
+      "ok": true,
+      "detail": "Stale count=21"
+    },
+    {
+      "name": "stale-filter-consistent",
+      "ok": true,
+      "detail": "pill=21 visible=21 emptyState=False"
+    },
+    {
+      "name": "searchmodal-dialog-semantics",
+      "ok": true,
+      "detail": "role=dialog + aria-modal + label present"
+    },
+    {
+      "name": "searchmodal-focus-on-open",
+      "ok": true,
+      "detail": "activeElement=INPUT"
+    },
+    {
+      "name": "searchmodal-focus-trap",
+      "ok": true,
+      "detail": "escaped to: None"
+    },
+    {
+      "name": "searchmodal-escape-closes",
+      "ok": true,
+      "detail": "modal removed on Escape"
+    },
+    {
+      "name": "searchmodal-focus-restored",
+      "ok": true,
+      "detail": "activeElement=BUTTON"
+    },
+    {
+      "name": "drawer-opens-on-enter",
+      "ok": true,
+      "detail": "aside[role=dialog] visible after Enter on desk"
+    },
+    {
+      "name": "drawer-aria-label",
+      "ok": true,
+      "detail": "aria-label='Agent Detail: Antigravity (Reviewer)'"
+    },
+    {
+      "name": "drawer-focus-trap",
+      "ok": true,
+      "detail": "escaped to: None"
+    },
+    {
+      "name": "task-row-navigation",
+      "ok": true,
+      "detail": "task dialog/detail opened from drawer row"
+    },
+    {
+      "name": "drawer-escape-closes",
+      "ok": true,
+      "detail": "drawer closed on Escape"
+    },
+    {
+      "name": "drawer-focus-restored-to-desk",
+      "ok": true,
+      "detail": "activeElement=BUTTON"
+    },
+    {
+      "name": "desk-visible-focus-indicator",
+      "ok": true,
+      "detail": "outline=solid/2px shadow=none"
+    },
+    {
+      "name": "reduced-motion-pixel-sprite-static",
+      "ok": true,
+      "detail": "sprite animation=none/running"
+    },
+    {
+      "name": "reduced-motion-no-infinite-animations",
+      "ok": false,
+      "detail": "infinite anims: ['w-2 h-2 rounded-full bg-amber-400 animate-pulse']"
+    },
+    {
+      "name": "narrow-viewport-no-h-overflow",
+      "ok": true,
+      "detail": "scrollWidth-clientWidth=0"
+    },
+    {
+      "name": "console-errors-clean",
+      "ok": true,
+      "detail": "0 errors: []"
+    }
+  ],
+  "console_errors": []
+}
