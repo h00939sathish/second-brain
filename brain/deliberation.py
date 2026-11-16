@@ -10,6 +10,7 @@ as the meeting room, moderator, presence monitor, and gatekeeper.
 """
 
 import json
+import os
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
@@ -34,6 +35,55 @@ def has_room(task_id: str, workspace: str = "") -> bool:
     slug = workspace or ws_mod.default_workspace()
     d = room_dir(task_id, slug)
     return d.is_dir() and (d / "context.json").exists()
+
+
+def load_decision(decision_id: str, workspace: str = "") -> Optional[dict]:
+    """The decision record with this id, wherever its room lives."""
+    slug = workspace or ws_mod.default_workspace()
+    root = deliberation_dir(slug)
+    for room in sorted(root.iterdir()):
+        path = room / "decision.json"
+        if not room.is_dir() or not path.exists():
+            continue
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, ValueError):
+            continue
+        if str(data.get("decision_id") or "") == decision_id:
+            return data
+    return None
+
+
+def elected_role(task_id: str, seat: str, workspace: str = "") -> str:
+    """The execution role this seat was elected to for this task, or ''."""
+    slug = workspace or ws_mod.default_workspace()
+    if not seat or not has_room(task_id, slug):
+        return ""
+    ctx = get_room(task_id, slug)["context"]
+    return str((ctx.get("elected_roles") or {}).get(seat) or "")
+
+
+def _seal_decision(decision: dict, slug: str, task_id: str,
+                   rdir: Path) -> tuple:
+    """Attest an AUTHORIZED decision so the mandate chain has a signed root."""
+    from . import attest
+
+    signed, attested = decision, False
+    try:
+        if attest.installed() and os.name == "nt":
+            from . import witness
+            resp = witness.transact({
+                "action": "attest-decision", "workspace": slug,
+                "task_id": task_id, "decision_id": decision["decision_id"],
+            })
+            if resp.get("status") == "ok" and isinstance(resp.get("decision"), dict):
+                signed, attested = resp["decision"], True
+        else:
+            signed, attested = attest.sign(decision), True
+    except Exception:
+        signed, attested = decision, False
+    (rdir / "decision.json").write_text(json.dumps(signed, indent=2), encoding="utf-8")
+    return signed, attested
 
 
 def open_room(task_id: str, workspace: str = "", risk: str = "normal",
@@ -428,7 +478,11 @@ def adjudicate(task_id: str, workspace: str = "", actor: str = "control-plane",
     }
 
     rdir = room_dir(task_id, slug)
-    (rdir / "decision.json").write_text(json.dumps(decision, indent=2), encoding="utf-8")
+    decision, attested = _seal_decision(decision, slug, task_id, rdir)
+    if not attested:
+        events.emit("DECISION_ATTESTATION_FAILED", stage="AUTHORIZE", actor=actor,
+                    workspace=slug, task_id=task_id,
+                    payload={"decision_id": decision_id})
 
     ctx["status"] = "AUTHORIZED"
     ctx["updated_at"] = stamp
@@ -450,6 +504,7 @@ def adjudicate(task_id: str, workspace: str = "", actor: str = "control-plane",
     return {
         "ok": True,
         "status": "AUTHORIZED",
+        "attested": attested,
         "decision": decision,
     }
 

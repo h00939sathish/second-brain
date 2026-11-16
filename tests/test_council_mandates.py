@@ -87,3 +87,37 @@ class TestPolicy(unittest.TestCase):
         policy = topology.council_policy(self.slug)
         self.assertEqual(policy["allowed_roles"], ["orchestrator", "builder", "reviewer"])
         self.assertEqual(policy["max_ttl_seconds"], 900)
+
+
+class TestDecisionAttestation(unittest.TestCase):
+    def setUp(self):
+        h.reset_vault()
+        self.slug = h.fresh_workspace("phase3")
+
+    def test_adjudicated_decision_is_attested_and_loadable(self):
+        tid, decision = _authorized_decision(self.slug)
+        self.assertEqual(decision["status"], "AUTHORIZED")
+        self.assertIn("attestation", decision)
+        on_disk = deliberation.load_decision(decision["decision_id"], self.slug)
+        self.assertIsNotNone(on_disk)
+        self.assertEqual(attest.VERIFIED, attest.verify(on_disk))
+        self.assertEqual(on_disk["task_id"], tid)
+
+    def test_tampered_decision_is_forged(self):
+        tid, decision = _authorized_decision(self.slug)
+        path = deliberation.room_dir(tid, self.slug) / "decision.json"
+        data = json.loads(path.read_text(encoding="utf-8"))
+        data["adjudicator"] = "someone-else"
+        path.write_text(json.dumps(data, indent=2), encoding="utf-8")
+        self.assertEqual(attest.FORGED,
+                         attest.verify(deliberation.load_decision(decision["decision_id"],
+                                                                  self.slug)))
+
+    def test_unknown_decision_id_returns_none(self):
+        self.assertIsNone(deliberation.load_decision("dec_19990101_000000", self.slug))
+
+    def test_elected_role_reads_room_context(self):
+        tid, _ = _authorized_decision(self.slug)
+        self.assertEqual(deliberation.elected_role(tid, "agy", self.slug), "reviewer")
+        self.assertEqual(deliberation.elected_role(tid, "nobody", self.slug), "")
+        self.assertEqual(deliberation.elected_role("t-00000000-000000", "agy", self.slug), "")
