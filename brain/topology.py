@@ -40,6 +40,8 @@ EDGE_KINDS = frozenset({
 # Which edge kinds allow the *source* to route work *to* the target
 ROUTING_EDGES = frozenset({"delegates_to", "collaborates_with", "escalates_to"})
 
+COUNCIL_GRANTS_KEY = "council_grants"
+
 
 def _topo_path(workspace: str = "") -> Path:
     slug = workspace or ws_mod.default_workspace()
@@ -102,6 +104,33 @@ def load(workspace: str = "") -> dict | None:
     return data
 
 
+def _validate_council_grants(policy):
+    """Validate the operator-approved council-mandate policy block."""
+    if not isinstance(policy, dict):
+        raise TopologyError("council_grants must be a mapping")
+    allowed = policy.get("allowed_roles")
+    if not isinstance(allowed, list) or not allowed:
+        raise TopologyError("council_grants.allowed_roles must be a non-empty list")
+    unknown = [r for r in allowed if r not in const.ROLES]
+    if unknown:
+        raise TopologyError(
+            f"council_grants.allowed_roles has unknown roles: {', '.join(map(str, unknown))}"
+        )
+    for key in ("max_ttl_seconds", "max_mandates_per_decision"):
+        value = policy.get(key)
+        if not isinstance(value, int) or isinstance(value, bool) or value <= 0:
+            raise TopologyError(f"council_grants.{key} must be a positive integer")
+
+
+def council_policy(workspace: str = "") -> dict | None:
+    """The validated council-mandate policy for this workspace, or None."""
+    topo = load(workspace)
+    if topo is None:
+        return None
+    policy = topo.get(COUNCIL_GRANTS_KEY)
+    return policy if isinstance(policy, dict) else None
+
+
 def _validate(data: dict):
     """Validate the topology structure and detect cycles."""
     seats = data.get("seats")
@@ -128,6 +157,10 @@ def _validate(data: dict):
 
     # Detect cycles in delegates_to / spawned_by (the ordering edges)
     _detect_cycle(seats)
+
+    policy = data.get(COUNCIL_GRANTS_KEY)
+    if policy is not None:
+        _validate_council_grants(policy)
 
 
 def _detect_cycle(seats: dict):
