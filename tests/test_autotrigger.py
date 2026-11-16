@@ -304,3 +304,75 @@ class TestEnsureAuthority(unittest.TestCase):
         res = autotrigger.ensure_authority(self.task["id"], self.slug, "qoder", "opencode")
         self.assertTrue(res["ok"], res)
         self.assertEqual(res["target"], "agy")
+
+
+class TestDispatchTrigger(unittest.TestCase):
+    def setUp(self):
+        h.reset_vault()
+        self.slug = h.fresh_workspace("phase4")
+        _write_topology(self.slug, ALLOWING_YAML)
+        old = os.environ.get("BRAIN_AGENT")
+        os.environ["BRAIN_AGENT"] = "qoder"
+        self.addCleanup(lambda: os.environ.pop("BRAIN_AGENT", None) if old is None
+                        else os.environ.__setitem__("BRAIN_AGENT", old))
+
+    def _argv(self):
+        return [sys.executable, "-c", "print('child ran')"]
+
+    def _card(self, title=HARD_TITLE, status=""):
+        return board.create_task(title=title, workspace=self.slug,
+                                 agent="opencode", status=status)
+
+    def test_blocked_council_returns_blocked_and_opens_no_session(self):
+        task = self._card()
+        with mock.patch.object(autotrigger, "run_council",
+                               return_value={"status": "BLOCKED",
+                                             "reason": "too few live available seats (need at least 2)"}):
+            res = dispatch.dispatch(task["id"], agent="opencode", workspace=self.slug, wait=True)
+        self.assertFalse(res["ok"])
+        self.assertTrue(res.get("blocked"))
+        active = [s for s in coordination.list_sessions(workspace=self.slug, active_only=True)
+                  if str(s["fm"].get("task_id")) == task["id"]]
+        self.assertEqual(active, [])
+
+    def test_blocked_council_never_falls_back_to_a_direct_dispatch(self):
+        task = self._card()
+        with mock.patch.object(autotrigger, "run_council",
+                               return_value={"status": "BLOCKED", "reason": "no live seats"}), \
+             mock.patch.object(dispatch.subprocess, "Popen",
+                               side_effect=AssertionError("no child may launch")):
+            res = dispatch.dispatch(task["id"], agent="opencode", workspace=self.slug, wait=True)
+        self.assertFalse(res["ok"])
+
+    def test_easy_card_opens_no_room(self):
+        task = self._card(title=EASY_TITLE)
+        with mock.patch.object(dispatch, "cli_argv", return_value=self._argv()):
+            res = dispatch.dispatch(task["id"], agent="opencode", workspace=self.slug, wait=True)
+        self.assertTrue(res["ok"], res)
+        self.assertFalse(deliberation.has_room(task["id"], self.slug))
+
+    def test_review_card_is_never_debated_or_redirected(self):
+        task = self._card(status="review")          # hard title, already in review
+        with mock.patch.object(autotrigger, "ensure_authority",
+                               side_effect=AssertionError("review must not debate")), \
+             mock.patch.object(dispatch, "cli_argv", return_value=self._argv()):
+            res = dispatch.dispatch(task["id"], agent="agy", workspace=self.slug, wait=True)
+        self.assertTrue(res["ok"], res)
+        self.assertEqual(res["agent"], "agy")
+
+    def test_hard_card_dispatches_the_mandate_route_and_burns_it_once(self):
+        _write_topology(self.slug)                  # qoder has no edges
+        task = self._card()
+        # Phase 3 precedent: the setup move runs unseated, then the caller is
+        # seated for the dispatch itself.
+        old = os.environ.pop("BRAIN_AGENT", None)
+        try:
+            _authorize(self.slug, task["id"])
+        finally:
+            os.environ["BRAIN_AGENT"] = old or "qoder"
+        with mock.patch.object(dispatch, "cli_argv", return_value=self._argv()):
+            res = dispatch.dispatch(task["id"], agent="opencode", workspace=self.slug, wait=True)
+        self.assertTrue(res["ok"], res)
+        self.assertEqual(grants.list_mandates(self.slug), [])
+        used = list((grants.grants_dir() / "used").glob("mandate_*.json"))
+        self.assertEqual(len(used), 1)

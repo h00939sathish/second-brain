@@ -289,8 +289,21 @@ def dispatch(task_id: str, agent: str = "", workspace: str = "", tab: bool = Fal
         return lock(command=f"dispatch {task_id}", workspace=slug)
 
     caller = board.resolve_agent(os.environ.get("BRAIN_AGENT", "").strip())
-    from . import deliberation, topology
+    from . import autotrigger, deliberation, topology
     elected = deliberation.elected_role(task_id, caller, slug)
+    pre_execution = str(task["fm"].get("status") or "") in (
+        "backlog", "planning", "ready", "coordinating")
+    hard, _score, _signals = autotrigger.classify(task)
+    if hard and pre_execution:
+        auth = autotrigger.ensure_authority(task_id, slug, caller, canonical)
+        if not auth.get("ok"):
+            return {
+                "ok": False, "agent": canonical, "task_id": task_id, "workspace": slug,
+                "blocked": True,
+                "detail": auth.get("detail") or "the council blocked this dispatch",
+            }
+        canonical = auth["target"]
+        elected = str(auth.get("role") or elected)
     allowed, reason = topology.can_route(caller, canonical, workspace=slug,
                                          task_id=task_id, role=elected)
     if not allowed:
