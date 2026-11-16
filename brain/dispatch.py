@@ -258,8 +258,10 @@ def dispatch(task_id: str, agent: str = "", workspace: str = "", tab: bool = Fal
     canonical = board.resolve_agent(agent or task["fm"].get("agent")) or "opencode"
 
     caller = board.resolve_agent(os.environ.get("BRAIN_AGENT", "").strip())
-    from . import topology
-    allowed, reason = topology.can_route(caller, canonical, workspace=slug)
+    from . import deliberation, topology
+    elected = deliberation.elected_role(task_id, caller, slug)
+    allowed, reason = topology.can_route(caller, canonical, workspace=slug,
+                                         task_id=task_id, role=elected)
     if not allowed:
         raise topology.TopologyError(
             f"dispatch denied by topology: {reason} — name the seat you are routing "
@@ -280,6 +282,19 @@ def dispatch(task_id: str, agent: str = "", workspace: str = "", tab: bool = Fal
 
     directory = run_dir(slug)
     directory.mkdir(parents=True, exist_ok=True)
+
+    # A mandate buys exactly one launch: spend it first, so an unburnable mandate
+    # aborts the dispatch instead of leaving a used authority on disk.
+    if reason.startswith("council-mandate:"):
+        from . import grants
+        spent, spend_why = grants.consume_mandate(caller, caller, canonical, task_id,
+                                                  elected, slug)
+        if not spent:
+            return {
+                "ok": False, "agent": canonical, "task_id": task_id, "workspace": slug,
+                "detail": f"council-mandate could not be burned, dispatch refused: {spend_why}",
+            }
+
     prompt_file = directory / f"{task_id}.prompt.txt"
     log_file = directory / f"{task_id}.log"
     atomic_write(prompt_file, prompt)
@@ -386,15 +401,25 @@ def dispatch(task_id: str, agent: str = "", workspace: str = "", tab: bool = Fal
                            f"exit: {result['returncode']}")}
     if result["returncode"] is not None:
         from . import evidence
-        evidence.record_receipt(
-            task_id=task_id,
-            command=" ".join(argv),
-            exit_code=result["returncode"],
-            workspace=slug,
-            session_id=session_id,
-            cwd=resolve_cwd(slug),
-            transcript_log=str(log_file),
-        )
+        # The receipt speaks for the child's session, which this dispatch launched
+        # on the child's behalf — file it as that seat, not the parent caller.
+        prev_seat = os.environ.get("BRAIN_AGENT")
+        try:
+            os.environ["BRAIN_AGENT"] = canonical
+            evidence.record_receipt(
+                task_id=task_id,
+                command=" ".join(argv),
+                exit_code=result["returncode"],
+                workspace=slug,
+                session_id=session_id,
+                cwd=resolve_cwd(slug),
+                transcript_log=str(log_file),
+            )
+        finally:
+            if prev_seat is None:
+                os.environ.pop("BRAIN_AGENT", None)
+            else:
+                os.environ["BRAIN_AGENT"] = prev_seat
     return {"ok": True, "agent": canonical, "task_id": task_id, "workspace": slug,
             "session_id": session_id, "mode": "background", "pid": result["pid"],
             "log": str(log_file)}

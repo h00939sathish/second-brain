@@ -8,7 +8,8 @@ import unittest
 from unittest import mock
 
 import tests.harness as h  # noqa: F401  (must import first: redirects the vault)
-from brain import attest, board, const, deliberation, grants, topology, workspaces as ws_mod
+from brain import (attest, board, const, deliberation, dispatch, grants, topology,
+                   workspaces as ws_mod)
 from brain.errors import TopologyError
 
 SEATS_YAML = """
@@ -281,3 +282,52 @@ class TestCanRouteMandate(unittest.TestCase):
         ok, why = topology.can_route("qoder", "agy", self.slug,
                                      task_id=self.tid, role="orchestrator")
         self.assertFalse(ok)
+
+
+class TestDispatchBurn(unittest.TestCase):
+    def setUp(self):
+        h.reset_vault()
+        self.slug = h.fresh_workspace("phase3")
+        _write_topology(self.slug)
+        self.tid, self.decision = _authorized_decision(self.slug)
+        old = os.environ.get("BRAIN_AGENT")
+        os.environ["BRAIN_AGENT"] = "qoder"
+        self.addCleanup(lambda: os.environ.pop("BRAIN_AGENT", None) if old is None
+                        else os.environ.__setitem__("BRAIN_AGENT", old))
+
+    def _argv(self):
+        return [sys.executable, "-c", "print('child ran')"]
+
+    def test_dispatch_burns_mandate_once(self):
+        ok, rec = grants.mint_council_mandate(
+            self.decision["decision_id"], "qoder", "orchestrator", "qoder", "agy",
+            ttl_seconds=600, workspace=self.slug)
+        self.assertTrue(ok, rec)
+        with mock.patch.object(dispatch, "cli_argv", return_value=self._argv()):
+            res = dispatch.dispatch(self.tid, agent="agy", workspace=self.slug, wait=True)
+        self.assertTrue(res["ok"], res)
+        self.assertEqual(grants.list_mandates(self.slug), [])
+        used = list((grants.grants_dir() / "used").glob("mandate_*.json"))
+        self.assertEqual(len(used), 1)
+        with mock.patch.object(dispatch, "cli_argv", return_value=self._argv()):
+            with self.assertRaises(topology.TopologyError):
+                dispatch.dispatch(self.tid, agent="agy", workspace=self.slug, wait=True)
+
+    def test_signed_edge_dispatch_spends_nothing(self):
+        with mock.patch.object(dispatch, "cli_argv", return_value=self._argv()):
+            res = dispatch.dispatch(self.tid, agent="opencode", workspace=self.slug, wait=True)
+        self.assertTrue(res["ok"], res)
+        self.assertEqual(grants.list_mandates(self.slug), [])
+        self.assertEqual(list((grants.grants_dir() / "used").glob("mandate_*.json")), [])
+
+    def test_dispatch_refuses_when_burn_fails(self):
+        ok, rec = grants.mint_council_mandate(
+            self.decision["decision_id"], "qoder", "orchestrator", "qoder", "agy",
+            ttl_seconds=600, workspace=self.slug)
+        self.assertTrue(ok, rec)
+        with mock.patch.object(grants, "consume_mandate",
+                               return_value=(False, "cannot retire the mandate file")):
+            with mock.patch.object(dispatch, "cli_argv", return_value=self._argv()):
+                res = dispatch.dispatch(self.tid, agent="agy", workspace=self.slug, wait=True)
+        self.assertFalse(res["ok"])
+        self.assertIn("could not be burned", res["detail"])
