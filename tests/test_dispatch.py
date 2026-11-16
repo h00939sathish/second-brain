@@ -1,7 +1,9 @@
 # -*- coding: utf-8 -*-
 """Dispatch must be platform-neutral, and must never spawn a real agent in tests."""
 
+import pathlib
 import sys
+import textwrap
 import threading
 import time
 import unittest
@@ -123,7 +125,11 @@ class DispatchFlow(unittest.TestCase):
         self.assertEqual(run["returncode"], 0)
 
         from pathlib import Path
-        self.assertIn("brain start", Path(run["prompt"]).read_text(encoding="utf-8"))
+        prompt_text = Path(run["prompt"]).read_text(encoding="utf-8")
+        # t-20261116-f48643: the auto-session exists before the prompt is built,
+        # so the prompt hands it over and must not order a `brain start`.
+        self.assertIn(run["session_id"], prompt_text)
+        self.assertNotIn("brain start", prompt_text)
 
     def test_dispatch_passes_generated_prompt_to_cli_adapter(self):
         self.patcher.stop()
@@ -196,6 +202,68 @@ class DispatchFlow(unittest.TestCase):
         second = daemon.auto_cycle(workspace=self.slug)
         self.assertEqual(first["action"], "dispatch")
         self.assertEqual(second["action"], "skip")
+
+
+class AutoSessionHandover(unittest.TestCase):
+    """Regression t-20261116-f48643: dispatch opens the child's auto-session
+    before the prompt is built, so the prompt must hand that session over. A
+    prompt that orders `brain start` makes every child trip the lease conflict
+    against the very leases dispatch reserved for it — by construction."""
+
+    def setUp(self):
+        h.reset_vault()
+        self.slug = h.fresh_workspace("autosess")
+        self.card = board.create_task(title="Do work", workspace=self.slug,
+                                      agent="opencode", files="a.py")
+        self.engine = (pathlib.Path(dispatch.__file__).resolve().parent.parent
+                       / "engine.py")
+        self.report = h.VAULT / "autosess-report.txt"
+
+    def test_first_protocol_step_runs_without_lease_conflict(self):
+        """A stub CLI executes the prompt's first protocol step against the
+        test vault: the step must succeed, not return a lease-conflict refusal."""
+        stub = textwrap.dedent("""
+            import os, pathlib, re, subprocess, sys, traceback
+            report = pathlib.Path(os.environ["STUB_REPORT"])
+            try:
+                first = re.search(r"^  1\\. (.+)$", sys.stdin.read(), re.M).group(1)
+                m = re.search(r"`brain ([^`]+)`", first)
+                args = (m.group(1) if m else first).strip().split()
+                assert args[0] == "brain", args
+                proc = subprocess.run(
+                    [sys.executable, os.environ["STUB_ENGINE"], "-w",
+                     os.environ["STUB_WS"]] + args[1:],
+                    capture_output=True, text=True, timeout=30,
+                    stdin=subprocess.DEVNULL)
+                report.write_text(
+                    "STEP: " + first + "\\n" + proc.stdout + proc.stderr,
+                    encoding="utf-8")
+            except Exception:
+                report.write_text("STUB-ERROR:\\n" + traceback.format_exc(),
+                                  encoding="utf-8")
+                raise
+        """)
+        argv = [sys.executable, "-c", stub]
+        with mock.patch.object(dispatch, "cli_argv", return_value=argv), \
+             mock.patch.dict("os.environ", {
+                 "STUB_ENGINE": str(self.engine),
+                 "STUB_WS": self.slug,
+                 "STUB_REPORT": str(self.report),
+             }):
+            result = dispatch.dispatch(self.card["id"], workspace=self.slug,
+                                       wait=True, timeout=60)
+        self.assertTrue(result["ok"], result)
+
+        report = self.report.read_text(encoding="utf-8")
+        self.assertNotIn("lease conflict", report,
+                         "the child's first protocol step was refused")
+        self.assertNotIn("REFUSED", report)
+
+        prompt_text = (pathlib.Path(
+            dispatch.read_run_record(self.slug, self.card["id"])["prompt"]
+        ).read_text(encoding="utf-8"))
+        self.assertIn(result["session_id"], prompt_text)
+        self.assertNotIn("brain start", prompt_text)
 
 
 class VaultLockScope(unittest.TestCase):

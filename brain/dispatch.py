@@ -166,8 +166,14 @@ def engine_cmd(workspace: str = "") -> str:
     return f'"{sys.executable}" "{engine}"'
 
 
-def build_prompt(task: dict, workspace: str = "", agent: str = "") -> str:
-    """The brief an agent receives when the board hands it a card."""
+def build_prompt(task: dict, workspace: str = "", agent: str = "",
+                 session_id: str = "") -> str:
+    """The brief an agent receives when the board hands it a card.
+
+    session_id: dispatch opens (or reuses) the child's auto-session before the
+    prompt is built, so the prompt hands that session over instead of ordering
+    a `brain start` the child's own leases would refuse (t-20261116-f48643).
+    """
     fm = task["fm"]
     slug = workspace or task.get("workspace") or ws_mod.default_workspace()
     canonical = board.resolve_agent(agent or fm.get("agent")) or "opencode"
@@ -208,6 +214,16 @@ def build_prompt(task: dict, workspace: str = "", agent: str = "") -> str:
         ],
     }.get(role, [f"brain start --agent {canonical} --task-id {task['id']}"])
 
+    if session_id:
+        # The session exists already; ordering a start would guarantee a
+        # lease-conflict refusal against the very leases it holds.
+        reserve = (f"`brain reserve {session_id} --files {files_arg}`" if files_arg
+                   else f"`brain reserve {session_id}`")
+        steps = [s if not s.startswith("brain start ")
+                 else f"your session is {session_id}; do not start a new one; "
+                      f"reserve more with {reserve}"
+                 for s in steps]
+
     engine = engine_cmd()
     if engine:
         def resolve_step(command_text):
@@ -217,6 +233,8 @@ def build_prompt(task: dict, workspace: str = "", agent: str = "") -> str:
             return f"{engine} -w {slug} {command_text.split(' ', 1)[1]}"
         steps = [resolve_step(s) for s in steps]
 
+    opened = (f"Your session {session_id} was already opened for you" if session_id
+              else "Your session was already opened for you")
     prompt = f"""You have been dispatched by the Second Brain board.
 
 Task:    {task['id']} — {fm.get('title')}
@@ -226,7 +244,7 @@ Files:   {files_arg or '(none declared)'}
 {spec_text}
 ## Protocol
 
-Your session was already opened for you; it holds this card's file leases, so other
+{opened}; it holds this card's file leases, so other
 agents will refuse to touch those files until you finish. Do not edit files outside
 your lease — reserve more with `brain reserve <session-id> --files ...`.
 
@@ -281,12 +299,9 @@ def dispatch(task_id: str, agent: str = "", workspace: str = "", tab: bool = Fal
             f"from (BRAIN_AGENT=<seat>) or carry a grant (`brain bypass-grant`)")
 
     task_model = model or str(task["fm"].get("model") or "")
-    prompt = build_prompt(task, workspace=slug, agent=canonical)
-    if extra_prompt:
-        prompt = prompt + "\n\n" + extra_prompt
-
-    argv = cli_argv(canonical, prompt=prompt, model=task_model)
-    if argv is None:
+    # Presence probe: the prompt content never decides whether the CLI exists,
+    # and the auto-session below must not open when nothing will run in it.
+    if cli_argv(canonical, prompt="", model=task_model) is None:
         return {
             "ok": False, "agent": canonical, "task_id": task_id, "workspace": slug,
             "detail": f"{canonical} CLI not found on PATH (install it, or use "
@@ -309,11 +324,9 @@ def dispatch(task_id: str, agent: str = "", workspace: str = "", tab: bool = Fal
                 "detail": f"council-mandate could not be burned, dispatch refused: {spend_why}",
             }
 
-    prompt_file = directory / f"{task_id}.prompt.txt"
-    log_file = directory / f"{task_id}.log"
-    atomic_write(prompt_file, prompt)
-
-    # Auto-session: identical re-dispatch must not pile up sessions.
+    # Auto-session: identical re-dispatch must not pile up sessions. Resolved
+    # before the prompt is built so the prompt can hand the child its session
+    # instead of ordering a start that the child's own lease will refuse.
     existing = [s for s in coordination.list_sessions(workspace=slug, active_only=True)
                 if str(s["fm"].get("task_id")) == task_id]
     # A card already in review/done is being re-dispatched for a close-only
@@ -340,6 +353,16 @@ def dispatch(task_id: str, agent: str = "", workspace: str = "", tab: bool = Fal
                 os.environ.pop("BRAIN_AGENT", None)
             else:
                 os.environ["BRAIN_AGENT"] = prev_seat
+
+    prompt = build_prompt(task, workspace=slug, agent=canonical, session_id=session_id)
+    if extra_prompt:
+        prompt = prompt + "\n\n" + extra_prompt
+
+    argv = cli_argv(canonical, prompt=prompt, model=task_model)
+
+    prompt_file = directory / f"{task_id}.prompt.txt"
+    log_file = directory / f"{task_id}.log"
+    atomic_write(prompt_file, prompt)
 
     env = agents.child_env(slug)
     # The child is its own seat, whoever dispatched it: without this the child
