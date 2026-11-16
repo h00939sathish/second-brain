@@ -18,10 +18,11 @@ import signal
 import subprocess
 import sys
 import time
+from contextlib import nullcontext
 
 from . import board, const, coordination, store, workspaces as ws_mod
 from .errors import AgentUnavailable, NotFound
-from .paths import VAULT, atomic_write, logs_dir, now, read_json
+from .paths import VAULT, atomic_write, lock, logs_dir, now, read_json
 from . import agents
 
 # Terminals in preference order. Each entry builds the argv around a command string.
@@ -249,13 +250,25 @@ Begin now.
 
 def dispatch(task_id: str, agent: str = "", workspace: str = "", tab: bool = False,
              timeout: int = 0, wait: bool = False, extra_prompt: str = "", model: str = "",
-             first_output_seconds: float = None):
-    """Start one agent on one card. Returns a result dict (never raises for a missing CLI)."""
+             first_output_seconds: float = None, self_lock: bool = False):
+    """Start one agent on one card. Returns a result dict (never raises for a missing CLI).
+
+    self_lock: take short vault locks around the board mutations. Off by
+    default because the CLI and auto-cycle already hold the lock around the
+    whole call; when off, the caller's lock covers the watchdog too — which
+    is exactly the defect this flag lets cmd_dispatch opt out of.
+    """
     found = board.get_task(task_id, workspace)
     if not found:
         raise NotFound(f"task {task_id} not found")
     slug, task = found
     canonical = board.resolve_agent(agent or task["fm"].get("agent")) or "opencode"
+
+    def _vault_lock():
+        # Board mutations only — never held across the child-output wait below.
+        if not self_lock:
+            return nullcontext()
+        return lock(command=f"dispatch {task_id}", workspace=slug)
 
     caller = board.resolve_agent(os.environ.get("BRAIN_AGENT", "").strip())
     from . import deliberation, topology
@@ -287,8 +300,9 @@ def dispatch(task_id: str, agent: str = "", workspace: str = "", tab: bool = Fal
     # aborts the dispatch instead of leaving a used authority on disk.
     if reason.startswith("council-mandate:"):
         from . import grants
-        spent, spend_why = grants.consume_mandate(caller, caller, canonical, task_id,
-                                                  elected, slug)
+        with _vault_lock():
+            spent, spend_why = grants.consume_mandate(caller, caller, canonical, task_id,
+                                                      elected, slug)
         if not spent:
             return {
                 "ok": False, "agent": canonical, "task_id": task_id, "workspace": slug,
@@ -309,11 +323,12 @@ def dispatch(task_id: str, agent: str = "", workspace: str = "", tab: bool = Fal
         prev_seat = os.environ.get("BRAIN_AGENT")
         try:
             os.environ["BRAIN_AGENT"] = canonical
-            session = coordination.start(
-                agent=canonical, workspace=slug, project=str(task["fm"].get("project") or slug),
-                task=str(task["fm"].get("title") or ""), task_id=task_id,
-                files=task["fm"].get("files"), force=True,
-            )
+            with _vault_lock():
+                session = coordination.start(
+                    agent=canonical, workspace=slug, project=str(task["fm"].get("project") or slug),
+                    task=str(task["fm"].get("title") or ""), task_id=task_id,
+                    files=task["fm"].get("files"), force=True,
+                )
             session_id = session["id"]
         finally:
             if prev_seat is None:
@@ -329,12 +344,13 @@ def dispatch(task_id: str, agent: str = "", workspace: str = "", tab: bool = Fal
     started = now()
     if tab:
         launch = open_tab(f"{canonical}: {task_id}", argv, prompt_file, directory)
-        write_run_record(slug, task_id, {
-            "task_id": task_id, "workspace": slug, "agent": canonical,
-            "session_id": session_id, "mode": "tab", "started": started,
-            "model": task_model,
-            "log": str(log_file), "prompt": str(prompt_file), "detail": launch,
-        })
+        with _vault_lock():
+            write_run_record(slug, task_id, {
+                "task_id": task_id, "workspace": slug, "agent": canonical,
+                "session_id": session_id, "mode": "tab", "started": started,
+                "model": task_model,
+                "log": str(log_file), "prompt": str(prompt_file), "detail": launch,
+            })
         return {"ok": True, "agent": canonical, "task_id": task_id, "workspace": slug,
                 "session_id": session_id, "mode": "tab", "detail": launch}
 
@@ -384,14 +400,15 @@ def dispatch(task_id: str, agent: str = "", workspace: str = "", tab: bool = Fal
         return {"ok": False, "agent": canonical, "task_id": task_id, "workspace": slug,
                 "session_id": session_id, "detail": f"failed to start {canonical}: {exc}"}
 
-    write_run_record(slug, task_id, {
-        "task_id": task_id, "workspace": slug, "agent": canonical,
-        "session_id": session_id, "mode": "background", "started": started,
-        "pid": result["pid"], "returncode": result["returncode"],
-        "model": task_model,
-        "log": str(log_file), "prompt": str(prompt_file),
-        "cwd": resolve_cwd(slug), "finished": now() if result["returncode"] is not None else "",
-    })
+    with _vault_lock():
+        write_run_record(slug, task_id, {
+            "task_id": task_id, "workspace": slug, "agent": canonical,
+            "session_id": session_id, "mode": "background", "started": started,
+            "pid": result["pid"], "returncode": result["returncode"],
+            "model": task_model,
+            "log": str(log_file), "prompt": str(prompt_file),
+            "cwd": resolve_cwd(slug), "finished": now() if result["returncode"] is not None else "",
+        })
     if result.get("stalled"):
         return {"ok": False, "agent": canonical, "task_id": task_id, "workspace": slug,
                 "session_id": session_id, "mode": "background", "pid": result["pid"],
@@ -406,15 +423,16 @@ def dispatch(task_id: str, agent: str = "", workspace: str = "", tab: bool = Fal
         prev_seat = os.environ.get("BRAIN_AGENT")
         try:
             os.environ["BRAIN_AGENT"] = canonical
-            evidence.record_receipt(
-                task_id=task_id,
-                command=" ".join(argv),
-                exit_code=result["returncode"],
-                workspace=slug,
-                session_id=session_id,
-                cwd=resolve_cwd(slug),
-                transcript_log=str(log_file),
-            )
+            with _vault_lock():
+                evidence.record_receipt(
+                    task_id=task_id,
+                    command=" ".join(argv),
+                    exit_code=result["returncode"],
+                    workspace=slug,
+                    session_id=session_id,
+                    cwd=resolve_cwd(slug),
+                    transcript_log=str(log_file),
+                )
         finally:
             if prev_seat is None:
                 os.environ.pop("BRAIN_AGENT", None)

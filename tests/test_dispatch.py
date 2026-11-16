@@ -2,11 +2,14 @@
 """Dispatch must be platform-neutral, and must never spawn a real agent in tests."""
 
 import sys
+import threading
+import time
 import unittest
 from unittest import mock
 
 import tests.harness as h
 from brain import agents, board, const, coordination, daemon, dispatch, store
+from brain.paths import lock, lock_status
 
 
 class Portability(unittest.TestCase):
@@ -172,6 +175,70 @@ class DispatchFlow(unittest.TestCase):
         second = daemon.auto_cycle(workspace=self.slug)
         self.assertEqual(first["action"], "dispatch")
         self.assertEqual(second["action"], "skip")
+
+
+class VaultLockScope(unittest.TestCase):
+    """The first-output watchdog must never hold the vault lock.
+
+    Regression for the 2026-11-15 incident: the CLI wrapped dispatch in the
+    vault lock, so a silent child made the dispatcher own `.lock` for the
+    whole window and every other brain command — including the worker it
+    just launched — failed with `busy: could not acquire .lock`.
+    """
+
+    def setUp(self):
+        h.reset_vault()
+        self.slug = h.fresh_workspace("lockscope")
+        self.card = board.create_task(title="Do work", workspace=self.slug,
+                                      agent="opencode", files="a.py")
+
+    def test_concurrent_mutation_succeeds_while_dispatch_waits_for_first_output(self):
+        # A silent child: the dispatch watchdog waits out its whole window.
+        argv = [sys.executable, "-c", "import time; time.sleep(10)"]
+        result_box = {}
+        with mock.patch.object(dispatch, "cli_argv", return_value=argv), \
+             mock.patch.dict("os.environ", {"BRAIN_DISPATCH_WINDOW": "4"}):
+            def runner():
+                result_box["result"] = h.cli.main(
+                    ["dispatch", self.card["id"], "--workspace", self.slug])
+
+            holder = threading.Thread(target=runner, daemon=True)
+            holder.start()
+            try:
+                # The auto-session mutation happens before the launch, so once
+                # the card's session exists the watchdog is about to wait.
+                deadline = time.monotonic() + 10
+                while time.monotonic() < deadline:
+                    if [s for s in coordination.list_sessions(workspace=self.slug)
+                            if str(s["fm"].get("task_id")) == self.card["id"]]:
+                        break
+                    time.sleep(0.05)
+                else:
+                    self.fail("dispatch never opened its session")
+
+                # Another brain command takes the lock while the watchdog
+                # is still waiting for the silent child's first output byte.
+                failure = []
+
+                def mutator():
+                    try:
+                        with lock(timeout=2.0):
+                            coordination.post(text="probe", workspace=self.slug)
+                    except TimeoutError as exc:
+                        failure.append(f"{exc} — lock owner: {lock_status()['owner']}")
+
+                mutator_thread = threading.Thread(target=mutator)
+                mutator_thread.start()
+                mutator_thread.join(timeout=5)
+                self.assertFalse(mutator_thread.is_alive())
+                self.assertEqual([], failure,
+                                 "a concurrent brain mutation was blocked by the "
+                                 "dispatch watchdog holding the vault lock")
+            finally:
+                holder.join(timeout=15)
+                # Exit 0 on a clean launch, 1 when the watchdog terminated the
+                # silent child — both are correct dispatch outcomes.
+                self.assertIn(result_box.get("result"), (0, 1), result_box)
 
 
 class Heartbeat(unittest.TestCase):

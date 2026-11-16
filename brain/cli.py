@@ -1931,7 +1931,7 @@ def api_checks():
 def cmd_dispatch(args, out, cfg):
     result = dispatch.dispatch(args.id, agent=args.agent or "", workspace=_slug(args),
                               tab=args.tab, wait=args.wait, timeout=args.timeout,
-                              model=getattr(args, "model", "") or "")
+                              model=getattr(args, "model", "") or "", self_lock=True)
     if not result.get("ok"):
         out.payload(result, f"dispatch failed: {result.get('detail')}")
         return 1
@@ -2485,8 +2485,10 @@ def main(argv=None) -> int:
         if args.cmd in ("daemon", "serve"):
             # Long-running processes manage their own locking.
             return handler(args, out, cfg)
-        if args.cmd in ("guard", "brief", "whoami", "bootstrap", "status", "doctor", "lock", "serve", "events", "receipts", "telemetry", "topology", "seat", "squad", "role", "models", "tui", "attest", "witness", "transcript", "grants", "bypass-grant", "verify-boundary", "wait", "watch"):
-            # Read-only or self-contained: no lock, so the dashboard never blocks.
+        if args.cmd in ("guard", "brief", "whoami", "bootstrap", "status", "doctor", "lock", "serve", "events", "receipts", "telemetry", "topology", "seat", "squad", "role", "models", "tui", "attest", "witness", "transcript", "grants", "bypass-grant", "verify-boundary", "wait", "watch", "dispatch"):
+            # Read-only, self-contained, or self-locking: no lock across the whole
+            # handler. dispatch self-locks around its board mutations only, so the
+            # first-output watchdog never blocks the worker it just launched.
             return handler(args, out, cfg)
         with lock():
             return handler(args, out, cfg)
