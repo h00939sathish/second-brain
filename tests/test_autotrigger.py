@@ -376,3 +376,35 @@ class TestDispatchTrigger(unittest.TestCase):
         self.assertEqual(grants.list_mandates(self.slug), [])
         used = list((grants.grants_dir() / "used").glob("mandate_*.json"))
         self.assertEqual(len(used), 1)
+
+
+class TestEndToEndCouncilDispatch(unittest.TestCase):
+    def setUp(self):
+        h.reset_vault()
+        self.slug = h.fresh_workspace("phase4")
+        _write_topology(self.slug)                  # qoder has no edge -> mandate path
+        old = os.environ.get("BRAIN_AGENT")
+        os.environ["BRAIN_AGENT"] = "qoder"
+        self.addCleanup(lambda: os.environ.pop("BRAIN_AGENT", None) if old is None
+                        else os.environ.__setitem__("BRAIN_AGENT", old))
+
+    def test_hard_card_debates_elects_and_dispatches_the_elected_builder(self):
+        task = board.create_task(title=HARD_TITLE, workspace=self.slug, agent="opencode")
+        seats = [_seat("qoder", "orchestrator"), _seat("opencode", "builder"),
+                 _seat("agy", "reviewer")]
+        with mock.patch.object(debate_loop, "probe_all", return_value=seats), \
+             mock.patch.object(debate_loop, "busy_agents", return_value=set()), \
+             mock.patch.object(debate_loop, "take_turn", return_value="ok"), \
+             mock.patch.object(debate_loop, "self_select",
+                               side_effect=["orchestrator", "builder", "reviewer"] * 3), \
+             mock.patch.object(dispatch, "cli_argv",
+                               return_value=[sys.executable, "-c", "print('child ran')"]):
+            res = dispatch.dispatch(task["id"], agent="opencode", workspace=self.slug, wait=True)
+
+        self.assertTrue(res["ok"], res)
+        self.assertEqual(res["agent"], "opencode")
+        decision = deliberation.decision_for_task(task["id"], self.slug)
+        self.assertEqual(decision["status"], "AUTHORIZED")
+        self.assertEqual(decision["elected_roles"]["opencode"], "builder")
+        self.assertEqual(grants.list_mandates(self.slug), [])
+        self.assertEqual(len(list((grants.grants_dir() / "used").glob("mandate_*.json"))), 1)
