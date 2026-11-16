@@ -21,6 +21,8 @@ import sys
 import tempfile
 import time
 import uuid
+
+import yaml
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -533,6 +535,15 @@ def _dispatch_client(h_pipe, vault: Path, logger: logging.Logger):
         _handle_exec(h_pipe, req, vault, logger, kernel32)
         return
 
+    if action in ("attest-decision", "mint-council-mandate"):
+        # Crypto-gated, never elevation-gated: the inputs must already be attested,
+        # so any agent may ask — and the witness refuses unless the chain holds.
+        if action == "attest-decision":
+            _handle_attest_decision(h_pipe, req, vault, logger, kernel32)
+        else:
+            _handle_mint_council_mandate(h_pipe, req, vault, logger, kernel32)
+        return
+
     if action in ("pin-topology", "grant-bypass"):
         # Gated operations: require Administrator elevation on the caller process
         if not is_caller_token_elevated(h_pipe):
@@ -905,3 +916,141 @@ def _handle_grant_bypass(h_pipe, req: dict, vault: Path, logger: logging.Logger,
 
     token = signed["attestation"]["sig"] + "." + nonce
     _write_pipe_response(h_pipe, {"status": "ok", "token": token, "grant": signed}, kernel32)
+
+
+def _handle_attest_decision(h_pipe, req: dict, vault: Path, logger: logging.Logger, kernel32):
+    """Sign the AUTHORIZED decision re-read from the vault, never a caller dict."""
+    workspace = req.get("workspace", "")
+    task_id = req.get("task_id", "")
+    decision_id = req.get("decision_id", "")
+    if not (_safe_token(workspace) and _safe_token(task_id) and _safe_token(decision_id)):
+        _write_pipe_response(h_pipe, {"status": "error",
+                                      "error": "invalid workspace/task/decision token"},
+                             kernel32)
+        return
+    path = vault / "workspaces" / workspace / "deliberation" / task_id / "decision.json"
+    try:
+        decision = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        _write_pipe_response(h_pipe, {"status": "error",
+                                      "error": f"cannot read decision: {exc}"}, kernel32)
+        return
+    if (str(decision.get("decision_id") or "") != decision_id
+            or str(decision.get("task_id") or "") != task_id
+            or decision.get("status") != "AUTHORIZED"):
+        _write_pipe_response(h_pipe, {"status": "error",
+                                      "error": "decision is not an AUTHORIZED record "
+                                               "for this task"}, kernel32)
+        return
+    try:
+        signed = attest.sign(decision)
+    except Exception as exc:
+        _write_pipe_response(h_pipe, {"status": "error",
+                                      "error": f"signing failed: {exc}"}, kernel32)
+        return
+    path.write_text(json.dumps(signed, indent=2, default=str) + "\n", encoding="utf-8")
+    try:
+        seal_dacl(path, 0o644)
+    except Exception:
+        pass
+    _write_pipe_response(h_pipe, {"status": "ok", "decision": signed}, kernel32)
+
+
+def _handle_mint_council_mandate(h_pipe, req: dict, vault: Path,
+                                 logger: logging.Logger, kernel32):
+    """Re-run every mandate gate against on-disk state, then sign."""
+    from . import grants, topology
+
+    workspace = req.get("workspace", "")
+    decision_id = req.get("decision_id", "")
+    seat = req.get("seat", "")
+    role = req.get("role", "")
+    source = req.get("source", "")
+    target = req.get("target", "")
+    try:
+        ttl_seconds = int(req.get("ttl_seconds") or 0)
+    except (TypeError, ValueError):
+        ttl_seconds = 0
+    if not all(_safe_token(v) for v in (workspace, decision_id, seat, role, source, target)):
+        _write_pipe_response(h_pipe, {"status": "error", "error": "invalid token in request"},
+                             kernel32)
+        return
+
+    decision = None
+    room = vault / "workspaces" / workspace / "deliberation"
+    if room.is_dir():
+        for d in sorted(room.iterdir()):
+            p = d / "decision.json"
+            if not p.is_file():
+                continue
+            try:
+                data = json.loads(p.read_text(encoding="utf-8"))
+            except (OSError, json.JSONDecodeError):
+                continue
+            if str(data.get("decision_id") or "") == decision_id:
+                decision = data
+                break
+
+    policy = None
+    topo_path = vault / "workspaces" / workspace / "meta" / "topology.yaml"
+    try:
+        raw = yaml.safe_load(topo_path.read_text(encoding="utf-8")) if topo_path.exists() else None
+        if isinstance(raw, dict):
+            policy = raw.get(topology.COUNCIL_GRANTS_KEY)
+            if policy is not None:
+                topology._validate_council_grants(policy)
+    except Exception as exc:
+        _write_pipe_response(h_pipe, {"status": "error",
+                                      "error": f"policy unreadable: {exc}"}, kernel32)
+        return
+
+    grants_dir = vault / "grants"
+    count = 0
+    candidates = list(grants_dir.glob("mandate_*.json")) \
+        + list((grants_dir / "used").glob("mandate_*.json"))
+    for p in candidates:
+        try:
+            rec = json.loads(p.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        if (str(rec.get("kind") or "") == grants.MANDATE_KIND
+                and str(rec.get("decision_id") or "") == decision_id):
+            count += 1
+
+    ok, why = grants.validate_mandate_mint(decision, seat, role, source, target,
+                                           ttl_seconds, policy, count)
+    if not ok:
+        _write_pipe_response(h_pipe, {"status": "error", "error": why}, kernel32)
+        return
+
+    nonce = os.urandom(16).hex()
+    now = datetime.now(timezone.utc)
+    record = {
+        "kind": grants.MANDATE_KIND,
+        "grant_id": f"mandate_{nonce[:12]}",
+        "nonce": nonce,
+        "decision_id": decision_id,
+        "task_id": str(decision.get("task_id") or ""),
+        "seat": seat,
+        "role": role,
+        "route": {"from": source, "to": target},
+        "workspace": workspace,
+        "issued": now.strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "expires": (now + timedelta(seconds=ttl_seconds)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "single_use": True,
+        "minted_by": "witness",
+    }
+    try:
+        signed = attest.sign(record)
+    except Exception as exc:
+        _write_pipe_response(h_pipe, {"status": "error",
+                                      "error": f"signing failed: {exc}"}, kernel32)
+        return
+    grants_dir.mkdir(parents=True, exist_ok=True)
+    grant_file = grants_dir / f"{record['grant_id']}.json"
+    grant_file.write_text(json.dumps(signed, indent=2, default=str) + "\n", encoding="utf-8")
+    try:
+        seal_dacl(grant_file, 0o644)
+    except Exception:
+        pass
+    _write_pipe_response(h_pipe, {"status": "ok", "mandate": signed}, kernel32)
