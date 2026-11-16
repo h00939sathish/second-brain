@@ -34,6 +34,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -138,27 +139,74 @@ def _child_env() -> dict:
     return {k: v for k, v in os.environ.items() if k not in _QODER_SESSION_ENV}
 
 
+#: After a timeout the whole tree is killed; if a detached orphan STILL holds
+#: the pipe handles, this is the extra time communicate() gets to see EOF
+#: before _run gives up on the captured output (a daemon reader thread leaks).
+PIPE_GRACE = 5
+
+
+def _kill_tree(proc: subprocess.Popen) -> None:
+    """End the whole process tree, dispatch._terminate pattern.
+
+    A timeout kill of the direct child leaves wrapper-spawned grandchildren
+    alive and holding our stdout/stderr pipe handles, which blocks
+    communicate() forever on Windows (freebuff.exe incident, 2026-11-15).
+    The tree kill must happen from the child's pid while the parent link
+    still exists. POSIX children run in their own session, so the group is
+    exactly the tree.
+    """
+    try:
+        if os.name == "nt":
+            subprocess.run(["taskkill", "/T", "/F", "/PID", str(proc.pid)],
+                           capture_output=True, timeout=15)
+        else:
+            os.killpg(os.getpgid(proc.pid), signal.SIGKILL)
+    except (OSError, subprocess.SubprocessError):
+        pass
+    try:
+        proc.kill()  # the direct child itself, as a fallback
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+
 def _run(argv: list[str], stdin: str | None, timeout: int) -> tuple[int, str, str]:
-    """Run a CLI headlessly. On timeout, return whatever it managed to say.
+    """Run a CLI headlessly. On timeout, kill the whole tree and return
+    within timeout + PIPE_GRACE whatever it managed to say.
 
     Partial output matters: a misconfigured seat (claude's model-catalog error)
     prints its error and then hangs, so killing it with no output hides the
     actual reason behind a bare "timed out".
     """
     try:
-        p = subprocess.run(
+        p = subprocess.Popen(
             argv,
-            input=stdin if stdin is not None else None,
-            capture_output=True,
+            stdin=subprocess.PIPE if stdin is not None else None,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
             text=True,
-            timeout=timeout,
             env=_child_env(),
+            **({} if os.name == "nt" else {"start_new_session": True}),
         )
-        return p.returncode, p.stdout, p.stderr
-    except subprocess.TimeoutExpired as e:
-        out = e.stdout.decode() if isinstance(e.stdout, bytes) else (e.stdout or "")
-        err = e.stderr.decode() if isinstance(e.stderr, bytes) else (e.stderr or "")
-        return 124, out, err
+    except FileNotFoundError as e:
+        return 127, "", str(e)
+    try:
+        out, err = p.communicate(input=stdin, timeout=timeout)
+        return p.returncode, out or "", err or ""
+    except subprocess.TimeoutExpired:
+        _kill_tree(p)
+        try:
+            # Bounded: after the tree kill the pipes close and this returns
+            # quickly. If an escaped orphan still holds them, communicate()
+            # raises again and we return rather than hang forever.
+            out, err = p.communicate(timeout=PIPE_GRACE)
+        except (subprocess.TimeoutExpired, OSError):
+            try:
+                p.wait(timeout=0)  # reap the direct child if it finished
+            except (subprocess.TimeoutExpired, OSError, ValueError):
+                pass
+            rc = 124 if p.returncode is None else p.returncode
+            return rc, "", ""
+        return 124, out or "", err or ""
     except FileNotFoundError as e:
         return 127, "", str(e)
 
