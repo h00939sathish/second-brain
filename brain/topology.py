@@ -195,7 +195,8 @@ def _detect_cycle(seats: dict):
             dfs(s)
 
 
-def can_route(source: str, target: str, workspace: str = "") -> tuple[bool, str]:
+def can_route(source: str, target: str, workspace: str = "",
+              task_id: str = "", role: str = "") -> tuple[bool, str]:
     """May *source* route work to *target*? Denied unless a declared edge says yes.
 
     Inside a declared topology the graph is exhaustive: an undeclared name is not a
@@ -204,7 +205,8 @@ def can_route(source: str, target: str, workspace: str = "") -> tuple[bool, str]
 
     When the policy denies, the caller gets one more chance: a human-minted grant,
     which is *spent* on the attempt either way, so it buys one step over the line and
-    nothing else.
+    nothing else. A live council-mandate authorizes an otherwise-undeclared route for
+    exactly one task; it is validated here and burned at dispatch.
     """
     slug = workspace or ws_mod.default_workspace()
     topo = load(slug)
@@ -231,6 +233,13 @@ def can_route(source: str, target: str, workspace: str = "") -> tuple[bool, str]
     for edge in seats[target].get("edges", []):
         if edge.get("to") == source and edge.get("kind") == "collaborates_with":
             return True, f"edge: {target} --collaborates_with--> {source} (bidirectional)"
+
+    if task_id and role:
+        from . import grants
+        ok, why = grants.check_mandate(seat=source, source=source, target=target,
+                                       task_id=task_id, role=role, workspace=slug)
+        if ok:
+            return True, f"council-mandate: {why}"
 
     return _escape(slug, source, target, _denial(seats, source, target))
 

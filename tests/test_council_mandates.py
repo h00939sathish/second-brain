@@ -230,3 +230,54 @@ class TestMandateCheck(unittest.TestCase):
                                        "orchestrator", self.slug)
         self.assertFalse(ok)
         self.assertIn("expired", why)
+
+
+class TestCanRouteMandate(unittest.TestCase):
+    def setUp(self):
+        h.reset_vault()
+        self.slug = h.fresh_workspace("phase3")
+        _write_topology(self.slug)
+        self.tid, self.decision = _authorized_decision(self.slug)
+
+    def _mint(self, target="agy"):
+        ok, rec = grants.mint_council_mandate(
+            self.decision["decision_id"], "qoder", "orchestrator", "qoder", target,
+            ttl_seconds=600, workspace=self.slug)
+        self.assertTrue(ok, rec)
+        return rec
+
+    def test_undeclared_edge_denied_without_mandate(self):
+        ok, why = topology.can_route("qoder", "agy", self.slug,
+                                     task_id=self.tid, role="orchestrator")
+        self.assertFalse(ok)
+        self.assertIn("no routing edge", why)
+
+    def test_live_mandate_authorizes_and_is_not_spent(self):
+        self._mint()
+        ok, why = topology.can_route("qoder", "agy", self.slug,
+                                     task_id=self.tid, role="orchestrator")
+        self.assertTrue(ok, why)
+        self.assertTrue(why.startswith("council-mandate:"), why)
+        ok, why = topology.can_route("qoder", "agy", self.slug,
+                                     task_id=self.tid, role="orchestrator")
+        self.assertTrue(ok, "a check must not burn the mandate")
+
+    def test_signed_edge_wins_and_ignores_mandates(self):
+        ok, why = topology.can_route("qoder", "opencode", self.slug,
+                                     task_id=self.tid, role="orchestrator")
+        self.assertTrue(ok, why)
+        self.assertTrue(why.startswith("edge:"), why)
+
+    def test_no_task_id_means_no_mandate_lookup(self):
+        self._mint()
+        ok, _ = topology.can_route("qoder", "agy", self.slug)
+        self.assertFalse(ok)
+
+    def test_burned_mandate_no_longer_authorizes(self):
+        self._mint()
+        ok, why = grants.consume_mandate("qoder", "qoder", "agy", self.tid,
+                                         "orchestrator", self.slug)
+        self.assertTrue(ok, why)
+        ok, why = topology.can_route("qoder", "agy", self.slug,
+                                     task_id=self.tid, role="orchestrator")
+        self.assertFalse(ok)
