@@ -145,6 +145,13 @@ def _child_env() -> dict:
 PIPE_GRACE = 5
 
 
+def _exc_text(x):
+    """TimeoutExpired partial output is bytes on POSIX even under text=True."""
+    if isinstance(x, bytes):
+        return x.decode("utf-8", "replace")
+    return x
+
+
 def _kill_tree(proc: subprocess.Popen) -> None:
     """End the whole process tree, dispatch._terminate pattern.
 
@@ -192,20 +199,34 @@ def _run(argv: list[str], stdin: str | None, timeout: int) -> tuple[int, str, st
     try:
         out, err = p.communicate(input=stdin, timeout=timeout)
         return p.returncode, out or "", err or ""
-    except subprocess.TimeoutExpired:
+    except subprocess.TimeoutExpired as first:
         _kill_tree(p)
+        # Keep whatever the child said before the timeout (claude's
+        # model-catalog error prints, then hangs). POSIX carries the partials
+        # on the exception as bytes even under text=True; Windows has nothing
+        # until the pipes close, so a retried communicate is the only source.
+        out = _exc_text(first.stdout)
+        err = _exc_text(first.stderr)
         try:
             # Bounded: after the tree kill the pipes close and this returns
             # quickly. If an escaped orphan still holds them, communicate()
             # raises again and we return rather than hang forever.
-            out, err = p.communicate(timeout=PIPE_GRACE)
-        except (subprocess.TimeoutExpired, OSError):
+            more_out, more_err = p.communicate(timeout=PIPE_GRACE)
+        except (subprocess.TimeoutExpired, OSError) as second:
+            if getattr(second, "stdout", None):
+                out = _exc_text(second.stdout)
+            if getattr(second, "stderr", None):
+                err = _exc_text(second.stderr)
             try:
                 p.wait(timeout=0)  # reap the direct child if it finished
             except (subprocess.TimeoutExpired, OSError, ValueError):
                 pass
-            rc = 124 if p.returncode is None else p.returncode
-            return rc, "", ""
+        else:
+            out = more_out if more_out is not None else out
+            err = more_err if more_err is not None else err
+        # A timed-out run is a timeout, whatever the direct child's exit
+        # code was: a launcher that spawns the real CLI and exits 0 must
+        # not make a probe look healthy.
         return 124, out or "", err or ""
     except FileNotFoundError as e:
         return 127, "", str(e)

@@ -89,5 +89,50 @@ class RunTimeoutOrphan(unittest.TestCase):
                              f"grandchild {gc_pid} survived the tree kill")
 
 
+# The launcher shape: a wrapper that spawns the real CLI as a grandchild
+# (inheriting the pipe handles) and exits 0 immediately. The tree kill
+# cannot reach the grandchild from a dead parent, so _run must decide on
+# its own that a timed-out run is a timeout. The grandchild sleeps only
+# ~60s so a leaked orphan is harmless; the test reaps it.
+_GC_60 = ("import os, sys, time; "
+          "open(sys.argv[1], 'w').write(str(os.getpid())); time.sleep(60)")
+_LAUNCHER = (
+    "import subprocess, sys\n"
+    "subprocess.Popen([sys.executable, '-c', %r, sys.argv[1]])\n" % _GC_60
+)
+
+
+class RunTimeoutLauncherExited(unittest.TestCase):
+    def test_timeout_returns_124_even_when_launcher_exits_zero(self):
+        with tempfile.TemporaryDirectory() as td:
+            child = os.path.join(td, "launcher.py")
+            pidfile = os.path.join(td, "gc.pid")
+            with open(child, "w", encoding="utf-8") as f:
+                f.write(_LAUNCHER)
+
+            start = time.monotonic()
+            code, out, err = debate_loop._run([sys.executable, child, pidfile],
+                                              None, 2)
+            elapsed = time.monotonic() - start
+
+            self.assertEqual(code, 124,
+                             "a timed-out run must never look healthy, even "
+                             "when the direct child exited 0")
+            self.assertLess(elapsed, 20, "timeout must be bounded by grace")
+
+            # Clean up our own orphan: the tree kill cannot reach a
+            # grandchild whose parent is gone (bounded: <= 2s for pid file).
+            gc_pid = None
+            for _ in range(20):
+                try:
+                    gc_pid = int(open(pidfile).read())
+                    break
+                except (OSError, ValueError):
+                    time.sleep(0.1)
+            if gc_pid is None:
+                self.fail("grandchild never wrote its pid file")
+            _reap(gc_pid)
+
+
 if __name__ == "__main__":
     unittest.main()
