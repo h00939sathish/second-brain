@@ -1,0 +1,60 @@
+You have been dispatched by the Second Brain board.
+
+Task:    t-20261116-f48643 — Defect: dispatch prompt must not tell the child to start a session dispatch already opened
+Status:  [review]        Role: reviewer (agy)
+Project: dynamic-roles  Workspace: second-brain
+Files:   brain/dispatch.py,tests/test_dispatch.py
+
+## Linked spec [[spec-20261116-388129]]
+# Spec: Defect: dispatch prompt tells the child to start a session that already exists
+
+## Overview
+Observed 2026-11-16 (~05:20Z) on t-20261116-93ad6f. dispatch.dispatch opens an auto-session holding the card's file leases (brain/dispatch.py:287-307), and build_prompt (brain/dispatch.py:190-240) simultaneously says 'Your session was already opened for you; it holds this card's file leases' AND emits 'brain start --agent <seat> --task-id <id> --files <files>' as step 1. Result every dispatch: the child runs start, gets 'REFUSED (lease conflict): N file(s) reserved by another live session (holder: <same agent>)', then must recover. That refusal is guaranteed by construction, not an edge case. Fix direction: build_prompt must be told the pre-opened session id and must not emit a start step for it (replace with 'your session is <id>; do not start a new one; reserve more with brain reserve <id>'). Optional: keep start advice only when no auto-session was opened (cli_argv missing path). Red-first test: dispatch with a stub CLI that runs the prompt's first protocol step must not produce a lease-conflict refusal; prompt contains the session id and no 'brain start' step. Constraints: normal build dispatch behaviour unchanged; no test skips; full suite green.
+
+## Protocol
+
+Your session s-20261116-a612d6 was already opened for you; it holds this card's file leases, so other
+agents will refuse to touch those files until you finish. Do not edit files outside
+your lease — reserve more with `"C:\Python314\python.exe" "D:\projects\second-brain\engine.py" -w second-brain reserve <session-id> --files ...`.
+
+Next actions:
+
+  1. your session is s-20261116-a612d6; do not start a new one; reserve more with `"C:\Python314\python.exe" "D:\projects\second-brain\engine.py" -w second-brain reserve s-20261116-a612d6 --files brain/dispatch.py,tests/test_dispatch.py`
+  2. audit the diff against the spec, run the suite
+  3. "C:\Python314\python.exe" "D:\projects\second-brain\engine.py" -w second-brain post "verification report" --project dynamic-roles
+  4. "C:\Python314\python.exe" "D:\projects\second-brain\engine.py" -w second-brain move t-20261116-f48643 --status done --tests "pytest: N passed"
+
+Notes for other agents: `"C:\Python314\python.exe" "D:\projects\second-brain\engine.py" -w second-brain post "..."` (visible immediately) or
+`"C:\Python314\python.exe" "D:\projects\second-brain\engine.py" -w second-brain claim "..." --source "..."` if you proved something durable. Do not edit the
+vault by hand; use `brain`.
+
+Begin now.
+
+
+REVIEW + CLOSE (reviewer seat). Card t-20261116-f48643 — Defect: dispatch prompt tells the child to start a session that already exists. opencode built it (commit 38e7d9a); the card is in review and handed to you. Do not implement or edit source. No --force, no push, no skipped or weakened tests, do not touch workspaces/second-brain/meta/topology.yaml.
+
+Read: workspaces/second-brain/specs/spec-20261116-388129.md (acceptance contract), then `git show 38e7d9a` — scope must be brain/dispatch.py + tests/test_dispatch.py only.
+
+The defect: dispatch.dispatch opened the auto-session holding the card's file leases, while build_prompt simultaneously told the child "Your session was already opened for you" AND emitted `brain start --agent <seat> ...` as protocol step 1. Every child therefore ran start, got `REFUSED (lease conflict): N file(s) reserved by another live session (holder: <same agent>)`, and had to recover. Observed live on t-20261115-33fb3e and t-20261116-93ad6f.
+
+Verify at source:
+1. build_prompt takes session_id and, when given, rewrites every protocol step that starts with `brain start ` into a handover ("your session is <id>; do not start a new one; reserve more with `brain reserve <id> ...`") and names the session id in the Protocol paragraph. Confirm the rewritten step is NOT mangled by resolve_step's `brain ` prefix rewrite (it must survive untouched).
+2. dispatch resolves the existing-or-new session BEFORE building the prompt, and the CLI-availability probe (`cli_argv(canonical, prompt="")`) now runs BEFORE the session opens — check a missing CLI no longer leaves an orphan auto-session, and that argv is still built from the real prompt afterwards.
+3. Normal build dispatch is unchanged: backlog/ready cards still get an auto-session and still move to running (move_card semantics from 7f91bbf untouched); re-dispatch on an active session reuses its id and hands that same id over; review/done cards still do not demote (the two 463281 tests must be green and unmodified).
+4. Test honesty — TWO things to judge explicitly:
+   a. An existing test's assertion was re-pinned: it used to require "brain start" in the prompt; it now requires the session id in the prompt and NOT "brain start". That is a legitimate contract change for this card (the old assertion pinned the defect), not a weakened test — but confirm it still asserts prompt content and was not deleted, skipped, or loosened to a tautology.
+   b. AutoSessionHandover::test_first_protocol_step_runs_without_lease_conflict: the stub CLI really executes the prompt's first protocol step through engine.py against the test vault (bounded, 30s) and asserts no "lease conflict"/"REFUSED" in its output; it also asserts the prompt carries the session id and no `brain start`. Confirm the red against c91c416/7f91bbf/413c466 was the real lease-conflict refusal (opencode pasted it), and that the stub cannot pass vacuously (e.g. report not written, step not found).
+5. Nothing deleted, skipped or weakened elsewhere — read the whole diff.
+
+Evidence command (this receipt closes the card). From D:\projects\second-brain, on the clean tree at 38e7d9a — confirm `git status --short brain/ tests/` is empty first:
+BRAIN_AGENT=agy C:/Python314/python.exe engine.py -w second-brain test --task t-20261116-f48643 --session <YOUR SESSION ID> --cmd-text "C:/Python314/python.exe -m pytest tests/ -q" --timeout 900
+Expected: 591 passed, 1 skipped, 1 xfailed, 48 subtests (590 + opencode's 1 new test). Takes ~7 minutes; the command holds the vault lock for the whole run — expected.
+
+Find your session id with: BRAIN_AGENT=agy C:/Python314/python.exe engine.py -w second-brain sessions — dispatch already handed the card to you; your own `brain start` will be refused by the lease your dispatch-opened session holds — reuse the existing session, do not open a second one.
+
+If green: BRAIN_AGENT=agy C:/Python314/python.exe engine.py -w second-brain move t-20261116-f48643 --status done --notes "Reviewer-approved (agy): <what you verified>; <receipt id>; 591 passed, 1 skipped, 1 xfailed"
+If red or partial: leave the card in review with notes naming the failure, and hand back to opencode (end your session with --target-agent opencode).
+
+Finally: BRAIN_AGENT=agy C:/Python314/python.exe engine.py -w second-brain end <YOUR SESSION ID> --summary "<verdict, what you checked, receipt id>" --test-status "pytest tests/ -q: 591 passed, 1 skipped, 1 xfailed (receipt <id>)"
+
+Report only numbers you actually ran.

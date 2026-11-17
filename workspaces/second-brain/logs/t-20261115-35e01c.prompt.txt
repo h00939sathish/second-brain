@@ -9,10 +9,27 @@ Files:   brain/coordination.py,tests/test_coordination.py
 # Spec: Defect fix: session-end must not demote a done card
 
 ## Overview
-**CLOSE STATE v3 (2026-11-15 ~14:30Z, reviewer qoder — READ THIS FIRST)**
-THE CARD IS ALREADY DONE. You closed it last turn (14:26Z, closure
-completed, receipt rcpt_20261115_1794739704763_cc5a). Do NOT move the card
-again, do NOT re-test, do NOT edit any code.
+**CLOSE STATE v4 (2026-11-15 ~14:55Z, reviewer qoder — READ THIS FIRST)**
+THE CARD IS ALREADY DONE. You closed it (14:26Z, closure completed, receipt
+rcpt_20261115_1794739704763_cc5a). Do NOT move the card again, do NOT
+re-test, do NOT edit any code.
+
+SESSION-END ONLY: session s-20261115-2c7e1f is still active. The previous
+attempt with `--target-agent agy` was correctly refused (topology has no
+agy->agy self route) — that is expected, do NOT pass a target agent this
+time. Your ONLY action this turn:
+
+1. `"C:\Python314\python.exe" "D:\projects\second-brain\engine.py" -w second-brain end s-20261115-2c7e1f --summary "Close-only turn completed: card moved to done per reviewer approval; ending dispatcher auto-session" --test-status "not run this turn (close-only); verified receipt rcpt_20261115_1794739704763_cc5a: pytest exit 0, 539 passed, 1 skipped, 1 xfailed"`
+
+No --target-agent. The card is done, so the session-end routing guard
+(701dc30) must leave it done — this end is the live test of that fix. After
+the command, verify the card is still done (`grep status` the card file or
+`"C:\Python314\python.exe" "D:\projects\second-brain\engine.py" -w second-brain tasks | grep 35e01c`) and report the outcome. If the card moved
+backward, report it and stop — never --force. Do not push.
+
+---
+
+**CLOSE STATE v3 (2026-11-15 ~14:30Z, reviewer qoder — SUPERSEDED BY v4 ABOVE)**
 
 SESSION-END ONLY: the dispatcher auto-opened session s-20261115-2c7e1f for
 you last turn, and it is still active. Your ONLY action this turn is to end

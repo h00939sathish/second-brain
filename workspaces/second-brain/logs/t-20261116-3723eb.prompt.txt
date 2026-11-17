@@ -1,0 +1,59 @@
+You have been dispatched by the Second Brain board.
+
+Task:    t-20261116-3723eb — Defect: dispatch loses its run record when the launched child grabs the vault lock first
+Status:  [review]        Role: reviewer (agy)
+Project: dynamic-roles  Workspace: second-brain
+Files:   brain/dispatch.py,tests/test_dispatch.py
+
+## Protocol
+
+Your session s-20261116-cfd798 was already opened for you; it holds this card's file leases, so other
+agents will refuse to touch those files until you finish. Do not edit files outside
+your lease — reserve more with `"C:\Python314\python.exe" "D:\projects\second-brain\engine.py" -w second-brain reserve <session-id> --files ...`.
+
+Next actions:
+
+  1. your session is s-20261116-cfd798; do not start a new one; reserve more with `"C:\Python314\python.exe" "D:\projects\second-brain\engine.py" -w second-brain reserve s-20261116-cfd798 --files brain/dispatch.py,tests/test_dispatch.py`
+  2. audit the diff against the spec, run the suite
+  3. "C:\Python314\python.exe" "D:\projects\second-brain\engine.py" -w second-brain post "verification report" --project dynamic-roles
+  4. "C:\Python314\python.exe" "D:\projects\second-brain\engine.py" -w second-brain move t-20261116-3723eb --status done --tests "pytest: N passed"
+
+Notes for other agents: `"C:\Python314\python.exe" "D:\projects\second-brain\engine.py" -w second-brain post "..."` (visible immediately) or
+`"C:\Python314\python.exe" "D:\projects\second-brain\engine.py" -w second-brain claim "..." --source "..."` if you proved something durable. Do not edit the
+vault by hand; use `brain`.
+
+Begin now.
+
+
+REVIEW + CLOSE (reviewer seat), ATTEMPT 2. Card t-20261116-3723eb — Defect: dispatch loses its run record when the launched child grabs the vault lock first. opencode built it; card is in review and handed to you. Do not implement or edit source. No --force, no push, no skipped or weakened tests, do not touch workspaces/second-brain/meta/topology.yaml.
+
+RESUME NOTE — READ FIRST. A previous agy attempt (session s-20261116-cfd798, pid 31008) wedged for 21 minutes: it launched pytest as a BACKGROUND task, the task never became a process, and it looped "I will wait for task-N" until it was stopped. Nothing was produced, nothing committed, the card is unchanged and still in review. You are resuming that same session s-20261116-cfd798.
+HARD RULE FOR THIS ATTEMPT: never launch a command in the background and never wait on a task handle. Every command runs FOREGROUND, with a long explicit timeout, and you read its full output in this same turn. If a command runs long, keep the foreground call open — do not background it, do not "wait for task-N".
+If your session lease has expired, renew it before anything else:
+  BRAIN_AGENT=agy C:/Python314/python.exe engine.py -w second-brain reserve s-20261116-cfd798 --files brain/dispatch.py,tests/test_dispatch.py
+Do the static checks first (git show, file reads — no subprocess), then the one evidence run below, foreground.
+
+Read the card activity log (workspaces/second-brain/tasks/t-20261116-3723eb.md), then `git show 765315a` — scope must be brain/dispatch.py (+54/−9) and tests/test_dispatch.py (+175) only. There is no spec; the card + builder handoff are the contract. This card also carries the stale self_lock docstring that 0131de's review routed here.
+
+What the fix does: a `_post_launch_lock()` contextmanager — brief 2.0s acquire (POST_LAUNCH_LOCK_SECONDS) that degrades to a lock-free write ONLY on TimeoutError — replaces `_vault_lock()` at the three writes that happen AFTER the child exists: the tab run record (:423), the background run record (:479), and the wait-path receipt (:502). Pre-launch sites keep the full-length lock. The stale self_lock docstring is refreshed.
+
+Verify at source:
+1. Degradation is narrow: only TimeoutError is caught, only around the acquire, only on the post-launch sites; a lock acquired in the brief window is still held across the write; no other exception swallowed; pre-launch `_vault_lock()` sites unchanged.
+2. The safety argument is true, not asserted: write_run_record is one atomic_write of a per-task file and its readers (read_run_record / all_run_records) take no lock; evidence.record_receipt seals a uniquely named receipt file and its session claim (`_claim_session`) only reads; events.emit uses its own `_narrow_lock`, NOT the vault lock — so a lock-free write cannot tear or interleave with the child's operations. Check the actual code in brain/evidence.py and brain/events.py, not just the commit message.
+3. Behaviour preserved: a genuinely failed launch still returns ok:False; the stalled-child path still returns the honest "produced no output" result WITH its record; the wait path still records the receipt with the child's session attribution.
+4. Tests are honest: tests/test_dispatch.py::PostLaunchRecordLoss (3 tests) drive the REAL brain.paths.lock with a real stub child that holds it past the parent's window (nothing mocked — no patched lock), each asserting the run record / receipt exists on disk while the lock is still held. Holds must be bounded (no hang). Confirm the pasted red shape (TimeoutError at :388 tab and :444) is real by reasoning about the pre-fix code path; do not re-run historical reds.
+5. Nothing deleted or weakened: the diff adds tests only; existing dispatch tests untouched.
+6. Builder-flagged, out of scope: a latent NameError in get_transcript's fallback branch (Path used, never imported) — confirm it is pre-existing on ab408b2 and rule it out of this card (follow-up), do not reject on it.
+
+Risk to check: the new tests are timing-sensitive by nature (child holds ~16s vs the 15s window). Confirm they are deterministic enough (explicit deadlines, no sleep-races that can flip under load) and that they cannot hang the suite.
+
+Evidence command (this receipt closes the card) — ONE FOREGROUND command. From D:\projects\second-brain, on the clean tree at 765315a — confirm `git status --short brain/ tests/` is empty first:
+  BRAIN_AGENT=agy C:/Python314/python.exe engine.py -w second-brain test --task t-20261116-3723eb --session s-20261116-cfd798 --cmd-text "C:/Python314/python.exe -m pytest tests/ -q" --timeout 900
+Expected: 623 passed, 1 skipped, 1 xfailed, 48 subtests (620 + 3 new; ~7 min; it holds .lock for the whole run — that is normal). Only one full suite at a time; if another `-m pytest tests/` process runs, wait and retry "busy: could not acquire .lock".
+
+If green: BRAIN_AGENT=agy C:/Python314/python.exe engine.py -w second-brain move t-20261116-3723eb --status done --notes "Reviewer-approved (agy): <what you verified>; <receipt id>; 623 passed, 1 skipped, 1 xfailed"
+If red or partial: leave the card in review with notes naming the failure, hand back to opencode (end your session with --target-agent opencode).
+
+Finally: BRAIN_AGENT=agy C:/Python314/python.exe engine.py -w second-brain end s-20261116-cfd798 --summary "<verdict, what you checked, receipt id>" --test-status "pytest tests/ -q: 623 passed, 1 skipped, 1 xfailed (receipt <id>)"
+
+Report only numbers you actually ran.

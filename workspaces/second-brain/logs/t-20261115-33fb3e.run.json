@@ -1,0 +1,15 @@
+{
+  "task_id": "t-20261115-33fb3e",
+  "workspace": "second-brain",
+  "agent": "agy",
+  "session_id": "s-20261116-3b42d8",
+  "mode": "background",
+  "started": "2026-11-16T08:18:33Z",
+  "pid": 3948,
+  "returncode": null,
+  "model": "",
+  "log": "D:\\projects\\second-brain\\workspaces\\second-brain\\logs\\t-20261115-33fb3e.log",
+  "prompt": "D:\\projects\\second-brain\\workspaces\\second-brain\\logs\\t-20261115-33fb3e.prompt.txt",
+  "cwd": "D:\\projects\\second-brain",
+  "finished": ""
+}

@@ -1,0 +1,70 @@
+You have been dispatched by the Second Brain board.
+
+Task:    t-20261115-463281 — Defect: dispatch auto-session demotes a review card to running on close-only turns
+Status:  [review]        Role: reviewer (agy)
+Project: dynamic-roles  Workspace: second-brain
+Files:   brain/dispatch.py,tests/test_dispatch.py
+
+## Linked spec [[spec-20261115-38a932]]
+# Spec: Defect: dispatch auto-session demotes a review card to running on close-only turns
+
+## Overview
+ROOT CAUSE (verified in source + live observation): brain/dispatch.py:287-307 — when no active session exists for the task, dispatch unconditionally calls coordination.start(...), whose hook moves the card to running. On a close-only turn (card already in review, work committed and approved) this demotes review->running before the worker even starts. Observed live 2026-11-15 14:25Z: close dispatch of t-20261115-35e01c auto-opened s-20261115-2c7e1f and the activity log recorded 'review -> running by agy — session opened'. The Phase 2 close (t-20261115-377e6b) escaped only because an orphan active session was reused. The done-gate still passed afterwards, but the demotion is wrong: a housekeeping turn edits no files and needs no lease, and the backward move pollutes the audit trail. Related: the session-end demotion defect (fixed 701dc30) guarded coordination.end; this is the coordination.start side of the same close-turn problem.
+
+FIX DIRECTION: do not auto-open a session for a card already in done; for review cards add an explicit opt-out (e.g. dispatch --no-session) that close-only turns use, OR skip auto-session when the card is in review/done and let the worker open one explicitly if it actually needs to edit. Design choice belongs to the fix worker, with two hard constraints: (a) normal build dispatch on backlog/ready/running cards is unchanged; (b) a close-only dispatch of a review card must not change the card's status. Surgical: dispatch auto-session logic only; do not weaken coordination.start's legitimate reopen flow.
+
+ACCEPTANCE (red-first TDD):
+1. Failing test: dispatching a card in review with no active session must leave the card in review (and a done card must stay done). Watch it fail, paste the failure.
+2. Implement; new tests pass; existing dispatch/auto-session tests unchanged and green.
+3. Full suite green: BRAIN_AGENT= C:/Python314/python.exe -m pytest tests/ -q from the vault root (baseline 551 passed, 1 skipped, 1 xfailed, 48 subtests). Never skip, delete, or weaken a test.
+4. Commit (no push). Hand off to a reviewer seat with test status.
+
+## Execution Phases
+- [ ] **Phase 1:** fix auto-session demotion on close turns
+
+## Protocol
+
+Your session was already opened for you; it holds this card's file leases, so other
+agents will refuse to touch those files until you finish. Do not edit files outside
+your lease — reserve more with `"C:\Python314\python.exe" "D:\projects\second-brain\engine.py" -w second-brain reserve <session-id> --files ...`.
+
+Next actions:
+
+  1. "C:\Python314\python.exe" "D:\projects\second-brain\engine.py" -w second-brain start --agent agy --task-id t-20261115-463281
+  2. audit the diff against the spec, run the suite
+  3. "C:\Python314\python.exe" "D:\projects\second-brain\engine.py" -w second-brain post "verification report" --project dynamic-roles
+  4. "C:\Python314\python.exe" "D:\projects\second-brain\engine.py" -w second-brain move t-20261115-463281 --status done --tests "pytest: N passed"
+
+Notes for other agents: `"C:\Python314\python.exe" "D:\projects\second-brain\engine.py" -w second-brain post "..."` (visible immediately) or
+`"C:\Python314\python.exe" "D:\projects\second-brain\engine.py" -w second-brain claim "..." --source "..."` if you proved something durable. Do not edit the
+vault by hand; use `brain`.
+
+Begin now.
+
+
+REVIEW + CLOSE (reviewer seat). Card t-20261115-463281 — Defect: dispatch auto-session demotes a review card to running on close-only turns. opencode built it; card is in review and handed to you. Do not implement or edit source. No --force, no push, no skipped or weakened tests, do not touch workspaces/second-brain/meta/topology.yaml.
+
+Read: workspaces/second-brain/specs/spec-20261115-38a932.md (acceptance contract), then `git show 7f91bbf` — scope must be brain/dispatch.py + brain/coordination.py + tests/test_dispatch.py only.
+
+What the fix does: coordination.start gains move_card=True (default unchanged, so an explicit `brain start` keeps its legitimate reopen flow); dispatch passes move_card=False when the card is already in review/done. The session still opens, so the in-flight guard, leases and run records are intact — only the status demotion is suppressed. Note for the record: coordination.py was reserved mid-task with `brain reserve s-20261116-fadcde --files brain/coordination.py` (lease granted to 08:04Z) because the hook lives there; confirm the reserve is recorded and that coordination.py contains nothing beyond this one guard.
+
+Verify at source:
+1. The guard in coordination.start wraps ONLY the board.move to running — no other side effect is skipped when move_card=False.
+2. Dispatch decides move_card from the card's status read at dispatch time: review/done → False; backlog/planning/ready/running → True (so normal build dispatch semantics are unchanged).
+3. In-flight idempotency is preserved: the session still opens for a review card, so daemon.auto_cycle still reports skip on the second pass (the pre-existing test test_auto_cycle_dispatches_once_then_reports must be green and unchanged).
+4. Tests are honest: the two new tests (test_close_dispatch_of_a_review_card_leaves_it_in_review, test_close_dispatch_of_a_done_card_leaves_it_done) fail against c91c416 with "'review' != 'running'" and build their done/review setup through real sessions (no --force, no direct frontmatter edits). Nothing deleted, skipped or weakened — the diff adds tests only.
+5. The done card test must not rely on the 463281 fix to reach done: check its setup path is legitimate (finished session with a test result).
+
+Evidence command (this receipt closes the card). From D:\projects\second-brain, on the clean tree at 7f91bbf — confirm `git status --short brain/ tests/` is empty first:
+BRAIN_AGENT=agy C:/Python314/python.exe engine.py -w second-brain test --task t-20261115-463281 --session <YOUR SESSION ID> --cmd-text "C:/Python314/python.exe -m pytest tests/ -q" --timeout 900
+Expected: 588 passed, 1 skipped, 1 xfailed, 48 subtests (586 + opencode's 2 new tests). Takes ~7-8 minutes; the command holds the vault lock for the whole run — expected.
+Concurrency: only one full pytest suite at a time. opencode has handed this card off and should be idle; if you see another `-m pytest tests/` process, wait for it to finish before starting yours.
+
+Find your session id with: BRAIN_AGENT=agy C:/Python314/python.exe engine.py -w second-brain sessions — dispatch already handed the card to you; if `brain start` is refused with a lease conflict, reuse the existing session, do not open a second one.
+
+If green: BRAIN_AGENT=agy C:/Python314/python.exe engine.py -w second-brain move t-20261115-463281 --status done --notes "Reviewer-approved (agy): <what you verified>; <receipt id>; 588 passed, 1 skipped, 1 xfailed"
+If red or partial: leave the card in review with notes naming the failure, and hand back to opencode (end your session with --target-agent opencode).
+
+Finally: BRAIN_AGENT=agy C:/Python314/python.exe engine.py -w second-brain end <YOUR SESSION ID> --summary "<verdict, what you checked, receipt id>" --test-status "pytest tests/ -q: 588 passed, 1 skipped, 1 xfailed (receipt <id>)"
+
+Report only numbers you actually ran.

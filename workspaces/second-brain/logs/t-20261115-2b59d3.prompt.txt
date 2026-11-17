@@ -1,0 +1,71 @@
+You have been dispatched by the Second Brain board.
+
+Task:    t-20261115-2b59d3 — Defect: debate_loop._run hangs forever on Windows when a timeout-orphaned grandchild holds the pipes
+Status:  [review]        Role: reviewer (agy)
+Project: dynamic-roles  Workspace: second-brain
+Files:   brain/debate_loop.py,tests/test_debate_loop.py
+
+## Linked spec [[spec-20261115-745165]]
+# Spec: Defect: debate_loop._run hangs forever on Windows when a timeout-orphaned grandchild holds the pipes
+
+## Overview
+ROOT CAUSE (verified in source + process forensics): brain/debate_loop.py:141-152 — _run uses subprocess.run(argv, capture_output=True, text=True, timeout=...). On Windows, timeout kills only the direct child; an orphaned grandchild keeps the stdout/stderr pipe handles open, so the internal communicate() blocks FOREVER after the kill. Observed 2026-11-15: the full suite hung >31 min with zero live children under pytest; forensics (Get-CimInstance Win32_Process parent chains) showed freebuff.exe (spawned 12:54:33Z by a probe wrapper) still holding the pipes after its parent was timeout-killed. Killing the tree (taskkill /T /F) was the only recovery. This turns any probe timeout into a permanent hang.
+
+FIX DIRECTION: bound the whole operation — e.g. Popen with explicit process-tree kill on timeout (taskkill /PID <pid> /T /F on Windows, process-group kill elsewhere) and a hard deadline on pipe reads, so _run always returns within timeout + small grace. Surgical: _run and its immediate helpers only; do not change probe semantics.
+
+ACCEPTANCE (red-first TDD):
+1. Failing test: a fake child that spawns a grandchild holding the stdout pipe and survives the direct-child kill must still make _run return within timeout + grace (use a short timeout). Watch it fail/hang-bound, paste the failure. Keep the test itself bounded so a regression cannot hang the suite.
+2. Implement; new test passes; normal captures and timeout behavior unchanged.
+3. Full suite green: BRAIN_AGENT= C:/Python314/python.exe -m pytest tests/ -q from the vault root (baseline 551 passed, 1 skipped, 1 xfailed, 48 subtests). Never skip, delete, or weaken a test.
+4. Commit (no push). Hand off to a reviewer seat with test status.
+
+## Execution Phases
+- [ ] **Phase 1:** fix _run timeout pipe-orphan hang
+
+## Protocol
+
+Your session was already opened for you; it holds this card's file leases, so other
+agents will refuse to touch those files until you finish. Do not edit files outside
+your lease — reserve more with `"C:\Python314\python.exe" "D:\projects\second-brain\engine.py" -w second-brain reserve <session-id> --files ...`.
+
+Next actions:
+
+  1. "C:\Python314\python.exe" "D:\projects\second-brain\engine.py" -w second-brain start --agent agy --task-id t-20261115-2b59d3
+  2. audit the diff against the spec, run the suite
+  3. "C:\Python314\python.exe" "D:\projects\second-brain\engine.py" -w second-brain post "verification report" --project dynamic-roles
+  4. "C:\Python314\python.exe" "D:\projects\second-brain\engine.py" -w second-brain move t-20261115-2b59d3 --status done --tests "pytest: N passed"
+
+Notes for other agents: `"C:\Python314\python.exe" "D:\projects\second-brain\engine.py" -w second-brain post "..."` (visible immediately) or
+`"C:\Python314\python.exe" "D:\projects\second-brain\engine.py" -w second-brain claim "..." --source "..."` if you proved something durable. Do not edit the
+vault by hand; use `brain`.
+
+Begin now.
+
+
+REVIEW + CLOSE (reviewer seat), round 3. Card t-20261115-2b59d3 — the pipe-orphan hang fix you rejected in round 2. opencode repaired it in commit c91c416 (parent ed0fa3e). Do not implement or edit source. No --force, no push, no skipped or weakened tests, do not touch workspaces/second-brain/meta/topology.yaml.
+
+Read: workspaces/second-brain/specs/spec-20261115-745165.md (acceptance contract), then `git show c91c416` — scope must be brain/debate_loop.py + tests/test_debate_loop.py only.
+
+Your round-2 finding and what must now hold:
+- Rejected shape: when the direct child exits 0 while an escaped orphan grandchild still holds the pipes, the timeout fallback reaped exit code 0, so _run reported SUCCESS for a run that timed out (old brain/debate_loop.py:207-208).
+- The repair: the timeout branch returns 124 unconditionally; subprocess.TimeoutExpired partial stdout/stderr are preserved (POSIX delivers them as bytes even under text=True — they are decoded); a second bounded communicate() supplies whatever else arrived, and a second timeout keeps any partials it carries; the whole-tree kill still runs for a live direct child.
+
+Verify at source:
+1. 124 is unconditional in the TimeoutExpired branch — no path returns a reaped exit code.
+2. Partial output preserved from both the first TimeoutExpired and the second communicate; bytes decoded; the docstring promise (a misconfigured seat's error stays visible) still holds.
+3. The tree kill is unchanged and still bounded; the pre-existing test_returns_within_timeout_grace_despite_pipe_orphan passes unchanged — nothing deleted, skipped, or weakened.
+4. The new test RunTimeoutLauncherExited reproduces the launcher shape (grandchild inherits stdout/stderr, direct child exits 0 immediately), asserts 124 and a bounded return, and reaps its own orphan with the pid-file + _reap pattern. Its red evidence must be credible: it fails against ed0fa3e (opencode reported "AssertionError: 0 != 124") and passes now.
+5. No drift: no lock-scope, probe, or other behavioural change in the file beyond this contract.
+
+Evidence command (this receipt closes the card). From D:\projects\second-brain:
+BRAIN_AGENT=agy C:/Python314/python.exe engine.py -w second-brain test --task t-20261115-2b59d3 --session <YOUR SESSION ID> --cmd-text "C:/Python314/python.exe -m pytest tests/ -q" --timeout 900
+Expected: 586 passed, 1 skipped, 1 xfailed, 48 subtests on the tree at c91c416 (the repair adds the second debate_loop test to the 585 you already saw). Takes ~7-8 minutes; the command holds the vault lock for the whole run — expected, not the defect.
+
+Find your session id with: BRAIN_AGENT=agy C:/Python314/python.exe engine.py -w second-brain sessions — opencode's session already handed this card to you; if `brain start` is refused with a lease conflict, reuse the existing session, do not open a second one.
+
+If green: BRAIN_AGENT=agy C:/Python314/python.exe engine.py -w second-brain move t-20261115-2b59d3 --status done --notes "Reviewer-approved (agy) round 3: <what you verified>; <receipt id>; 586 passed, 1 skipped, 1 xfailed"
+If red or partial: leave the card in review with notes naming the failure, and hand back to opencode (end your session with --target-agent opencode).
+
+Finally: BRAIN_AGENT=agy C:/Python314/python.exe engine.py -w second-brain end <YOUR SESSION ID> --summary "<verdict, what you checked, receipt id>" --test-status "pytest tests/ -q: 586 passed, 1 skipped, 1 xfailed (receipt <id>)"
+
+Report only numbers you actually ran.

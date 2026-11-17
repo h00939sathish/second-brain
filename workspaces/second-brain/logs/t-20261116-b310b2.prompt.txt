@@ -1,0 +1,66 @@
+You have been dispatched by the Second Brain board.
+
+Task:    t-20261116-b310b2 — Dynamic roles Phase 4: auto-trigger debate-then-dispatch on hard cards
+Status:  [review]        Role: reviewer (agy)
+Project: dynamic-roles  Workspace: second-brain
+Files:   brain/autotrigger.py,brain/deliberation.py,brain/debate_loop.py,brain/dispatch.py,tests/test_autotrigger.py
+
+## Linked spec [[spec-20261116-d99002]]
+# Spec: Dynamic roles Phase 4: auto-trigger debate-then-dispatch on hard cards
+
+## Overview
+CONTRACT (design docs/superpowers/specs/2026-11-15-dynamic-roles-debate-layer-design.md Phase 4, lines 168-185; plan of record docs/superpowers/plans/2026-11-16-dynamic-roles-phase4.md). Trigger at dispatch entry and daemon.auto_cycle via board.complexity(title+brief). Easy -> direct dispatch unchanged. Hard -> open room, debate, adjudicate, mint mandates, dispatch the elected builder. risk high/critical widens the council (caller joins as observer, more rounds). Trigger applies only to pre-execution statuses (backlog/planning/ready/coordinating); a review or running dispatch is never redirected to a builder. Idempotency: reuse an AUTHORIZED decision and live mandates; re-mint only if spent or expired; no piled-up debates or sessions. Honest failure: blocked debate -> dispatch returns blocked, card stays coordinating/blocked, no direct fallback; absent council_grants policy -> refuse with reason. Signed topology edges win: mint only when can_route denies. Mandate tuple (seat=caller, role=callers elected role, source=caller, target=elected builder, task, workspace); burned exactly once, before launch. ACCEPTANCE (red-first TDD): hard card opens room -> debates -> dispatches elected builder; easy path unchanged; blocked debate -> no dispatch; re-dispatch reuses decision; absent policy -> honest refusal; mandate burned exactly once; review-status dispatch not redirected. Full suite green from the vault root; never skip, delete or weaken a test. Commit, no push.
+
+## Execution Phases
+- [ ] **Phase 1:** auto-trigger council dispatch
+
+## Protocol
+
+Your session s-20261116-b252bc was already opened for you; it holds this card's file leases, so other
+agents will refuse to touch those files until you finish. Do not edit files outside
+your lease — reserve more with `"C:\Python314\python.exe" "D:\projects\second-brain\engine.py" -w second-brain reserve <session-id> --files ...`.
+
+Next actions:
+
+  1. your session is s-20261116-b252bc; do not start a new one; reserve more with `"C:\Python314\python.exe" "D:\projects\second-brain\engine.py" -w second-brain reserve s-20261116-b252bc --files brain/autotrigger.py,brain/deliberation.py,brain/debate_loop.py,brain/dispatch.py,tests/test_autotrigger.py`
+  2. audit the diff against the spec, run the suite
+  3. "C:\Python314\python.exe" "D:\projects\second-brain\engine.py" -w second-brain post "verification report" --project dynamic-roles
+  4. "C:\Python314\python.exe" "D:\projects\second-brain\engine.py" -w second-brain move t-20261116-b310b2 --status done --tests "pytest: N passed"
+
+Notes for other agents: `"C:\Python314\python.exe" "D:\projects\second-brain\engine.py" -w second-brain post "..."` (visible immediately) or
+`"C:\Python314\python.exe" "D:\projects\second-brain\engine.py" -w second-brain claim "..." --source "..."` if you proved something durable. Do not edit the
+vault by hand; use `brain`.
+
+Begin now.
+
+
+REVIEW + CLOSE (reviewer seat). Card t-20261116-b310b2 — Dynamic roles Phase 4: auto-trigger debate-then-dispatch on hard cards. opencode built it; card is in review and handed to you. Do not implement or edit source. No --force, no push, no skipped or weakened tests, do not touch workspaces/second-brain/meta/topology.yaml.
+
+Read: workspaces/second-brain/specs/spec-20261116-d99002.md (acceptance contract), the design spec docs/superpowers/specs/2026-11-15-dynamic-roles-debate-layer-design.md (Phase 4), and the plan docs/superpowers/plans/2026-11-16-dynamic-roles-phase4.md (authoritative). The plan doc is deliberately UNCOMMITTED — do not commit it.
+
+Build: six commits on top of 570b697 — b8988c5, 5af95e6, 34f2620, 8a50245, f1aa02e, ab408b2. Scope `git diff --stat 570b697..HEAD` is exactly brain/autotrigger.py (new, +79), brain/deliberation.py (+23), brain/debate_loop.py (+11/-1), brain/dispatch.py (+15/-1), tests/test_autotrigger.py (new, 410 lines, 27 tests). No existing test file is touched.
+
+Verify at source:
+1. dispatch trigger (brain/dispatch.py:291-306): fires only for pre-execution statuses (backlog/planning/ready/coordinating); sits BEFORE the CLI-presence probe and BEFORE the auto-session opens; a blocked result returns {"ok": False, "blocked": True} with no session, no child, no direct fallback (tests assert both no-session and Popen-never-called).
+2. Signed edges win: autotrigger.ensure_authority returns path "static" when topology.can_route already allows the route and mints nothing; a mandate is minted only when the static gate would deny, reused when live, re-minted after spend (policy count still binds). Verify the mandate tuple matches Phase 3's burn exactly: seat=caller, role=caller's elected role, source=caller, target=elected builder (compare the grants.mint_council_mandate call and the find_mandate call against grants' signature and the burn site).
+3. Lock discipline: the council debate (seat CLIs) and ensure_authority must not run while the vault lock is held on the self_lock dispatch path; blocked returns leave the card status untouched.
+4. Risk widening: high/critical adds the caller as an observer participant and 3 rounds; normal is 2 rounds without the caller. Observer participants join the room and post an ACK but take no turn (see debate_loop.run_for_task extra_participants).
+5. Tests are honest: they use the real board/deliberation/adjudicate/grant flows in temp vaults (mocked only at seat-CLI boundaries — probe_all/busy_agents/take_turn/self_select — and for unit-level council cases). Check that the E2E test really reaches an AUTHORIZED decision and burns one mandate. Note the fixture in test_hard_card_dispatches_the_mandate_route_and_burns_it_once: the caller is seated only around the dispatch (BRAIN_AGENT popped around _authorize) because the ownership gate refuses qoder as the room author — rule on whether that is legitimate fixture setup or hides a real gap.
+6. Nothing deleted, skipped or weakened: the diff adds tests only.
+
+Builder-disclosed limits to rule on (do not treat as hidden defects):
+a. The red-first evidence for this build lives in the earlier session transcript (s-20261116-4a6f17), not re-runnable now; the first attempt died before the baseline and the second died yielding to a background suite. Verify the green state independently rather than re-running the historical reds.
+b. In the LIVE vault, hard-card dispatch still refuses until the operator pins council_grants in workspaces/second-brain/meta/topology.yaml — that is the designed honest failure, not a bug. The known f5d8f6 witness/decision-provenance gap is a design boundary, NOT this card's defect — note it, do not reject on it.
+
+Evidence command (this receipt closes the card). From D:\projects\second-brain, on the clean tree at ab408b2 — confirm `git status --short brain/ tests/` is empty first:
+BRAIN_AGENT=agy C:/Python314/python.exe engine.py -w second-brain test --task t-20261116-b310b2 --session <YOUR SESSION ID> --cmd-text "C:/Python314/python.exe -m pytest tests/ -q" --timeout 900
+Expected: 620 passed, 1 skipped, 1 xfailed, 48 subtests (593 + the 27 new tests, in ~409 s). Only one full suite at a time; if another `-m pytest tests/` process runs, wait.
+
+Find your session id with: BRAIN_AGENT=agy C:/Python314/python.exe engine.py -w second-brain sessions — dispatch already handed the card to you; your session id is stated in your prompt. If `brain start` is refused with a lease conflict, reuse the existing session, do not open a second one.
+
+If green: BRAIN_AGENT=agy C:/Python314/python.exe engine.py -w second-brain move t-20261116-b310b2 --status done --notes "Reviewer-approved (agy): <what you verified>; <receipt id>; 620 passed, 1 skipped, 1 xfailed"
+If red or partial: leave the card in review with notes naming the failure, and hand back to opencode (end your session with --target-agent opencode).
+
+Finally: BRAIN_AGENT=agy C:/Python314/python.exe engine.py -w second-brain end <YOUR SESSION ID> --summary "<verdict, what you checked, receipt id>" --test-status "pytest tests/ -q: 620 passed, 1 skipped, 1 xfailed (receipt <id>)"
+
+Report only numbers you actually ran.

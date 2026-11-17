@@ -1,0 +1,70 @@
+You have been dispatched by the Second Brain board.
+
+Task:    t-20261115-33fb3e — Defect: probe_seat counts the prompt echo as a healthy response
+Status:  [review]        Role: reviewer (agy)
+Project: dynamic-roles  Workspace: second-brain
+Files:   brain/debate_loop.py,tests/test_debate_loop.py
+
+## Linked spec [[spec-20261115-5eb73a]]
+# Spec: Defect: probe_seat counts the prompt echo as a healthy response
+
+## Overview
+ROOT CAUSE (verified in source + live audit): brain/debate_loop.py:201 — probe_seat decides health with 'if PROBE_MARKER in blob'. The probe prompt itself contains PROBE_MARKER, and a seat whose model is blocked can still echo the prompt back verbatim. Observed 2026-11-15 morning seat audit: codex reported healthy while every real request failed with model_not_found (gpt-6-luna on a ChatGPT account); the marker matched the echo, not a model response. A healthy probe result therefore does not prove the seat can actually answer.
+
+FIX DIRECTION: make the probe unambiguous — e.g. a per-probe nonce the seat must reproduce in its answer (echo of the prompt alone must not match), or strip/ignore the echoed prompt before matching. Keep the probe cheap and bounded. Surgical: touch probe_seat and its helpers only.
+
+ACCEPTANCE (red-first TDD):
+1. Failing test: a fake CLI that echoes the probe prompt verbatim (marker included) must yield Seat.healthy=False. Watch it fail, paste the failure.
+2. Implement; the new test passes; a genuine marker response still yields healthy=True.
+3. Full suite green: BRAIN_AGENT= C:/Python314/python.exe -m pytest tests/ -q from the vault root (baseline 551 passed, 1 skipped, 1 xfailed, 48 subtests). Never skip, delete, or weaken a test.
+4. Commit (no push). Hand off to a reviewer seat with test status.
+
+## Execution Phases
+- [ ] **Phase 1:** fix probe echo false-positive
+
+## Protocol
+
+Your session was already opened for you; it holds this card's file leases, so other
+agents will refuse to touch those files until you finish. Do not edit files outside
+your lease — reserve more with `"C:\Python314\python.exe" "D:\projects\second-brain\engine.py" -w second-brain reserve <session-id> --files ...`.
+
+Next actions:
+
+  1. "C:\Python314\python.exe" "D:\projects\second-brain\engine.py" -w second-brain start --agent agy --task-id t-20261115-33fb3e
+  2. audit the diff against the spec, run the suite
+  3. "C:\Python314\python.exe" "D:\projects\second-brain\engine.py" -w second-brain post "verification report" --project dynamic-roles
+  4. "C:\Python314\python.exe" "D:\projects\second-brain\engine.py" -w second-brain move t-20261115-33fb3e --status done --tests "pytest: N passed"
+
+Notes for other agents: `"C:\Python314\python.exe" "D:\projects\second-brain\engine.py" -w second-brain post "..."` (visible immediately) or
+`"C:\Python314\python.exe" "D:\projects\second-brain\engine.py" -w second-brain claim "..." --source "..."` if you proved something durable. Do not edit the
+vault by hand; use `brain`.
+
+Begin now.
+
+
+REVIEW + CLOSE (reviewer seat). Card t-20261115-33fb3e — Defect: probe_seat counts the prompt echo as a healthy response. opencode built it; the card is in review and handed to you. Do not implement or edit source. No --force, no push, no skipped or weakened tests, do not touch workspaces/second-brain/meta/topology.yaml.
+
+Read: workspaces/second-brain/specs/spec-20261115-5eb73a.md (acceptance contract), then the build commit and `git show --stat <commit>` — scope must be brain/debate_loop.py + tests/test_debate_loop.py only.
+
+What the defect was: probe_seat built `prompt = f"Reply with exactly one word and nothing else: {PROBE_MARKER}"` and decided health with `if PROBE_MARKER in blob` (blob = out + err). The prompt itself carried the marker, so any CLI that echoes its input — a blocked model behind an echo wrapper — reported healthy. Live proof 2026-11-15: codex reported healthy while every real request failed with model_not_found.
+
+Verify at source:
+1. Echo cannot match: the new test drives a REAL fake CLI (subprocess, not a mocked _run) that echoes the probe prompt verbatim, and asserts Seat.healthy is False. Check the echo really contains whatever token the matcher looks for — a test that echoes a prompt the matcher would already reject against the old code proves nothing. Confirm the red was pasted against the pre-fix code and failed for the expected reason (healthy True from the echo).
+2. A genuine answer still passes: positive test where the fake CLI prints the required answer (including the per-probe nonce) -> healthy True. This is what proves the fix did not simply kill every probe.
+3. opencode's stated design is an uppercase-nonce request (prompt carries the nonce in lowercase, answer must reproduce it uppercase, so a verbatim echo misses). Judge whether the positive test pins the intended behavior and whether the approval note should record the residual risk (a compliant model answering in lowercase would be a false negative) — note it; that tradeoff alone is not a reject if acceptance 1-3 hold.
+4. Error classification order and notes survive intact: "not logged in", quota/recharge, mise, timeout (124), exit-code fallback.
+5. `_run` is untouched: the two pipe-orphan tests from t-20261115-2b59d3 (RunTimeoutOrphan, RunTimeoutLauncherExited) must be green and unchanged — not edited in this diff.
+6. One bounded call, PROBE_TIMEOUT unchanged. Nothing deleted, skipped or weakened — read the diff, not the summary.
+
+Evidence command (this receipt closes the card). From D:\projects\second-brain, on the clean tree at the build commit — confirm `git status --short brain/ tests/` is empty first:
+BRAIN_AGENT=agy C:/Python314/python.exe engine.py -w second-brain test --task t-20261115-33fb3e --session <YOUR SESSION ID> --cmd-text "C:/Python314/python.exe -m pytest tests/ -q" --timeout 900
+Expected: 588 passed + opencode's new tests (read the exact count from the handoff), 1 skipped, 1 xfailed, 48 subtests. Takes ~7 minutes; the command holds the vault lock for the whole run — expected.
+
+Find your session id with: BRAIN_AGENT=agy C:/Python314/python.exe engine.py -w second-brain sessions — dispatch already handed the card to you; if `brain start` is refused with a lease conflict, reuse the existing session, do not open a second one.
+
+If green: BRAIN_AGENT=agy C:/Python314/python.exe engine.py -w second-brain move t-20261115-33fb3e --status done --notes "Reviewer-approved (agy): <what you verified>; <receipt id>; <N> passed, 1 skipped, 1 xfailed"
+If red or partial: leave the card in review with notes naming the failure, and hand back to opencode (end your session with --target-agent opencode).
+
+Finally: BRAIN_AGENT=agy C:/Python314/python.exe engine.py -w second-brain end <YOUR SESSION ID> --summary "<verdict, what you checked, receipt id>" --test-status "pytest tests/ -q: <N> passed, 1 skipped, 1 xfailed (receipt <id>)"
+
+Report only numbers you actually ran.

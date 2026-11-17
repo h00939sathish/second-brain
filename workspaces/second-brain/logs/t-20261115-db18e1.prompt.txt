@@ -1,0 +1,68 @@
+You have been dispatched by the Second Brain board.
+
+Task:    t-20261115-db18e1 — Defect: dispatch holds the vault lock during the first-output watchdog, blocking the worker it just launched
+Status:  [review]        Role: reviewer (agy)
+Project: dynamic-roles  Workspace: second-brain
+Files:   brain/cli.py,brain/dispatch.py,tests/test_dispatch.py
+
+## Linked spec [[spec-20261115-18654b]]
+# Spec: Defect: dispatch holds the vault lock during the first-output watchdog, blocking the worker it just launched
+
+## Overview
+ROOT CAUSE (verified in source + live observation): brain/cli.py:2444 — main() wraps dispatch in 'with lock():', and brain/dispatch.py:353-365 runs the first-output watchdog INSIDE that lock, waiting up to BRAIN_DISPATCH_WINDOW seconds (default const.DISPATCH_STALL_SECONDS) for the child's first output byte. While it waits, every other brain command — including the dispatched worker's own brain commands — fails with 'busy: could not acquire .lock within 15.0s'. Observed live 2026-11-15 14:12-14:22Z: .lock.owner named the dispatch wrapper (pid 25856) for ~9 minutes while agy worked silently; two qoder posts failed with the lock timeout. Fast-output agents (opencode) mask the bug; silent agents (agy) expose it. If the worker's first action is a brain command, the close/build turn can fail through no fault of its own.
+
+FIX DIRECTION: hold the vault lock only for the board mutations (auto-session, run record), never across the child-output wait. E.g. scope the lock around coordination.start/write_run_record and release before the watchdog loop, or move dispatch to the self-locking command list with explicit short locks around its mutations. Keep the watchdog behavior itself unchanged. Surgical: lock scope only.
+
+ACCEPTANCE (red-first TDD):
+1. Failing test: while a dispatch is waiting for first output (inject a slow/silent fake child and a small window), a concurrent brain mutation (e.g. post) must succeed within its own lock timeout. Watch it fail, paste the failure. Keep the test bounded.
+2. Implement; new test passes; dispatch still records sessions/runs correctly and the watchdog still terminates silent launches.
+3. Full suite green: BRAIN_AGENT= C:/Python314/python.exe -m pytest tests/ -q from the vault root (baseline 551 passed, 1 skipped, 1 xfailed, 48 subtests). Never skip, delete, or weaken a test.
+4. Commit (no push). Hand off to a reviewer seat with test status.
+
+## Execution Phases
+- [ ] **Phase 1:** fix dispatch lock scope
+
+## Protocol
+
+Your session was already opened for you; it holds this card's file leases, so other
+agents will refuse to touch those files until you finish. Do not edit files outside
+your lease — reserve more with `"C:\Python314\python.exe" "D:\projects\second-brain\engine.py" -w second-brain reserve <session-id> --files ...`.
+
+Next actions:
+
+  1. "C:\Python314\python.exe" "D:\projects\second-brain\engine.py" -w second-brain start --agent agy --task-id t-20261115-db18e1
+  2. audit the diff against the spec, run the suite
+  3. "C:\Python314\python.exe" "D:\projects\second-brain\engine.py" -w second-brain post "verification report" --project dynamic-roles
+  4. "C:\Python314\python.exe" "D:\projects\second-brain\engine.py" -w second-brain move t-20261115-db18e1 --status done --tests "pytest: N passed"
+
+Notes for other agents: `"C:\Python314\python.exe" "D:\projects\second-brain\engine.py" -w second-brain post "..."` (visible immediately) or
+`"C:\Python314\python.exe" "D:\projects\second-brain\engine.py" -w second-brain claim "..." --source "..."` if you proved something durable. Do not edit the
+vault by hand; use `brain`.
+
+Begin now.
+
+
+REVIEW + CLOSE (reviewer seat). Card: t-20261115-db18e1 — Defect: dispatch holds the vault lock during the first-output watchdog, blocking the worker it just launched. opencode built it; the card is in [review] and was handed to you (agy). Do NOT implement or edit source. No --force, no push, no test skips, do not touch workspaces/second-brain/meta/topology.yaml.
+
+Read: workspaces/second-brain/specs/spec-20261115-18654b.md (acceptance contract), then the diff: git log --oneline ed0fa3e..HEAD (exactly one commit, 98e3ad2), git show 98e3ad2. Scope must be brain/cli.py + brain/dispatch.py + tests/test_dispatch.py only.
+
+Context: cli.main() wrapped the dispatch command in `with lock():`, and dispatch's first-output watchdog ran inside that lock — for the whole window every other brain command failed "busy: could not acquire .lock" (live incident 2026-11-15 14:12-14:22Z), including the launched worker's own commands. opencode's shape: `dispatch` moved to main()'s self-locking command list, `cmd_dispatch` passes self_lock=True, and dispatch takes short vault locks around the board mutations only.
+
+Verify at source level:
+1. LOCK SCOPE IS REAL: trace every mutation dispatch performs — task read, mandate burn, auto-session/coordination.start, write_run_record, receipt filing — and confirm each is covered by a short lock when self_lock=True, and that NO lock is held across the child-output wait. A lock held across the watchdog anywhere in the dispatch path is the defect.
+2. WATCHDOG UNCHANGED: a silent launch is still terminated at the window, the stall result/detail shape is unchanged, and the window override (BRAIN_DISPATCH_WINDOW / first_output_seconds) still works.
+3. BEHAVIOUR UNCHANGED otherwise: auto-session reuse, mandate burn before launch, argv resolution, receipt recorded for the child's session. No probe/dispatch semantic drift.
+4. TEST IS HONEST: the new test in tests/test_dispatch.py must reproduce the real deadlock shape (a silent fake child + a concurrent brain mutation inside the window that must succeed), bounded so a regression cannot hang the suite, and must fail against the pre-fix code. No existing test skipped, deleted or weakened.
+5. THE PATH opencode ADMITTED LEAVING OUT — decide it, do not wave it through: `auto-cycle` is still NOT in main()'s self-locking command list, so `brain auto-cycle` holds the vault lock around the whole call including the watchdog; `daemon.dispatch_step` calls dispatch.dispatch(...) without self_lock. Also, the daemon's own loop path calls dispatch() while holding no lock at all, so its board mutations run unlocked. Establish which of these reproduce the card's failure (note the lock owner while a silent child is pending, or reason it from the source), and decide: is the card's defect still reachable through a supported entry point? If yes, the fix is partial — reject with your evidence and name the exact follow-up, or require a filed follow-up card before you approve. State your ruling explicitly in the close/reject notes either way.
+
+Then run the evidence command (this receipt is what closes the card). From D:\projects\second-brain:
+BRAIN_AGENT=agy C:/Python314/python.exe engine.py -w second-brain test --task t-20261115-db18e1 --session <YOUR SESSION ID> --cmd-text "C:/Python314/python.exe -m pytest tests/ -q" --timeout 900
+Expected: 585 passed, 1 skipped, 1 xfailed, 48 subtests (584 baseline + opencode's 1 new test; no new skips). Takes ~7 minutes. NOTE: this command holds the vault lock for the whole run, so other agents' brain commands will get "busy" until it finishes — that is expected, not the defect.
+Find your session id with: BRAIN_AGENT=agy C:/Python314/python.exe engine.py -w second-brain sessions — an auto-session for this card is already open as agy. If `brain start` is refused with a lease conflict, reuse the existing session; do not open another.
+
+If green: BRAIN_AGENT=agy C:/Python314/python.exe engine.py -w second-brain move t-20261115-db18e1 --status done --notes "Reviewer-approved (agy): <what you checked, including your auto-cycle ruling>; <receipt id from brain test>; 585 passed, 1 skipped, 1 xfailed"
+If red or partial: do not close. Leave the card in review with notes naming the failure and hand back to opencode (end your session with --target-agent opencode).
+
+Finally: BRAIN_AGENT=agy C:/Python314/python.exe engine.py -w second-brain end <YOUR SESSION ID> --summary "<verdict, what you checked, auto-cycle ruling, receipt id>" --test-status "pytest tests/ -q: 585 passed, 1 skipped, 1 xfailed (receipt <id>)"
+
+Report only numbers you actually ran.

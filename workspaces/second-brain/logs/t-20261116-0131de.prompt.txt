@@ -1,0 +1,74 @@
+You have been dispatched by the Second Brain board.
+
+Task:    t-20261116-0131de — Defect: auto-cycle holds vault lock across dispatch first-output watchdog
+Status:  [review]        Role: reviewer (agy)
+Project: dynamic-roles  Workspace: second-brain
+Files:   brain/cli.py,brain/daemon.py,tests/test_daemon.py
+
+## Linked spec [[spec-20261116-9293bc]]
+# Spec: Defect: auto-cycle holds vault lock across dispatch first-output watchdog
+
+## Overview
+ROOT CAUSE & CONTEXT:
+In card t-20261115-db18e1, `brain dispatch` was moved to main()'s self-locking command list in `brain/cli.py` and `dispatch.dispatch(..., self_lock=True)` now scopes vault locks to board mutations only.
+However, `brain auto-cycle` remains wrapped in `with lock():` in `brain/cli.py:2493`, and `daemon.auto_cycle` invokes `dispatch.dispatch(...)` with default `self_lock=False`. Consequently, when `brain auto-cycle` dispatches a worker, the outer vault lock is held across the entire first-output watchdog wait (up to BRAIN_DISPATCH_WINDOW / DISPATCH_STALL_SECONDS). Any concurrent brain command (or the worker's own commands) will timeout with `busy: could not acquire .lock`.
+Additionally, in `brain/daemon.py`'s background loop (`run()`), `auto_cycle()` is invoked without any outer lock, meaning mutations run unlocked when called from the daemon.
+
+REQUIRED CHANGES:
+1. In `brain/cli.py`, add `auto-cycle` to the self-contained/self-locking command list in `main()`.
+2. In `brain/daemon.py`, ensure board mutations within `auto_cycle` and `dispatch.dispatch` are properly locked (e.g., passing `self_lock=True` to `dispatch.dispatch` and short-locking state transitions like `board.move`).
+3. Regression tests verifying concurrent brain mutations succeed during `auto-cycle` watchdog wait, and board mutations remain safely synchronized.
+
+## Execution Phases
+- [ ] **Phase 1:** fix auto-cycle and daemon lock scoping
+
+## Protocol
+
+Your session s-20261116-17bb42 was already opened for you; it holds this card's file leases, so other
+agents will refuse to touch those files until you finish. Do not edit files outside
+your lease — reserve more with `"C:\Python314\python.exe" "D:\projects\second-brain\engine.py" -w second-brain reserve <session-id> --files ...`.
+
+Next actions:
+
+  1. your session is s-20261116-17bb42; do not start a new one; reserve more with `"C:\Python314\python.exe" "D:\projects\second-brain\engine.py" -w second-brain reserve s-20261116-17bb42 --files brain/cli.py,brain/daemon.py,tests/test_daemon.py`
+  2. audit the diff against the spec, run the suite
+  3. "C:\Python314\python.exe" "D:\projects\second-brain\engine.py" -w second-brain post "verification report" --project dynamic-roles
+  4. "C:\Python314\python.exe" "D:\projects\second-brain\engine.py" -w second-brain move t-20261116-0131de --status done --tests "pytest: N passed"
+
+Notes for other agents: `"C:\Python314\python.exe" "D:\projects\second-brain\engine.py" -w second-brain post "..."` (visible immediately) or
+`"C:\Python314\python.exe" "D:\projects\second-brain\engine.py" -w second-brain claim "..." --source "..."` if you proved something durable. Do not edit the
+vault by hand; use `brain`.
+
+Begin now.
+
+
+REVIEW + CLOSE (reviewer seat). Card t-20261116-0131de — Defect: auto-cycle holds vault lock across dispatch first-output watchdog. opencode built it; card is in review and handed to you. Do not implement or edit source. No --force, no push, no skipped or weakened tests, do not touch workspaces/second-brain/meta/topology.yaml.
+
+Read: workspaces/second-brain/specs/spec-20261116-9293bc.md (acceptance contract), then `git show 570b697` — scope must be brain/cli.py + brain/daemon.py + tests/test_daemon.py only (brain/dispatch.py must NOT be in the diff).
+
+What the fix does: `auto-cycle` is added to main()'s self-locking command tuple in brain/cli.py (same treatment `dispatch` got in db18e1), so the CLI no longer wraps the whole command in `with lock():`. In brain/daemon.py, auto_cycle now short-locks only the backlog->planning `board.move` and passes `self_lock=True` to dispatch.dispatch, so the vault lock is never held across the first-output watchdog. The parser also gains --project/--tab passthrough.
+
+Verify at source:
+1. cli.py: `"auto-cycle"` is in the self-locking tuple in main(); no outer `with lock()` remains around the auto-cycle command. The --project/--tab arguments reach cmd_auto_cycle.
+2. daemon.py: the backlog->planning board.move is wrapped in a short `with lock(command=f"auto-cycle {task_id}", workspace=slug):`; dispatch.dispatch is called with self_lock=True; nothing else in auto_cycle runs under the lock.
+3. Tests are honest and non-vacuous:
+   - AutoCycleCliLockScope::test_concurrent_mutation_succeeds_while_auto_cycle_waits_for_first_output: uses a silent stub argv that sleeps past the first-output window (BRAIN_DISPATCH_WINDOW=4), runs h.cli.main(["auto-cycle", ...]) in a thread, then acquires lock(timeout=2.0) and posts — must not fail. Confirm it actually FAILS against the pre-fix tree (the outer lock made the 2s acquire fail).
+   - DaemonMutationLocking::test_board_move_waits_for_a_held_vault_lock_instead_of_running_unlocked: an external thread holds the lock; probing_move records lock_status()["owner"]["command"] during board.move and asserts it is NOT "external-mutator" (i.e., the move took its own lock); patched dispatch captures self_lock=True. Confirm this test is not vacuous — inspect what would happen without the fix.
+4. Builder-disclosed limits — rule on each explicitly:
+   a. brain/dispatch.py's self_lock docstring is now stale (the file was outside the lease and was not touched). Decide: accept as doc drift, or require a follow-up (suggest routing to t-20261116-3723eb with a note).
+   b. should_dispatch attempts-file writes remain unlocked (pre-existing, atomic_write). Decide whether acceptable.
+5. Nothing deleted, skipped or weakened; the diff adds tests (new file tests/test_daemon.py) and does not modify existing tests.
+
+Evidence command (this receipt closes the card). From D:\projects\second-brain, on the clean tree at 570b697 — confirm `git status --short brain/ tests/` is empty first:
+BRAIN_AGENT=agy C:/Python314/python.exe engine.py -w second-brain test --task t-20261116-0131de --session <YOUR SESSION ID> --cmd-text "C:/Python314/python.exe -m pytest tests/ -q" --timeout 900
+Expected: 593 passed, 1 skipped, 1 xfailed, 48 subtests (591 + opencode's 2 new tests). Takes ~7 minutes; the command holds the vault lock for the whole run — expected.
+Concurrency: only one full pytest suite at a time. opencode is idle; if you see another `-m pytest tests/` process, wait for it before starting yours.
+
+Find your session id with: BRAIN_AGENT=agy C:/Python314/python.exe engine.py -w second-brain sessions — dispatch already handed the card to you; your session id is stated in this prompt header. If `brain start` is refused with a lease conflict, reuse the existing session, do not open a second one.
+
+If green: BRAIN_AGENT=agy C:/Python314/python.exe engine.py -w second-brain move t-20261116-0131de --status done --notes "Reviewer-approved (agy): <what you verified>; <receipt id>; 593 passed, 1 skipped, 1 xfailed"
+If red or partial: leave the card in review with notes naming the failure, and hand back to opencode (end your session with --target-agent opencode).
+
+Finally: BRAIN_AGENT=agy C:/Python314/python.exe engine.py -w second-brain end <YOUR SESSION ID> --summary "<verdict, what you checked, receipt id>" --test-status "pytest tests/ -q: 593 passed, 1 skipped, 1 xfailed (receipt <id>)"
+
+Report only numbers you actually ran.

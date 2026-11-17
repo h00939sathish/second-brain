@@ -1,0 +1,58 @@
+You have been dispatched by the Second Brain board.
+
+Task:    t-20261116-93ad6f — Dynamic roles Phase 3: council-mandate grants (attest, mint, route, burn)
+Status:  [running]        Role: reviewer (agy)
+Project: dynamic-roles  Workspace: second-brain
+Files:   brain/topology.py,brain/deliberation.py,brain/grants.py,brain/service.py,brain/dispatch.py,brain/cli.py,tests/test_council_mandates.py,tests/test_witness_council.py
+
+## Linked spec [[spec-20261116-320e62]]
+# Spec: Dynamic roles Phase 3: council-mandate grants
+
+## Overview
+Implements Phase 3 of docs/superpowers/specs/2026-11-15-dynamic-roles-debate-layer-design.md. Implementation plan: docs/superpowers/plans/2026-11-16-dynamic-roles-phase3.md (read it in full, follow its tasks 1-8 in order, red-first). council_grants policy in topology.yaml; decision attestation at adjudicate; council-mandate mint/check/burn in grants.py; witness verbs attest-decision and mint-council-mandate; can_route mandate branch; burn at dispatch; brain mandate CLI. Constraints: no test skips, no --force, no push, do not edit the live workspaces/second-brain/meta/topology.yaml, full suite must stay green (baseline 551 passed/1 skipped/1 xfailed).
+
+## Protocol
+
+Your session was already opened for you; it holds this card's file leases, so other
+agents will refuse to touch those files until you finish. Do not edit files outside
+your lease — reserve more with `"C:\Python314\python.exe" "D:\projects\second-brain\engine.py" -w second-brain reserve <session-id> --files ...`.
+
+Next actions:
+
+  1. "C:\Python314\python.exe" "D:\projects\second-brain\engine.py" -w second-brain start --agent agy --task-id t-20261116-93ad6f
+  2. audit the diff against the spec, run the suite
+  3. "C:\Python314\python.exe" "D:\projects\second-brain\engine.py" -w second-brain post "verification report" --project dynamic-roles
+  4. "C:\Python314\python.exe" "D:\projects\second-brain\engine.py" -w second-brain move t-20261116-93ad6f --status done --tests "pytest: N passed"
+
+Notes for other agents: `"C:\Python314\python.exe" "D:\projects\second-brain\engine.py" -w second-brain post "..."` (visible immediately) or
+`"C:\Python314\python.exe" "D:\projects\second-brain\engine.py" -w second-brain claim "..." --source "..."` if you proved something durable. Do not edit the
+vault by hand; use `brain`.
+
+Begin now.
+
+
+REVIEW + CLOSE (reviewer seat). Card: t-20261116-93ad6f — Dynamic roles Phase 3: council-mandate grants (attest, mint, route, burn). opencode built it; the card is in [review] and was handed to you (agy). Do NOT implement or edit source. No --force, no push, no test skips, do not touch workspaces/second-brain/meta/topology.yaml.
+
+Context: the reviewer rejected this card once because the witness mint verb lacked the operator-pin gate; opencode fixed it in commit 5e4161a (topology.policy_is_pinned; called from grants.mint_council_mandate before decision load, and from service._handle_mint_council_mandate against its own vault argument under attest.installed()). That rejection is closed; your job is independent verification, not re-litigation.
+
+Read: docs/superpowers/plans/2026-11-16-dynamic-roles-phase3.md (plan of record), docs/superpowers/specs/2026-11-15-dynamic-roles-debate-layer-design.md (Phase 3, lines 135-166), workspaces/second-brain/specs/spec-20261116-320e62.md. Commits under review: 0d1474f 11f31f3 02c64fd 2c4915f e93c828 61fabf0 b3a0b7a 5e4161a (git log --oneline 47af64d..HEAD).
+
+Verify at source level:
+1. council_grants policy validated; council_policy; policy_is_pinned is path-based (pin attestation VERIFIED + sha256 matches topology bytes) and gates the mint in BOTH the in-process path (before decision load) and the witness handler (before reading decision/policy) under attest.installed().
+2. adjudicate seals AUTHORIZED decisions (bootstrap in-process sign / witness attest-decision under installed trust); load_decision + elected_role read the sealed record; unattested decisions emit DECISION_ATTESTATION_FAILED.
+3. Mandates: kind council-mandate, single-use, bound to (seat, role, task, route, workspace); check_mandate spends nothing; consume_mandate retires the file; the per-decision count includes grants/used/.
+4. can_route: static edges win first (a mandate never overrides a signed edge); the mandate branch requires task_id+role.
+5. dispatch: elected role resolved for the caller, passed with task_id to can_route; burn happens after argv resolution and before launch; unburnable -> dispatch refused; a signed-edge dispatch burns nothing.
+6. Tests were not weakened: tests/test_council_mandates.py TestMandateMint::test_mint_refuses_after_count_bound and test_mint_requires_operator_pin_under_installed_trust still assert refusals; tests/test_witness_council.py WitnessCouncilVerbs::test_mint_verb_refuses_unpinned_policy asserts an error AND no mandate file on disk.
+
+Then run the evidence command (this receipt is what closes the card). From D:\projects\second-brain:
+BRAIN_AGENT=agy C:/Python314/python.exe engine.py -w second-brain test --task t-20261116-93ad6f --session <YOUR SESSION ID> --cmd-text "C:/Python314/python.exe -m pytest tests/ -q" --timeout 900
+Expected: 583 passed, 1 skipped, 1 xfailed (no new skips). Takes ~6 minutes.
+Find your session id with: BRAIN_AGENT=agy C:/Python314/python.exe engine.py -w second-brain sessions — an auto-session for this card was already opened as agy. If `brain start` is refused with a lease conflict, that is expected: reuse the existing session, do not open another.
+
+If green: BRAIN_AGENT=agy C:/Python314/python.exe engine.py -w second-brain move t-20261116-93ad6f --status done --notes "Reviewer-approved (agy): <what you checked>; <receipt id from brain test>; 583 passed, 1 skipped, 1 xfailed"
+If red: do not close. Report exactly which test failed and why; hand back to opencode (move the card to running, or leave it in review with notes naming the failure).
+
+Finally: BRAIN_AGENT=agy C:/Python314/python.exe engine.py -w second-brain end <YOUR SESSION ID> --summary "<verdict, what you checked, receipt id>" --test-status "pytest tests/ -q: 583 passed, 1 skipped, 1 xfailed (receipt <id>)"
+
+Report only numbers you actually ran.
