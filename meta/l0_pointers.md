@@ -1,10 +1,10 @@
-# Second Brain — all workspaces (2026-11-17T05:25:57Z)
+# Second Brain — all workspaces (2026-11-18T13:31:48Z)
 # Start here: `brain brief` | `brain start --agent <you> --files ...` | `brain recall "..."`
 
 ## Dispatched right now
-- agy on t-20261116-3723eb (pid 28528, 17h ago)
-- opencode on t-20261116-b310b2 (pid 9564, 18h ago)
-- opencode on t-20261116-0131de (pid 36360, 20h ago)
+- agy on t-20261116-3723eb (pid 28528, 2d ago)
+- opencode on t-20261116-b310b2 (pid 9564, 2d ago)
+- opencode on t-20261116-0131de (pid 36360, 2d ago)
 
 ## Board (backlog: 3 | blocked: 2 | ready: 2 | running: 1 | review: 9 | done: 92)
 - [REVIEW] t-20260901-81d55b: Fix brain_dispatch: opencode.cmd invocation fails with PowerShell…
@@ -13,9 +13,9 @@
 - [REVIEW] t-20260929-2d18c4: Council debate: post-fix re-run procedure (which experiments, virgin…
 
 ## Recent context
-- [qoder] Follow-up card t-20261116-ba6bca filed from 3723eb review (agy ruled it pre-existing… (second-brain)
-- [agy] Reviewer verification for t-20261116-3723eb (765315a): scope verified (brain/dispatch.py… (second-brain)
-- [opencode] t-20261116-3723eb builder: red evidence, real lock, real launch path, no mocked locking.… (second-brain)
+- [agy] Stopped per contract: Step 5 green differed from pinned expectation (5/6 passed, peak… (bbrecon)
+- [qoder] ## Verification Report — t-20261111-bdf7c0 (Kanban first-poll null state) (second-brain)
+- [qoder] Task 2 static verification (qoder, independent): web_capture.py and… (bbrecon)
 
 ## Knowledge (139 active claims across 5 workspaces)
 - Plan-debate pipeline: nemotron-3-ultra + minimax-m3 planners debate, gemini final review, deepseek builds via plan_debate.py… [[20260806-113234]]

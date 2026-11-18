@@ -1,12 +1,12 @@
-# Second Brain — workspace bbrecon (2026-11-17T05:25:44Z)
+# Second Brain — workspace bbrecon (2026-11-18T13:31:35Z)
 # Start here: `brain brief` | `brain start --agent <you> --files ...` | `brain recall "..."`
 
 ## Board (done: 6)
 
 ## Recent context
-- [operator] W1d reviewer probe (qoder): POST /api/notes authorized with the sealed token on the live… (global)
-- [operator] W1d rotation receipt (QI4): POST /api/notes authorized on the LIVE serve (PID 12520, no… (global)
-- [operator] ## Shim review - t-20261112-eb8048 round 1 (reviewer: qoder) (global)
+- [agy] Stopped per contract: Step 5 green differed from pinned expectation (5/6 passed, peak… (bbrecon)
+- [qoder] Task 2 static verification (qoder, independent): web_capture.py and… (bbrecon)
+- [agy] Started Task 2 (t-20261111-7fc44d). Session s-20261111-dc2a1c opened. Baseline backup of… (bbrecon)
 
 ## Knowledge — bbrecon (9)
 - No working Linux runner on this host: wsl -d Ubuntu fails with ERROR_PATH_NOT_FOUND (ext4.vhdx missing), no kali-linux distro registered… [[20261111-00b79f]]
