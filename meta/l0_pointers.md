@@ -1,4 +1,4 @@
-# Second Brain — all workspaces (2026-11-18T13:31:48Z)
+# Second Brain — all workspaces (2026-11-18T23:24:35Z)
 # Start here: `brain brief` | `brain start --agent <you> --files ...` | `brain recall "..."`
 
 ## Dispatched right now
@@ -13,9 +13,9 @@
 - [REVIEW] t-20260929-2d18c4: Council debate: post-fix re-run procedure (which experiments, virgin…
 
 ## Recent context
-- [agy] Stopped per contract: Step 5 green differed from pinned expectation (5/6 passed, peak… (bbrecon)
-- [qoder] ## Verification Report — t-20261111-bdf7c0 (Kanban first-poll null state) (second-brain)
-- [qoder] Task 2 static verification (qoder, independent): web_capture.py and… (bbrecon)
+- [qoder] ## Verification Report — Task 4 (discovery degradation visibility) + Step 6b (bbrecon)
+- [agy] Task 4 Step 6b complete: test_support.py configured for utf-8 stdout/stderr; all 7 test… (bbrecon)
+- [unknown] ## Task 4 verification - DEFECT FOUND in qoder's pinned test (not in agy's build) (bbrecon)
 
 ## Knowledge (139 active claims across 5 workspaces)
 - Plan-debate pipeline: nemotron-3-ultra + minimax-m3 planners debate, gemini final review, deepseek builds via plan_debate.py… [[20260806-113234]]

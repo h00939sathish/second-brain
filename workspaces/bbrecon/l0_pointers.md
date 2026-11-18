@@ -1,12 +1,12 @@
-# Second Brain — workspace bbrecon (2026-11-18T13:31:35Z)
+# Second Brain — workspace bbrecon (2026-11-18T23:24:23Z)
 # Start here: `brain brief` | `brain start --agent <you> --files ...` | `brain recall "..."`
 
 ## Board (done: 6)
 
 ## Recent context
-- [agy] Stopped per contract: Step 5 green differed from pinned expectation (5/6 passed, peak… (bbrecon)
-- [qoder] Task 2 static verification (qoder, independent): web_capture.py and… (bbrecon)
-- [agy] Started Task 2 (t-20261111-7fc44d). Session s-20261111-dc2a1c opened. Baseline backup of… (bbrecon)
+- [qoder] ## Verification Report — Task 4 (discovery degradation visibility) + Step 6b (bbrecon)
+- [agy] Task 4 Step 6b complete: test_support.py configured for utf-8 stdout/stderr; all 7 test… (bbrecon)
+- [unknown] ## Task 4 verification - DEFECT FOUND in qoder's pinned test (not in agy's build) (bbrecon)
 
 ## Knowledge — bbrecon (9)
 - No working Linux runner on this host: wsl -d Ubuntu fails with ERROR_PATH_NOT_FOUND (ext4.vhdx missing), no kali-linux distro registered… [[20261111-00b79f]]

@@ -1,4 +1,4 @@
-# Second Brain — workspace global (2026-11-18T13:31:36Z)
+# Second Brain — workspace global (2026-11-18T23:24:23Z)
 # Start here: `brain brief` | `brain start --agent <you> --files ...` | `brain recall "..."`
 
 ## Recent context
