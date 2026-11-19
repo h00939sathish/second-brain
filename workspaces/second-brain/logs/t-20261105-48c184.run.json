@@ -6,10 +6,10 @@
   "mode": "background",
   "started": "2026-11-05T07:48:51Z",
   "pid": 34540,
-  "returncode": null,
+  "returncode": 0,
   "model": "opencode/big-pickle",
   "log": "D:\\projects\\second-brain\\workspaces\\second-brain\\logs\\t-20261105-48c184.log",
   "prompt": "D:\\projects\\second-brain\\workspaces\\second-brain\\logs\\t-20261105-48c184.prompt.txt",
   "cwd": "D:\\projects\\second-brain",
-  "finished": ""
+  "finished": "2026-11-05T16:56:54Z"
 }

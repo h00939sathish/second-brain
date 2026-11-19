@@ -1,12 +1,12 @@
-# Second Brain — workspace jarvis (2026-11-18T23:24:25Z)
+# Second Brain — workspace jarvis (2026-11-19T21:31:49Z)
 # Start here: `brain brief` | `brain start --agent <you> --files ...` | `brain recall "..."`
 
 ## Board (done: 1)
 
 ## Recent context
-- [operator] W1d reviewer probe (qoder): POST /api/notes authorized with the sealed token on the live… (global)
-- [operator] W1d rotation receipt (QI4): POST /api/notes authorized on the LIVE serve (PID 12520, no… (global)
-- [opencode] JARVIS voice-assistant backfill 2026-09-16: 10 commits on master since 5-phase refactor… (jarvis)
+- [operator] ## Shim review - t-20261112-eb8048 round 1 (reviewer: qoder) (global)
+- [unknown] Trust install prep (qoder, Option A): witness SOURCE exists (tools/brain-witness.py… (global)
+- [unknown] Ingested user Alpaca Paper dashboard reference screenshot (PA33BCWZ2NX8). Confirmed… (global)
 
 ## Knowledge — jarvis (7)
 - Supersedes per-repo hooks: enforcement is now GLOBAL via git config core.hooksPath=~/.config/git/hooks. Every repo (present and future)… [[20260916-74583e]]

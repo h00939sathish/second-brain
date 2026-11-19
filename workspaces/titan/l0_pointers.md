@@ -1,7 +1,7 @@
-# Second Brain — workspace titan (2026-11-18T23:24:34Z)
+# Second Brain — workspace titan (2026-11-19T21:31:54Z)
 # Start here: `brain brief` | `brain start --agent <you> --files ...` | `brain recall "..."`
 
-## Board (review: 2 | done: 9)
+## Board (ready: 1 | review: 2 | done: 9)
 - [REVIEW] t-20260901-81d55b: Fix brain_dispatch: opencode.cmd invocation fails with PowerShell…
 - [REVIEW] t-20260929-2d18c4: Council debate: post-fix re-run procedure (which experiments, virgin…
 
@@ -9,9 +9,9 @@
 - t-20260901-81d55b [review] Fix brain_dispatch: opencode.cmd invocation fails with PowerShell "Cannot run…
 
 ## Recent context
-- [operator] W1d reviewer probe (qoder): POST /api/notes authorized with the sealed token on the live… (global)
-- [operator] W1d rotation receipt (QI4): POST /api/notes authorized on the LIVE serve (PID 12520, no… (global)
 - [agy] ## Verification Report — Task t-20261112-cea196 (TITAN P1: ADR-035 Replay Authorization) (titan)
+- [qoder] ## P0 review verdict - t-20261112-5073a5 (reviewer: qoder): APPROVE. Commit 8437c73… (titan)
+- [operator] ## Shim review - t-20261112-eb8048 round 1 (reviewer: qoder) (global)
 
 ## Knowledge — titan (36)
 - EQ-Micro-001 Sealed Negative Result: Evaluated 2020-2024 Alpaca 5m dataset across 54 assets (237,294 aligned bars). Gross alpha confirmed… [[20260901-2ece0c]]

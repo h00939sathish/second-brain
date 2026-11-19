@@ -1,0 +1,130 @@
+{
+  "card": "t-20261105-48c184",
+  "fixture": "in-memory Playwright API interception; no vault writes",
+  "checked_at": "2026-11-19T19:11:23Z",
+  "passed": 24,
+  "failed": 0,
+  "console_errors": [],
+  "checks": [
+    {
+      "name": "populated workspace renders desks",
+      "ok": true,
+      "detail": "desks=4"
+    },
+    {
+      "name": "desk canvas has accessible description",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "stale filter is selectable",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "stale count matches visible desks",
+      "ok": true,
+      "detail": "pill=2 visible=2"
+    },
+    {
+      "name": "agent drawer opens from floor",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "drawer opens with dialog semantics",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "drawer takes initial focus",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "drawer traps Tab",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "drawer traps Shift+Tab",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "drawer task rows wired",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "task row opens task detail",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "agent drawer reopens",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "Escape closes drawer",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "focus restored to floor canvas",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "search modal is labelled dialog",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "search input focused",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "search modal traps Tab",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "search modal traps Shift+Tab",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "Escape closes search modal",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "empty result state renders",
+      "ok": true,
+      "detail": ""
+    },
+    {
+      "name": "empty workspace renders guidance",
+      "ok": true,
+      "detail": " automatically when agents open sessions, claim tasks, or lease files in Second Brain. |  | HOW TO POPULATE THE AGENT FLOOR | 1 |  | Start an agent session: run brain start --agent <name> --task \"...\" in your terminal. |  | 2 |  | Assign Kanban cards: tasks assigned to an agent appear on their desk tile with live progress. |  | 3 |  | Switch workspace scope: view other active workspaces from the selector. |  | Currently scoped to: empty-ws | VIEW ALL WORKSPACES | Polling Fallback"
+    },
+    {
+      "name": "reduced motion: no infinite CSS animations",
+      "ok": true,
+      "detail": "[]"
+    },
+    {
+      "name": "narrow viewport has no horizontal overflow",
+      "ok": true,
+      "detail": "overflow=0"
+    },
+    {
+      "name": "no console errors",
+      "ok": true,
+      "detail": "[]"
+    }
+  ]
+}
