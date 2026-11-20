@@ -1,0 +1,50 @@
+[
+  {
+    "proposal_id": "prop_01",
+    "task_id": "t-20261120-be88ca",
+    "round": 1,
+    "agent": "codex",
+    "timestamp": "2026-11-20T07:59:48Z",
+    "plan": [
+      "Invariant: Strict determinism for all IDs, ports, and invariants",
+      "Keep SQLite FTS5 as primary engine with structured field operators (tag:, status:, maturity:)",
+      "Add bidirectional Graph Index over [[wikilinks]] for multi-hop claim traversal",
+      "Reject external vector databases and float embeddings to eliminate hallucination drift"
+    ],
+    "files_expected": [
+      "brain/index.py",
+      "brain/knowledge.py"
+    ],
+    "risks": [
+      "Lexical vocabulary mismatch when an agent uses natural language synonyms instead of exact keywords",
+      "Lower recall on high-level conceptual questions"
+    ],
+    "questions": [],
+    "status": "OBJECTED"
+  },
+  {
+    "proposal_id": "prop_02",
+    "task_id": "t-20261120-be88ca",
+    "round": 1,
+    "agent": "opencode",
+    "timestamp": "2026-11-20T08:00:03Z",
+    "plan": [
+      "Hybrid Epistemic RAG: Embed claims and specs into local sqlite-vec table inside existing SQLite DB",
+      "Strict Epistemic Pre-filter: SQL WHERE clause isolates status='active' AND maturity IN ('verified', 'established') before vector distance calculation",
+      "Reciprocal Rank Fusion (RRF): Fuse BM25 (60%) and Vector Dense (40%) ranks",
+      "exact alphanumeric tokens break ties",
+      "Strict Context Budget: Max 4 evidence chunks (capped at 2000 tokens) injected into dispatch prompts"
+    ],
+    "files_expected": [
+      "brain/index.py",
+      "brain/rag.py",
+      "brain/cli.py"
+    ],
+    "risks": [
+      "CPU overhead for embedding generation during bulk writes",
+      "Embedding staleness on hand-edited markdown files outside engine"
+    ],
+    "questions": [],
+    "status": "OBJECTED"
+  }
+]

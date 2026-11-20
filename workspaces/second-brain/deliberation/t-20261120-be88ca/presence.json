@@ -1,0 +1,30 @@
+{
+  "codex": {
+    "agent": "codex",
+    "state": "ANALYZING",
+    "focus": "Evaluating lexical FTS5 vs vector semantic retrieval risks",
+    "files": [],
+    "updated_at": "2026-11-20T07:59:29Z"
+  },
+  "opencode": {
+    "agent": "opencode",
+    "state": "PROPOSING",
+    "focus": "Designing Hybrid Epistemic RAG with sqlite-vec and zero-trust masking",
+    "files": [],
+    "updated_at": "2026-11-20T07:59:38Z"
+  },
+  "claude": {
+    "agent": "claude",
+    "state": "REVIEWING",
+    "focus": "Auditing cache invalidation latency and prompt context dilution",
+    "files": [],
+    "updated_at": "2026-11-20T07:59:39Z"
+  },
+  "agy": {
+    "agent": "agy",
+    "state": "REVIEWING",
+    "focus": "Adjudicating semantic recall benchmarks and invariant preservation",
+    "files": [],
+    "updated_at": "2026-11-20T07:59:40Z"
+  }
+}

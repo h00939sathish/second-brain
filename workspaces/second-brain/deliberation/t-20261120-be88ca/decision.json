@@ -1,0 +1,47 @@
+{
+  "decision_id": "dec_20261120_be88ca",
+  "task_id": "t-20261120-be88ca",
+  "status": "AUTHORIZED",
+  "timestamp": "2026-11-20T08:01:26Z",
+  "round": 1,
+  "participants": [
+    "agy",
+    "claude",
+    "codex",
+    "opencode"
+  ],
+  "elected_roles": {
+    "opencode": "builder",
+    "agy": "reviewer",
+    "codex": "planner",
+    "claude": "reviewer"
+  },
+  "agreed_plan": [
+    "Invariant: Strict determinism for all IDs, ports, and invariants",
+    "Keep SQLite FTS5 as primary engine with structured field operators (tag:, status:, maturity:)",
+    "Add bidirectional Graph Index over [[wikilinks]] for multi-hop claim traversal",
+    "Reject external vector databases and float embeddings to eliminate hallucination drift",
+    "Hybrid Epistemic RAG: Embed claims and specs into local sqlite-vec table inside existing SQLite DB",
+    "Strict Epistemic Pre-filter: SQL WHERE clause isolates status='active' AND maturity IN ('verified', 'established') before vector distance calculation",
+    "Reciprocal Rank Fusion (RRF): Fuse BM25 (60%) and Vector Dense (40%) ranks",
+    "exact alphanumeric tokens break ties",
+    "Strict Context Budget: Max 4 evidence chunks (capped at 2000 tokens) injected into dispatch prompts"
+  ],
+  "authorized_files": [
+    "brain/cli.py",
+    "brain/index.py",
+    "brain/knowledge.py",
+    "brain/rag.py"
+  ],
+  "resolved_objections": [
+    "msg_20261120_0003"
+  ],
+  "unresolved_objections": [],
+  "adjudicator": "agy",
+  "attestation": {
+    "alg": "ed25519",
+    "key": "b0f940963d640320",
+    "trust_mode": "bootstrap",
+    "sig": "kPwUKh4BFG1zC//Cb9thDSGjZJvmm3MQSXewg8NDqEzgumXLTQzaXenz/M4O+HbKgS5Ad6S5qOC4IkxXjZtOBA=="
+  }
+}
