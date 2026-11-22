@@ -1,0 +1,30 @@
+{
+  "codex": {
+    "agent": "codex",
+    "state": "ANALYZING",
+    "focus": "Designing prompt structure, precedence of invariants, and token budgets",
+    "files": [],
+    "updated_at": "2026-11-21T06:56:09Z"
+  },
+  "opencode": {
+    "agent": "opencode",
+    "state": "PROPOSING",
+    "focus": "Implementing automatic semantic retrieval in dispatch.py build_prompt",
+    "files": [],
+    "updated_at": "2026-11-21T06:56:10Z"
+  },
+  "claude": {
+    "agent": "claude",
+    "state": "REVIEWING",
+    "focus": "Auditing prompt pollution, instruction distraction, and injection boundaries",
+    "files": [],
+    "updated_at": "2026-11-21T06:56:11Z"
+  },
+  "agy": {
+    "agent": "agy",
+    "state": "REVIEWING",
+    "focus": "Evaluating context grounding limits and epistemic filtering guarantees",
+    "files": [],
+    "updated_at": "2026-11-21T06:56:11Z"
+  }
+}

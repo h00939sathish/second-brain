@@ -1,0 +1,30 @@
+{
+  "codex": {
+    "agent": "codex",
+    "state": "PROPOSING",
+    "focus": "Planning cross-workspace scope resolution and namespace priority",
+    "files": [],
+    "updated_at": "2026-11-21T12:24:47Z"
+  },
+  "opencode": {
+    "agent": "opencode",
+    "state": "ANALYZING",
+    "focus": "Analyzing multi-workspace doc_vectors queries and index scoping in brain/rag.py",
+    "files": [],
+    "updated_at": "2026-11-21T12:24:48Z"
+  },
+  "claude": {
+    "agent": "claude",
+    "state": "REVIEWING",
+    "focus": "Reviewing tenant isolation, provisional claim leakage, and workspace boundary security",
+    "files": [],
+    "updated_at": "2026-11-21T12:24:49Z"
+  },
+  "agy": {
+    "agent": "agy",
+    "state": "REVIEWING",
+    "focus": "Adjudicating council debate on cross-workspace federated RAG routing",
+    "files": [],
+    "updated_at": "2026-11-21T12:24:49Z"
+  }
+}

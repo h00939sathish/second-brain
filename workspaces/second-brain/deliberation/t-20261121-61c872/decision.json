@@ -1,0 +1,43 @@
+{
+  "decision_id": "dec_20261121_61c872",
+  "task_id": "t-20261121-61c872",
+  "status": "AUTHORIZED",
+  "timestamp": "2026-11-21T12:26:24Z",
+  "round": 1,
+  "participants": [
+    "agy",
+    "claude",
+    "codex",
+    "opencode"
+  ],
+  "elected_roles": {
+    "codex": "planner",
+    "opencode": "builder",
+    "claude": "reviewer",
+    "agy": "reviewer"
+  },
+  "agreed_plan": [
+    "Enforce scope resolution order local workspace W followed by global fallback",
+    "Apply local workspace RRF priority boost (+0.02) over global claims",
+    "Maintain strict tenant isolation between disparate workspaces",
+    "Add unit tests in tests/test_federated_rag.py",
+    "Update hybrid_search to accept primary_workspace and apply priority weighting",
+    "Filter SQLite joins to [primary_workspace, 'global'] unless all_workspaces=True is explicitly asserted",
+    "Write tests/test_federated_rag.py verifying local precedence, global fallback, and cross-project isolation"
+  ],
+  "authorized_files": [
+    "brain/rag.py",
+    "tests/test_federated_rag.py"
+  ],
+  "resolved_objections": [
+    "msg_20261121_0003"
+  ],
+  "unresolved_objections": [],
+  "adjudicator": "agy",
+  "attestation": {
+    "alg": "ed25519",
+    "key": "b0f940963d640320",
+    "trust_mode": "bootstrap",
+    "sig": "wI9KPGEOTLmL8MIF9fqNhdgbybtoZuwEiN0hYWOgWC0GH8adociM9oznfPut9TfPaS/i+YYigfxdfPr+XlNlBg=="
+  }
+}

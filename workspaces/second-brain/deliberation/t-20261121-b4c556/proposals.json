@@ -1,0 +1,46 @@
+[
+  {
+    "proposal_id": "prop_01",
+    "task_id": "t-20261121-b4c556",
+    "round": 1,
+    "agent": "codex",
+    "timestamp": "2026-11-21T14:23:41Z",
+    "plan": [
+      "Implement verify_task_gate in brain/verification.py",
+      "Retrieve linked spec and active claims using Epistemic RAG",
+      "Verify session test status contains passing test assertions",
+      "Provide clear invariant pass/fail breakdown"
+    ],
+    "files_expected": [
+      "brain/verification.py",
+      "tests/test_verification_gate.py"
+    ],
+    "risks": [
+      "False positive rejections on non-code tasks",
+      "Execution latency before card transitions"
+    ],
+    "questions": [],
+    "status": "OBJECTED"
+  },
+  {
+    "proposal_id": "prop_02",
+    "task_id": "t-20261121-b4c556",
+    "round": 1,
+    "agent": "opencode",
+    "timestamp": "2026-11-21T14:23:50Z",
+    "plan": [
+      "Build verify_task_gate evaluating task status, session test receipts, and linked spec constraints",
+      "Wire verify-gate sub-command into brain.cli",
+      "Write unit tests in tests/test_verification_gate.py"
+    ],
+    "files_expected": [
+      "brain/verification.py",
+      "tests/test_verification_gate.py"
+    ],
+    "risks": [
+      "Missing session links on legacy cards"
+    ],
+    "questions": [],
+    "status": "PROPOSED"
+  }
+]

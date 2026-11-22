@@ -1,0 +1,43 @@
+{
+  "decision_id": "dec_20261121_b3eb2c",
+  "task_id": "t-20261121-b3eb2c",
+  "status": "AUTHORIZED",
+  "timestamp": "2026-11-21T11:23:49Z",
+  "round": 1,
+  "participants": [
+    "agy",
+    "claude",
+    "codex",
+    "opencode"
+  ],
+  "elected_roles": {
+    "codex": "planner",
+    "opencode": "builder",
+    "claude": "reviewer",
+    "agy": "reviewer"
+  },
+  "agreed_plan": [
+    "Extend /api/recall with semantic=1 and graph=1 query parameters",
+    "Add /api/graph/neighbors endpoint returning 1-hop adjacent claims with decayed scores",
+    "Maintain epistemic filtering status=active and maturity ladder defaults",
+    "Add unit tests in tests/test_http_rag.py",
+    "Wire rag.hybrid_search with with_graph into brain/http.py _recall()",
+    "Implement _graph_neighbors handler calling rag.expand_graph_neighbors",
+    "Write tests/test_http_rag.py covering /api/recall?semantic=1&graph=1 and /api/graph/neighbors"
+  ],
+  "authorized_files": [
+    "brain/http.py",
+    "tests/test_http_rag.py"
+  ],
+  "resolved_objections": [
+    "msg_20261121_0003"
+  ],
+  "unresolved_objections": [],
+  "adjudicator": "agy",
+  "attestation": {
+    "alg": "ed25519",
+    "key": "b0f940963d640320",
+    "trust_mode": "bootstrap",
+    "sig": "UuClFgaT0yLkPZmieHS+qF6Ln+IPSdR6J6cENNGuEwX9Dw/oS57RWHyoq00a/0qupNozQSfOQCtzSu8dULZTAg=="
+  }
+}

@@ -1,0 +1,44 @@
+{
+  "decision_id": "dec_20261121_693e31",
+  "task_id": "t-20261121-693e31",
+  "status": "AUTHORIZED",
+  "timestamp": "2026-11-21T11:03:53Z",
+  "round": 1,
+  "participants": [
+    "agy",
+    "claude",
+    "codex",
+    "opencode"
+  ],
+  "elected_roles": {
+    "opencode": "builder",
+    "agy": "reviewer",
+    "codex": "planner",
+    "claude": "reviewer"
+  },
+  "agreed_plan": [
+    "Strict 1-hop limit: traverse only immediate outgoing [[wikilinks]] and frontmatter links (depends_on, supersedes)",
+    "Causal priority ranking: prioritize depends_on and supersedes links over casual body wikilinks",
+    "Epistemic filtering of adjacent nodes: verify linked claims have status='active' before inclusion",
+    "Hard graph budget: maximum 2 adjacent graph claims, weighted by decay factor 0.7 vs parent candidate",
+    "Implement extract_links helper extracting [[wikilinks]] and frontmatter depends_on/supersedes",
+    "Implement expand_graph_neighbors in brain/rag.py with max_neighbors=2 and deduplication",
+    "Wire with_graph parameter into hybrid_search with graceful fallback",
+    "Add unit tests in tests/test_graph_rag.py verifying 1-hop traversal, decay weighting, and deduplication"
+  ],
+  "authorized_files": [
+    "brain/rag.py",
+    "tests/test_graph_rag.py"
+  ],
+  "resolved_objections": [
+    "msg_20261121_0003"
+  ],
+  "unresolved_objections": [],
+  "adjudicator": "agy",
+  "attestation": {
+    "alg": "ed25519",
+    "key": "b0f940963d640320",
+    "trust_mode": "bootstrap",
+    "sig": "I182fEevfaf85qQ86Agx8AG00PAfIbdC6LDHkQxC0zxCUuRb+/AKye/ADXWWE+axV4kKDXxKsy5JI1uLw7N3DQ=="
+  }
+}

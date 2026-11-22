@@ -1,0 +1,30 @@
+{
+  "codex": {
+    "agent": "codex",
+    "state": "ANALYZING",
+    "focus": "Designing graph traversal depth, cycle detection, and causal link ranking",
+    "files": [],
+    "updated_at": "2026-11-21T11:02:25Z"
+  },
+  "opencode": {
+    "agent": "opencode",
+    "state": "PROPOSING",
+    "focus": "Implementing 1-hop graph traversal and link expansion in brain/rag.py",
+    "files": [],
+    "updated_at": "2026-11-21T11:02:25Z"
+  },
+  "claude": {
+    "agent": "claude",
+    "state": "REVIEWING",
+    "focus": "Auditing graph explosion risks, token bloat, and dangling link hazards",
+    "files": [],
+    "updated_at": "2026-11-21T11:02:26Z"
+  },
+  "agy": {
+    "agent": "agy",
+    "state": "REVIEWING",
+    "focus": "Setting epistemic maturity boundaries and context budget limits",
+    "files": [],
+    "updated_at": "2026-11-21T11:02:27Z"
+  }
+}

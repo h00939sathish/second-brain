@@ -1,0 +1,30 @@
+{
+  "codex": {
+    "agent": "codex",
+    "state": "PROPOSING",
+    "focus": "Planning HTTP API endpoints /api/recall and /api/graph/neighbors",
+    "files": [],
+    "updated_at": "2026-11-21T11:22:52Z"
+  },
+  "opencode": {
+    "agent": "opencode",
+    "state": "ANALYZING",
+    "focus": "Analyzing Mission Control frontend integration and API payload contracts",
+    "files": [],
+    "updated_at": "2026-11-21T11:22:53Z"
+  },
+  "claude": {
+    "agent": "claude",
+    "state": "REVIEWING",
+    "focus": "Reviewing query sanitization, latency limits, and streaming SSE bounds",
+    "files": [],
+    "updated_at": "2026-11-21T11:22:54Z"
+  },
+  "agy": {
+    "agent": "agy",
+    "state": "REVIEWING",
+    "focus": "Adjudicating council debate on HTTP RAG API exposure",
+    "files": [],
+    "updated_at": "2026-11-21T11:22:55Z"
+  }
+}

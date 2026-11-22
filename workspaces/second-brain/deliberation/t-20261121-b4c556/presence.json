@@ -1,0 +1,30 @@
+{
+  "codex": {
+    "agent": "codex",
+    "state": "PROPOSING",
+    "focus": "Planning pre-review gate architecture and invariant compliance checks",
+    "files": [],
+    "updated_at": "2026-11-21T14:23:26Z"
+  },
+  "opencode": {
+    "agent": "opencode",
+    "state": "ANALYZING",
+    "focus": "Analyzing integration with coordination.move and brain verify-gate CLI",
+    "files": [],
+    "updated_at": "2026-11-21T14:23:27Z"
+  },
+  "claude": {
+    "agent": "claude",
+    "state": "REVIEWING",
+    "focus": "Reviewing false positive risk, escape hatches, and test evidence enforcement",
+    "files": [],
+    "updated_at": "2026-11-21T14:23:28Z"
+  },
+  "agy": {
+    "agent": "agy",
+    "state": "REVIEWING",
+    "focus": "Adjudicating council debate on pre-review verification RAG gate",
+    "files": [],
+    "updated_at": "2026-11-21T14:23:29Z"
+  }
+}

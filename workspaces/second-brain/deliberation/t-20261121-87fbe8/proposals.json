@@ -1,0 +1,50 @@
+[
+  {
+    "proposal_id": "prop_01",
+    "task_id": "t-20261121-87fbe8",
+    "round": 1,
+    "agent": "codex",
+    "timestamp": "2026-11-21T06:56:32Z",
+    "plan": [
+      "Segregate grounded context into a dedicated block: ## Grounded Knowledge & Invariants",
+      "Formulate query from task title + leased files + linked spec title",
+      "Pre-filter strictly to active, verified/established claims",
+      "Hard token budget: max 4 chunks, capped at 1200 characters total",
+      "Threshold gate: omit grounding block completely if no candidates exceed relevance threshold"
+    ],
+    "files_expected": [
+      "brain/dispatch.py",
+      "brain/l0.py"
+    ],
+    "risks": [
+      "Overly generic task titles pulling low-relevance claims",
+      "Diluting the core task objective with too much background reading"
+    ],
+    "questions": [],
+    "status": "OBJECTED"
+  },
+  {
+    "proposal_id": "prop_02",
+    "task_id": "t-20261121-87fbe8",
+    "round": 1,
+    "agent": "opencode",
+    "timestamp": "2026-11-21T06:56:45Z",
+    "plan": [
+      "Integrate hybrid_search into dispatch.build_prompt with limit=4",
+      "Format claims with [[id]], text, source, and maturity",
+      "Deduplicate against linked spec and L0 brief to eliminate redundancy",
+      "Fault-tolerant fallback: try/except wrapper guarantees dispatch never fails if search raises",
+      "Add comprehensive unit tests in tests/test_dispatch_grounding.py"
+    ],
+    "files_expected": [
+      "brain/dispatch.py",
+      "tests/test_dispatch_grounding.py"
+    ],
+    "risks": [
+      "Database read lock contention during heavy parallel dispatches",
+      "Sub-10ms dispatch latency requirement"
+    ],
+    "questions": [],
+    "status": "OBJECTED"
+  }
+]

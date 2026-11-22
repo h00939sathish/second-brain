@@ -1,12 +1,12 @@
-# Second Brain — workspace second-brain (2026-11-20T21:32:24Z)
+# Second Brain — workspace second-brain (2026-11-22T08:24:24Z)
 # Start here: `brain brief` | `brain start --agent <you> --files ...` | `brain recall "..."`
 
 ## Dispatched right now
-- opencode on t-20261120-acb317 (pid 21352, 12h ago)
-- agy on t-20261116-3723eb (pid 28528, 4d ago)
-- opencode on t-20261116-b310b2 (pid 9564, 4d ago)
+- opencode on t-20261120-acb317 (pid 21352, 1d ago)
+- agy on t-20261116-3723eb (pid 28528, 5d ago)
+- opencode on t-20261116-b310b2 (pid 9564, 5d ago)
 
-## Board (backlog: 3 | blocked: 2 | ready: 2 | running: 1 | review: 8 | done: 77)
+## Board (backlog: 3 | blocked: 2 | ready: 2 | running: 1 | review: 13 | done: 77)
 - [REVIEW] t-20260924-9d5bfc: TRUST BOUNDARY HARDENING v1
 - [REVIEW] t-20260924-79a98b: Wire the two orphaned CLI handlers (deliberate, who-working) and…
 - [REVIEW] t-20261105-0fdac1: P0: /api/agents presence endpoint derived from sessions, cards…
@@ -16,9 +16,9 @@
 - t-20260924-9d5bfc [review] TRUST BOUNDARY HARDENING v1
 
 ## Recent context
-- [agy] P1 Baseline Complete: Verified 8 perf & accessibility tests in… (second-brain)
-- [agy] ## Phase 3 Release Gate Verification Report (second-brain)
-- [claude] Deliberation Room modal and FloorView interaction verified: modal connects to… (second-brain)
+- [agy] ## Verification Report: Pixel Office Release (second-brain)
+- [unknown] ## Verification Report (second-brain)
+- [agy] ## Verification & Completion: P0.1 Trust Capability Matrix (second-brain)
 
 ## Knowledge — second-brain (60)
 - opencode process enforcement live via ~/.config/opencode/plugin/brain-guard.js (registered in global opencode.json): tool.execute.before… [[20260916-ffdaf0]]

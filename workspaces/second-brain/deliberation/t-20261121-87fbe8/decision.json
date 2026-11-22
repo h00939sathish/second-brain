@@ -1,0 +1,47 @@
+{
+  "decision_id": "dec_20261121_87fbe8",
+  "task_id": "t-20261121-87fbe8",
+  "status": "AUTHORIZED",
+  "timestamp": "2026-11-21T07:06:05Z",
+  "round": 1,
+  "participants": [
+    "agy",
+    "claude",
+    "codex",
+    "opencode"
+  ],
+  "elected_roles": {
+    "opencode": "builder",
+    "agy": "reviewer",
+    "codex": "planner",
+    "claude": "reviewer"
+  },
+  "agreed_plan": [
+    "Segregate grounded context into a dedicated block: ## Grounded Knowledge & Invariants",
+    "Formulate query from task title + leased files + linked spec title",
+    "Pre-filter strictly to active, verified/established claims",
+    "Hard token budget: max 4 chunks, capped at 1200 characters total",
+    "Threshold gate: omit grounding block completely if no candidates exceed relevance threshold",
+    "Integrate hybrid_search into dispatch.build_prompt with limit=4",
+    "Format claims with [[id]], text, source, and maturity",
+    "Deduplicate against linked spec and L0 brief to eliminate redundancy",
+    "Fault-tolerant fallback: try/except wrapper guarantees dispatch never fails if search raises",
+    "Add comprehensive unit tests in tests/test_dispatch_grounding.py"
+  ],
+  "authorized_files": [
+    "brain/dispatch.py",
+    "brain/l0.py",
+    "tests/test_dispatch_grounding.py"
+  ],
+  "resolved_objections": [
+    "msg_20261121_0003"
+  ],
+  "unresolved_objections": [],
+  "adjudicator": "agy",
+  "attestation": {
+    "alg": "ed25519",
+    "key": "b0f940963d640320",
+    "trust_mode": "bootstrap",
+    "sig": "lgXzq+m59RJ6SjkfOHjJMsVgOIVt3wbHRhOYXMarn4mhLisBuu+92us7JVuSvQ3Cp5oYna+sZF4u9+OUB8HJCw=="
+  }
+}

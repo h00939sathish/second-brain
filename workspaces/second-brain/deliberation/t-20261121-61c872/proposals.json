@@ -1,0 +1,46 @@
+[
+  {
+    "proposal_id": "prop_01",
+    "task_id": "t-20261121-61c872",
+    "round": 1,
+    "agent": "codex",
+    "timestamp": "2026-11-21T12:25:07Z",
+    "plan": [
+      "Enforce scope resolution order local workspace W followed by global fallback",
+      "Apply local workspace RRF priority boost (+0.02) over global claims",
+      "Maintain strict tenant isolation between disparate workspaces",
+      "Add unit tests in tests/test_federated_rag.py"
+    ],
+    "files_expected": [
+      "brain/rag.py",
+      "tests/test_federated_rag.py"
+    ],
+    "risks": [
+      "Score inflation distorting global canonical invariants",
+      "Accidental leakage of unreviewed claims across workspaces"
+    ],
+    "questions": [],
+    "status": "OBJECTED"
+  },
+  {
+    "proposal_id": "prop_02",
+    "task_id": "t-20261121-61c872",
+    "round": 1,
+    "agent": "opencode",
+    "timestamp": "2026-11-21T12:25:17Z",
+    "plan": [
+      "Update hybrid_search to accept primary_workspace and apply priority weighting",
+      "Filter SQLite joins to [primary_workspace, 'global'] unless all_workspaces=True is explicitly asserted",
+      "Write tests/test_federated_rag.py verifying local precedence, global fallback, and cross-project isolation"
+    ],
+    "files_expected": [
+      "brain/rag.py",
+      "tests/test_federated_rag.py"
+    ],
+    "risks": [
+      "Performance overhead from multi-workspace joins"
+    ],
+    "questions": [],
+    "status": "PROPOSED"
+  }
+]

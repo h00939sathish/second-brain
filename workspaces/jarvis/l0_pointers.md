@@ -1,4 +1,4 @@
-# Second Brain — workspace jarvis (2026-11-20T21:32:17Z)
+# Second Brain — workspace jarvis (2026-11-22T08:24:19Z)
 # Start here: `brain brief` | `brain start --agent <you> --files ...` | `brain recall "..."`
 
 ## Board (done: 1)

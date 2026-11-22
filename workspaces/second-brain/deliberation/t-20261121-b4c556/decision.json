@@ -1,0 +1,43 @@
+{
+  "decision_id": "dec_20261121_b4c556",
+  "task_id": "t-20261121-b4c556",
+  "status": "AUTHORIZED",
+  "timestamp": "2026-11-21T14:24:40Z",
+  "round": 1,
+  "participants": [
+    "agy",
+    "claude",
+    "codex",
+    "opencode"
+  ],
+  "elected_roles": {
+    "codex": "planner",
+    "opencode": "builder",
+    "claude": "reviewer",
+    "agy": "reviewer"
+  },
+  "agreed_plan": [
+    "Implement verify_task_gate in brain/verification.py",
+    "Retrieve linked spec and active claims using Epistemic RAG",
+    "Verify session test status contains passing test assertions",
+    "Provide clear invariant pass/fail breakdown",
+    "Build verify_task_gate evaluating task status, session test receipts, and linked spec constraints",
+    "Wire verify-gate sub-command into brain.cli",
+    "Write unit tests in tests/test_verification_gate.py"
+  ],
+  "authorized_files": [
+    "brain/verification.py",
+    "tests/test_verification_gate.py"
+  ],
+  "resolved_objections": [
+    "msg_20261121_0003"
+  ],
+  "unresolved_objections": [],
+  "adjudicator": "agy",
+  "attestation": {
+    "alg": "ed25519",
+    "key": "b0f940963d640320",
+    "trust_mode": "bootstrap",
+    "sig": "/10S8JYWCvlHPmoWaGC1y+WujdL9oZ4e31m3jZHOnz9gYLzGea88SNsm4dK4LukmZM2mYaAYMtOw4FHQ75i4Bg=="
+  }
+}

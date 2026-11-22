@@ -1,0 +1,47 @@
+[
+  {
+    "proposal_id": "prop_01",
+    "task_id": "t-20261121-693e31",
+    "round": 1,
+    "agent": "codex",
+    "timestamp": "2026-11-21T11:02:45Z",
+    "plan": [
+      "Strict 1-hop limit: traverse only immediate outgoing [[wikilinks]] and frontmatter links (depends_on, supersedes)",
+      "Causal priority ranking: prioritize depends_on and supersedes links over casual body wikilinks",
+      "Epistemic filtering of adjacent nodes: verify linked claims have status='active' before inclusion",
+      "Hard graph budget: maximum 2 adjacent graph claims, weighted by decay factor 0.7 vs parent candidate"
+    ],
+    "files_expected": [
+      "brain/rag.py"
+    ],
+    "risks": [
+      "Dense wikilink clusters consuming budget on generic references",
+      "Graph drift if decay factor is set too high"
+    ],
+    "questions": [],
+    "status": "OBJECTED"
+  },
+  {
+    "proposal_id": "prop_02",
+    "task_id": "t-20261121-693e31",
+    "round": 1,
+    "agent": "opencode",
+    "timestamp": "2026-11-21T11:02:59Z",
+    "plan": [
+      "Implement extract_links helper extracting [[wikilinks]] and frontmatter depends_on/supersedes",
+      "Implement expand_graph_neighbors in brain/rag.py with max_neighbors=2 and deduplication",
+      "Wire with_graph parameter into hybrid_search with graceful fallback",
+      "Add unit tests in tests/test_graph_rag.py verifying 1-hop traversal, decay weighting, and deduplication"
+    ],
+    "files_expected": [
+      "brain/rag.py",
+      "tests/test_graph_rag.py"
+    ],
+    "risks": [
+      "I/O overhead when reading adjacent markdown records from disk",
+      "Dangling wikilinks pointing to non-existent claims causing file lookups"
+    ],
+    "questions": [],
+    "status": "OBJECTED"
+  }
+]

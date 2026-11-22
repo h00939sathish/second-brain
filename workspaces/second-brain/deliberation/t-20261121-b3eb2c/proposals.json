@@ -1,0 +1,46 @@
+[
+  {
+    "proposal_id": "prop_01",
+    "task_id": "t-20261121-b3eb2c",
+    "round": 1,
+    "agent": "codex",
+    "timestamp": "2026-11-21T11:23:06Z",
+    "plan": [
+      "Extend /api/recall with semantic=1 and graph=1 query parameters",
+      "Add /api/graph/neighbors endpoint returning 1-hop adjacent claims with decayed scores",
+      "Maintain epistemic filtering status=active and maturity ladder defaults",
+      "Add unit tests in tests/test_http_rag.py"
+    ],
+    "files_expected": [
+      "brain/http.py",
+      "tests/test_http_rag.py"
+    ],
+    "risks": [
+      "Query parameter injection",
+      "High latency under high-frequency frontend polling"
+    ],
+    "questions": [],
+    "status": "OBJECTED"
+  },
+  {
+    "proposal_id": "prop_02",
+    "task_id": "t-20261121-b3eb2c",
+    "round": 1,
+    "agent": "opencode",
+    "timestamp": "2026-11-21T11:23:13Z",
+    "plan": [
+      "Wire rag.hybrid_search with with_graph into brain/http.py _recall()",
+      "Implement _graph_neighbors handler calling rag.expand_graph_neighbors",
+      "Write tests/test_http_rag.py covering /api/recall?semantic=1&graph=1 and /api/graph/neighbors"
+    ],
+    "files_expected": [
+      "brain/http.py",
+      "tests/test_http_rag.py"
+    ],
+    "risks": [
+      "Missing error handling when vector database is uninitialized"
+    ],
+    "questions": [],
+    "status": "PROPOSED"
+  }
+]
