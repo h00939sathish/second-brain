@@ -1,0 +1,1 @@
+{"event_id": "evt_20261122_000068", "sequence": 68, "timestamp": "2026-11-22T11:32:32Z", "workspace": "global", "schema_version": 1, "stage": "AUTHORIZE", "actor": "control-plane", "event_type": "VERIFICATION_GATE_BYPASS", "execution_id": "", "task_id": "t-test-task-bypass-004", "payload": {"reason": "Documentation only change, tests not required", "actor": "operator"}}

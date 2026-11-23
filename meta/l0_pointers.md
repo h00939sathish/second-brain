@@ -1,10 +1,10 @@
-# Second Brain — all workspaces (2026-11-22T08:24:29Z)
+# Second Brain — all workspaces (2026-11-23T05:15:59Z)
 # Start here: `brain brief` | `brain start --agent <you> --files ...` | `brain recall "..."`
 
 ## Dispatched right now
-- opencode on t-20261120-acb317 (pid 21352, 1d ago)
-- agy on t-20261116-3723eb (pid 28528, 5d ago)
-- opencode on t-20261116-b310b2 (pid 9564, 5d ago)
+- opencode on t-20261120-acb317 (pid 21352, 2d ago)
+- agy on t-20261116-3723eb (pid 28528, 6d ago)
+- opencode on t-20261116-b310b2 (pid 9564, 6d ago)
 
 ## Board (backlog: 3 | blocked: 2 | ready: 3 | running: 1 | review: 15 | done: 93)
 - [REVIEW] t-20260901-81d55b: Fix brain_dispatch: opencode.cmd invocation fails with PowerShell…
@@ -13,9 +13,9 @@
 - [REVIEW] t-20260929-2d18c4: Council debate: post-fix re-run procedure (which experiments, virgin…
 
 ## Recent context
-- [agy] ## Verification Report: Pixel Office Release (second-brain)
-- [unknown] ## Verification Report (second-brain)
-- [agy] ## Verification & Completion: P0.1 Trust Capability Matrix (second-brain)
+- [qoder] Correction to ctx-20261115-2b18e2: the fourth defect card id is t-20261115-463281… (second-brain)
+- [qoder] Filed 4 verified defects (dynamic-roles, all backlog, builder opencode)… (second-brain)
+- [agy] Defect card t-20261115-35e01c closed by agy (handoff target); receipt… (second-brain)
 
 ## Knowledge (140 active claims across 5 workspaces)
 - Plan-debate pipeline: nemotron-3-ultra + minimax-m3 planners debate, gemini final review, deepseek builds via plan_debate.py… [[20260806-113234]]
@@ -24,5 +24,4 @@
 - Bug bounty/OSINT PLAN GATE (compulsory): before agent-driven recon on a new target run python ~/.hermes/scripts/bb_plan.py --target… [[20260810-41e25d]]
 - HARD RULE (plan_debate.py): run the NVIDIA+MiniMax→gemini→deepseek debate EVERY TIME for planning/verdicts; NEVER do solo verdicts/tests… [[20260810-73c30b]]
 - Job applications: ALWAYS apply from aisathish27@gmail.com (creds in hermes .env JOB_APPLY_EMAIL/PASSWORD; never print pw). Naukri login… [[20260810-c67d9c]]
-- Hermes runs on OWN venv (AppData\Local\hermes\hermes-agent\venv, Py3.11) NOT system C:\Python314. Install tool deps via uv.exe pip install… [[20260810-ded7e7]]
-- … and 133 more — run `brain recall "<question>"`
+- … and 134 more — run `brain recall "<question>"`
