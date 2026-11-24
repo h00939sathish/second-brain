@@ -1,0 +1,15 @@
+{
+  "task_id": "t-20261123-893102",
+  "workspace": "titan",
+  "agent": "opencode",
+  "session_id": "s-20261123-8c00a3",
+  "mode": "background",
+  "started": "2026-11-23T08:03:54Z",
+  "pid": 29644,
+  "returncode": null,
+  "model": "opencode/mimo-v2.6-flash-free",
+  "log": "D:\\projects\\second-brain\\workspaces\\titan\\logs\\t-20261123-893102.log",
+  "prompt": "D:\\projects\\second-brain\\workspaces\\titan\\logs\\t-20261123-893102.prompt.txt",
+  "cwd": "D:\\projects\\Project TITAN",
+  "finished": ""
+}

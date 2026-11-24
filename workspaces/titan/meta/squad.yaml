@@ -1,0 +1,8 @@
+name: titan-squad
+workspace: titan
+roles:
+  orchestrator: hermes
+  planner: gemini
+  builder: freebuff
+  reviewer: gemini
+  tester: freebuff

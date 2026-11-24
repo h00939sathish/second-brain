@@ -1,0 +1,15 @@
+{
+  "task_id": "t-20261123-87a2b7",
+  "workspace": "titan",
+  "agent": "opencode",
+  "session_id": "s-20261123-121c65",
+  "mode": "background",
+  "started": "2026-11-23T09:37:58Z",
+  "pid": 2480,
+  "returncode": null,
+  "model": "opencode/deepseek-v4.1-flash-free",
+  "log": "D:\\projects\\second-brain\\workspaces\\titan\\logs\\t-20261123-87a2b7.log",
+  "prompt": "D:\\projects\\second-brain\\workspaces\\titan\\logs\\t-20261123-87a2b7.prompt.txt",
+  "cwd": "D:\\projects\\Project TITAN",
+  "finished": ""
+}
