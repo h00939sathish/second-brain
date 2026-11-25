@@ -1,0 +1,53 @@
+You have been dispatched by the Second Brain board.
+
+Task:    t-20261125-616528 — Read-only AGY sign-off: adversarial P2a runner-path review; no edits or tests
+Status:  [running]        Role: reviewer (agy)
+Project: Project TITAN  Workspace: titan
+Files:   (none declared)
+
+## Linked spec [[spec-20261124-29f6ce]]
+# Spec: P2a runner-level canonical execution acceptance repair
+
+## Overview
+## Objective
+Close the runner-level acceptance gaps in the canonical daily-rebalance paper path. Keep all executable orders behind PaperTradingEngine, deterministic risk/certificate validation, durable state, and broker reconciliation.
+
+## Invariants
+- Dry-run never constructs a broker adapter and never calls engine submission or adapter submission, even when a certificate reference is configured.
+- Paper mode uses only the injected/canonical adapter factory and must stop before proposal submission if durable state, broker synchronization, reconciliation, or verified strategy provenance is absent or stale.
+- Do not treat a non-empty string or StrategyRegistration.version as a verified package digest. Current registry entries have a version but no immutable strategy-package digest contract; the runner may route only through an already approved manifest/resolver. If none exists, fail closed and report the exact blocker; do not invent a digest or weaken certificate validation.
+- Submission/admission counts reflect observed engine results. An exception with an ambiguous outcome stops the cycle; later proposals are not sent. Instrument-registration failures propagate and teardown still runs.
+- Cycle correlation IDs are deterministic UUIDs for account, strategy, and trading date and are tested through actual cycle creation.
+- Engine teardown runs in finally after any successful construction, including startup, data, registration, and routing errors.
+- Fake adapters/data/clocks only. No broker network, credentials, live orders, certificate signing/issuance, PromotionGate changes, scheduler stop, or live promotion.
+
+## Required RED-first tests
+Add runner-level tests that actually invoke run_live_paper_rebalance through patched data loaders and fake adapters/factories. At minimum prove: configured-certificate dry-run has zero adapter construction/submission; paper startup sync failure prevents strategy/order submission and calls stop; runner exception after engine construction calls stop; registration failure is not swallowed; missing/stale provenance or broker truth fails closed; first ambiguous submission error prevents a second proposal; deterministic UUID and outcome counts use real orchestrator behavior. Reuse only an existing approved provenance/certificate fixture if one exists; do not mint one.
+
+## Acceptance and operations
+Write tests first and capture the expected RED before production edits. Keep the change limited to the runner, daily rebalance, execution engine only if strictly necessary, Execution.spec.md, and focused tests. Run only:
+`python -m pytest tests/operations/test_daily_rebalance.py tests/operations/test_rebalance_execution_boundary.py tests/operations/test_live_paper_runner.py tests/architecture/test_strategy_no_direct_submit.py tests/test_execution_integrity.py tests/failure_matrix/test_broker_timeout_submit.py -q`
+Report exact command/output, unresolved provenance/freshness limits, rollback files/procedure, and existing metrics/log evidence. Do not change scripts/start_dashboard.py.
+
+## Execution Phases
+- [ ] **Phase 1:** 1. AGY adversarially review this spec and the current runner diff for missing safety gates and testability; return findings only. 2. OpenCode implements only after the review
+- [ ] **Phase 2:** with failing fake-adapter runner tests first; run the exact focused suite and hand off to AGY for final code review.
+
+## Protocol
+
+Your session s-20261125-dd4adc was already opened for you; it holds this card's file leases, so other
+agents will refuse to touch those files until you finish. Do not edit files outside
+your lease — reserve more with `"C:\Python314\python.exe" "D:\projects\second-brain\engine.py" -w titan reserve <session-id> --files ...`.
+
+Next actions:
+
+  1. your session is s-20261125-dd4adc; do not start a new one; reserve more with `"C:\Python314\python.exe" "D:\projects\second-brain\engine.py" -w titan reserve s-20261125-dd4adc`
+  2. audit the diff against the spec, run the suite
+  3. "C:\Python314\python.exe" "D:\projects\second-brain\engine.py" -w titan post "verification report" --project Project TITAN
+  4. "C:\Python314\python.exe" "D:\projects\second-brain\engine.py" -w titan move t-20261125-616528 --status done --tests "pytest: N passed"
+
+Notes for other agents: `"C:\Python314\python.exe" "D:\projects\second-brain\engine.py" -w titan post "..."` (visible immediately) or
+`"C:\Python314\python.exe" "D:\projects\second-brain\engine.py" -w titan claim "..." --source "..."` if you proved something durable. Do not edit the
+vault by hand; use `brain`.
+
+Begin now.

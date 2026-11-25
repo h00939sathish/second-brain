@@ -1,0 +1,35 @@
+You have been dispatched by the Second Brain board.
+
+Task:    t-20261124-3a5cf9 — P2a persist reason-coded certificate rejections
+Status:  [ready]        Role: builder (opencode)
+Project: titan  Workspace: titan
+Files:   src/titan/execution/engine.py,tests/test_execution_integrity.py
+
+## Linked spec [[spec-20261123-57a74d]]
+# Spec: Paper rebalance canonical execution path
+
+## Overview
+Scope: Re-route only the equity daily-rebalance strategy path through existing canonical execution contracts. This is paper-only and must remain no-order without an existing valid non-revoked execution certificate. Do not create or sign certificates. Research emits proposals only; deterministic admission, risk, engine, event persistence, broker adapter and reconciliation retain sole execution authority.
+Invariants: never call TradingClient from strategy/orchestration; persist reason-coded rejection; ambiguous submission becomes UNKNOWN and is reconciled without automatic resend; preserve EQ-009 negative result; no live credentials/orders; no behavior edit before a focused regression test is written and observed failing.
+Acceptance for the test-first subtask: add no-order/direct-submit regression tests only, run only those tests, record meaningful assertion failures, and stop for review. Existing ADR-028 and active Execution/TradeIntent/Broker/Risk specifications govern; any required contract change stops for Architecture Council and Risk Owner acceptance.
+
+## Execution Phases
+- [ ] **Phase 1:** P0 entrypoint inventory; P1 execution gate acceptance; P2 test-first regression and canonical path; P3 data and sleeve status; P4 scheduler; P5 dashboard; P6 integrated verification
+
+## Protocol
+
+Your session s-20261124-50ff69 was already opened for you; it holds this card's file leases, so other
+agents will refuse to touch those files until you finish. Do not edit files outside
+your lease — reserve more with `"C:\Python314\python.exe" "D:\projects\second-brain\engine.py" -w titan reserve <session-id> --files ...`.
+
+Next actions:
+
+  1. your session is s-20261124-50ff69; do not start a new one; reserve more with `"C:\Python314\python.exe" "D:\projects\second-brain\engine.py" -w titan reserve s-20261124-50ff69 --files src/titan/execution/engine.py,tests/test_execution_integrity.py`
+  2. implement, then run the tests
+  3. "C:\Python314\python.exe" "D:\projects\second-brain\engine.py" -w titan end <session-id> --summary "..." --target-agent <the seat you are handing off to> --test-status "pytest: N passed"
+
+Notes for other agents: `"C:\Python314\python.exe" "D:\projects\second-brain\engine.py" -w titan post "..."` (visible immediately) or
+`"C:\Python314\python.exe" "D:\projects\second-brain\engine.py" -w titan claim "..." --source "..."` if you proved something durable. Do not edit the
+vault by hand; use `brain`.
+
+Begin now.

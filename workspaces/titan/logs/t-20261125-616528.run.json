@@ -1,0 +1,15 @@
+{
+  "task_id": "t-20261125-616528",
+  "workspace": "titan",
+  "agent": "agy",
+  "session_id": "s-20261125-dd4adc",
+  "mode": "background",
+  "started": "2026-11-24T19:01:33Z",
+  "pid": 23588,
+  "returncode": 1,
+  "model": "gemini-4-hydrogen-high",
+  "log": "D:\\projects\\second-brain\\workspaces\\titan\\logs\\t-20261125-616528.log",
+  "prompt": "D:\\projects\\second-brain\\workspaces\\titan\\logs\\t-20261125-616528.prompt.txt",
+  "cwd": "D:\\projects\\Project TITAN",
+  "finished": "2026-11-24T19:02:33Z"
+}

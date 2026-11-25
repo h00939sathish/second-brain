@@ -1,0 +1,15 @@
+{
+  "task_id": "t-20261124-7643c7",
+  "workspace": "titan",
+  "agent": "claude",
+  "session_id": "s-20261124-24c9e3",
+  "mode": "background",
+  "started": "2026-11-24T06:53:41Z",
+  "pid": 18596,
+  "returncode": 1,
+  "model": "sonnet",
+  "log": "D:\\projects\\second-brain\\workspaces\\titan\\logs\\t-20261124-7643c7.log",
+  "prompt": "D:\\projects\\second-brain\\workspaces\\titan\\logs\\t-20261124-7643c7.prompt.txt",
+  "cwd": "D:\\projects\\Project TITAN",
+  "finished": "2026-11-24T06:54:42Z"
+}

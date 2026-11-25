@@ -1,0 +1,15 @@
+{
+  "task_id": "t-20261124-66ff52",
+  "workspace": "titan",
+  "agent": "opencode",
+  "session_id": "s-20261124-d8a696",
+  "mode": "background",
+  "started": "2026-11-24T07:07:48Z",
+  "pid": 12304,
+  "returncode": null,
+  "model": "opencode/nemotron-3.5-super-vl-free",
+  "log": "D:\\projects\\second-brain\\workspaces\\titan\\logs\\t-20261124-66ff52.log",
+  "prompt": "D:\\projects\\second-brain\\workspaces\\titan\\logs\\t-20261124-66ff52.prompt.txt",
+  "cwd": "D:\\projects\\Project TITAN",
+  "finished": ""
+}
