@@ -1,0 +1,1 @@
+{"event_id": "evt_20261126_001582", "sequence": 1582, "timestamp": "2026-11-26T04:28:03Z", "workspace": "second-brain", "schema_version": 1, "stage": "AUTHORIZE", "actor": "agent:agy", "event_type": "LEASE_RELEASED", "execution_id": "", "task_id": "t-20261124-241e8f", "payload": {"session_id": "s-20261124-43a76e", "status": "stale", "target_agent": "", "test_status": ""}}

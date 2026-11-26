@@ -1,13 +1,10 @@
-# Second Brain — workspace second-brain (2026-11-25T03:17:31Z)
+# Second Brain — workspace second-brain (2026-11-26T04:29:21Z)
 # Start here: `brain brief` | `brain start --agent <you> --files ...` | `brain recall "..."`
 
-## Live sessions
-- agy → second-brain: Read-only full-repo critique: interactive fast path, MCP… (18h ago)
-
 ## Dispatched right now
-- opencode on t-20261120-acb317 (pid 21352, 4d ago)
-- agy on t-20261116-3723eb (pid 28528, 8d ago)
-- opencode on t-20261116-b310b2 (pid 9564, 8d ago)
+- opencode on t-20261120-acb317 (pid 21352, 5d ago)
+- agy on t-20261116-3723eb (pid 28528, 9d ago)
+- opencode on t-20261116-b310b2 (pid 9564, 9d ago)
 
 ## Board (backlog: 3 | blocked: 3 | ready: 2 | running: 1 | review: 8 | done: 77)
 - [REVIEW] t-20261105-48c184: P1 fix: floor accessibility, stale filter, task navigation, motion…
@@ -28,4 +25,5 @@
 - Second Brain enforcement is live: (1) voice-assistant has versioned git hooks in scripts/githooks/ symlinked to .git/hooks — pre-commit… [[20260916-67d6bb]]
 - Canonical Second Brain project names: "Project TITAN" (not TITAN), "JARVIS" (local dir voice-assistant maps to JARVIS), "fintrack"… [[20260916-dfa038]]
 - RAG Brain architecture: Hybrid Epistemic RAG combines SQLite FTS5 (BM25) with local sqlite-vec embeddings, strictly pre-filtered by SQL… [[20261120-2f9ee7]]
-- … and 86 more — run `brain recall "<question>"`
+- Telegram: horoscope→-1004366479436; trade reports (08:00/EOD 01:35 IST)→-1004335891979. [[20260829-6ac8d4]]
+- … and 85 more — run `brain recall "<question>"`
