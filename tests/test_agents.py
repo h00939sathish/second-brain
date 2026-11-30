@@ -245,6 +245,15 @@ class Skill(unittest.TestCase):
         self.assertTrue(target.is_file(), target)
         self.assertIn(target, agents.skill_targets())
 
+    def test_install_skill_updates_gemini_config_skills_dir(self):
+        stale = self.home / ".gemini" / "config" / "skills" / "second-brain" / "SKILL.md"
+        stale.parent.mkdir(parents=True)
+        stale.write_text("stale v4.1", encoding="utf-8")
+        actions = []
+        agents.install_skill(actions)
+        self.assertEqual(stale.read_text(encoding="utf-8"), agents.skill_body())
+        self.assertNotIn("brain_cycle_route", stale.read_text(encoding="utf-8"))
+
     def test_an_unrelated_skill_file_is_not_touched(self):
         target = self.home / ".agents" / "skills" / "other" / "SKILL.md"
         target.parent.mkdir(parents=True)

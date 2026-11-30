@@ -770,7 +770,7 @@ def skill_dirs(project_root: str = "") -> list:
         dirs += [root / ".agents" / "skills", root / ".claude" / "skills",
                  root / ".qoder" / "skills"]
     dirs += [HOME / ".agents" / "skills", HOME / ".claude" / "skills",
-             HOME / ".qoder" / "skills"]
+             HOME / ".qoder" / "skills", HOME / ".gemini" / "config" / "skills"]
     return [d / SKILL_NAME for d in dirs]
 
 
