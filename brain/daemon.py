@@ -14,8 +14,9 @@ import json
 import os
 import time
 
+from . import paths
 from . import board, coordination, dispatch, workspaces as ws_mod
-from .paths import VAULT, atomic_write, heartbeat_path, lock, now, read_json
+from .paths import atomic_write, heartbeat_path, lock, now, read_json
 
 MAX_ATTEMPTS = 3
 
@@ -182,7 +183,7 @@ def run(interval: int = 15, workspace: str = "", project: str = "",
     print("=" * 62)
     print("  SECOND BRAIN — autonomous board driver")
     print(f"  every {interval}s | workspace: {workspace or 'auto'} | project: {project or 'all'}")
-    print(f"  vault: {VAULT}")
+    print(f"  vault: {paths.vault_path()}")
     print("=" * 62)
 
     def beat(**extra):
@@ -213,6 +214,14 @@ def run(interval: int = 15, workspace: str = "", project: str = "",
             else:
                 print(f"[{stamp}] {result.get('action')}: {result.get('detail')}", flush=True)
                 beat(last_action=result.get("action", "unknown"))
+            if ticks % 4 == 0 or once:
+                try:
+                    from . import rag
+                    synced = rag.sync_vectors(kinds=("claims", "specs"), workspace=workspace)
+                    if synced > 0:
+                        print(f"[{stamp}] rag: synced {synced} vector(s) in background", flush=True)
+                except Exception:
+                    pass
             if once:
                 beat(stopped=True)
                 return 0

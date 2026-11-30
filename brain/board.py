@@ -13,10 +13,18 @@ The board is where the protocol is *enforced* rather than described:
 
 import os
 
+from . import paths
 from . import const, events, index, store, workspaces as ws_mod
 from .errors import (BrainError, CycleDetectedError, DeliberationGate, DependencyBlockedError,
                     NotFound, ReviewGate, UnverifiedEvidenceError)
-from .paths import VAULT, now
+from .paths import now
+
+
+def __getattr__(name: str):
+    """`board.VAULT` remains readable for callers/tests, always current."""
+    if name == "VAULT":
+        return paths.vault_path()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 REVIEWER_ROLES = {"reviewer"}
 DONE = "done"
@@ -311,7 +319,7 @@ def normalise_path(path) -> str:
         raw = os.path.normpath(raw).replace("\\", "/")
         # Vault first: leases are written relative to the project root. cwd is the
         # fallback for a project that lives outside the vault.
-        roots = [str(VAULT).replace("\\", "/"), os.getcwd().replace("\\", "/")]
+        roots = [str(paths.vault_path()).replace("\\", "/"), os.getcwd().replace("\\", "/")]
         for root in dict.fromkeys(roots):
             root = root.rstrip("/")
             if raw == root:

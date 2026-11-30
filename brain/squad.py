@@ -9,9 +9,10 @@ for kanban card transitions and multi-agent coordination.
 from pathlib import Path
 import yaml
 
+from . import paths
 from . import board, const, coordination, events, store, workspaces as ws_mod
 from .errors import BrainError
-from .paths import VAULT
+
 
 
 def squad_path(workspace: str = "") -> Path:
@@ -29,7 +30,7 @@ def load_squad(workspace: str = "") -> dict:
     path = squad_path(slug)
     if not path.exists():
         # Fallback to root meta if global/default
-        root_path = VAULT / const.META_DIR / const.SQUAD_FILE
+        root_path = paths.vault_path() / const.META_DIR / const.SQUAD_FILE
         if root_path.exists():
             path = root_path
         else:

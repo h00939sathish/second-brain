@@ -10,9 +10,10 @@ documented break-glass path.
 import time
 from datetime import datetime
 
+from . import paths
 from . import board, const, events, index, store, workspaces as ws_mod
 from .errors import BrainError, LeaseConflict, NotFound
-from .paths import VAULT, now, parse_ts, stamp
+from .paths import now, parse_ts, stamp
 
 ACTIVE = "active"
 ENDED = "ended"
@@ -68,7 +69,7 @@ def start(agent: str, workspace: str = "", project: str = "", task: str = "",
         raise BrainError("a session needs an agent name")
     slug = workspace or ws_mod.default_workspace()
     if not ws_mod.exists(slug):
-        ws_mod.register(slug, path=str(VAULT))
+        ws_mod.register(slug, path=str(paths.vault_path()))
 
     # A lease is a claim about who is working, so it is checked against the seat the
     # caller declared rather than against the name it typed: an uncorroborated `--agent`
@@ -375,14 +376,13 @@ def _live(session) -> bool:
     return bool(expires_at) and expires_at > datetime.now(expires_at.tzinfo)
 
 
-def admit(agent: str, files=(), workspace: str = "") -> dict:
+def admit(agent: str, files=(), workspace: str = "", require_session: bool = True) -> dict:
     """Decide whether `agent` may mutate files right now, and say why not.
 
-    The previous rule was `any active session in this workspace`, which meant one agent
-    could write freely under another agent's session and the leases protected nothing.
-    Clearance is now per-agent, and when the agent is not the lease holder the specific
-    paths decide: touching somebody else's leased file is refused, working in parallel
-    on different files is allowed (and reported).
+    Detached runners require their own active session. Interactive work can proceed
+    without one, but still checks every supplied path against live leases. When the
+    agent is not the lease holder, touching somebody else's leased file is refused;
+    work on different files is allowed.
     """
     slug = workspace or ws_mod.detect()
     who = board.resolve_agent(agent) if agent else "unknown"
@@ -391,7 +391,18 @@ def admit(agent: str, files=(), workspace: str = "") -> dict:
     decision = {"ok": False, "agent": who, "workspace": slug, "session": None,
                 "files": files, "conflict": [], "reason": ""}
     if not active:
-        decision["reason"] = f"no active session for workspace '{slug}'"
+        if require_session:
+            decision["reason"] = f"no active session for workspace '{slug}'"
+            return decision
+        conflicts = check_files(files, workspace=slug) if files else []
+        if conflicts:
+            decision["conflict"] = [{"path": path, "holder": info.get("agent", "?")}
+                                    for path, info in conflicts]
+            decision["reason"] = (
+                f"{len(conflicts)} file(s) leased by another live session: "
+                + ", ".join(f"{c['path']} ({c['holder']})" for c in decision["conflict"]))
+            return decision
+        decision.update(ok=True, reason="interactive work: no live lease conflict")
         return decision
     # A session opened by the agent itself (or by the human operator) is full clearance.
     for session in active:
@@ -401,6 +412,18 @@ def admit(agent: str, files=(), workspace: str = "") -> dict:
                             reason=f"session {session['id']} held by {holder}")
             return decision
     holders = sorted({str(s["fm"].get("agent", "?")) for s in active})
+    if require_session:
+        conflicts = check_files(files, workspace=slug) if files else []
+        if conflicts:
+            decision["conflict"] = [{"path": path, "holder": info.get("agent", "?")}
+                                    for path, info in conflicts]
+            decision["reason"] = (
+                f"{len(conflicts)} file(s) leased by another live session: "
+                + ", ".join(f"{c['path']} ({c['holder']})" for c in decision["conflict"]))
+            return decision
+        decision["reason"] = (f"workspace '{slug}' has active sessions held by "
+                              f"{', '.join(holders)}, but {who} has no session of its own")
+        return decision
     if files:
         conflicts = check_files(files, workspace=slug)
         if not conflicts:

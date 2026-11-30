@@ -38,7 +38,12 @@ def vault_path() -> Path:
     return Path(__file__).resolve().parent.parent
 
 
-VAULT = vault_path()
+def __getattr__(name: str):
+    """`paths.VAULT` stays readable but always resolves the current vault."""
+    if name == "VAULT":
+        return vault_path()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
 
 META_DIR = const.META_DIR
 WORKSPACES_DIR = const.WORKSPACES_DIR
@@ -47,7 +52,7 @@ DB_NAME = const.DB_NAME
 
 
 def meta_path() -> Path:
-    return VAULT / META_DIR
+    return vault_path() / META_DIR
 
 
 def config_path() -> Path:
@@ -71,7 +76,7 @@ def heartbeat_path() -> Path:
 
 
 def workspaces_root() -> Path:
-    return VAULT / WORKSPACES_DIR
+    return vault_path() / WORKSPACES_DIR
 
 
 def logs_dir(workspace: str = "") -> Path:
@@ -513,13 +518,13 @@ class FileLock:
 
 def lock_status(path: Path = None):
     """Read the advisory lock's owner metadata without acquiring the lock."""
-    path = Path(path) if path is not None else VAULT / ".lock"
+    path = Path(path) if path is not None else vault_path() / ".lock"
     owner = read_json(path.with_name(path.name + ".owner"), default=None)
     return {"path": str(path), "locked": bool(owner), "owner": owner or {}}
 
 
 def lock(timeout: float = 15.0, command: str = "", workspace: str = "") -> FileLock:
-    return FileLock(VAULT / ".lock", timeout=timeout, command=command, workspace=workspace)
+    return FileLock(vault_path() / ".lock", timeout=timeout, command=command, workspace=workspace)
 
 
 def bypass_enabled(spend: bool = True, seat: str = "", action: str = "",
@@ -552,7 +557,7 @@ def usable_cwd(registered_path: str = "") -> tuple:
     """
     if registered_path and os.path.isdir(registered_path):
         return str(Path(registered_path).resolve()), "registered"
-    return str(VAULT), "vault-fallback"
+    return str(vault_path()), "vault-fallback"
 
 
 def stdout_utf8() -> None:

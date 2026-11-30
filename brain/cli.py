@@ -13,12 +13,13 @@ import subprocess
 import sys
 from pathlib import Path
 
+from . import paths
 from . import (agents, attest, board, const, coordination, daemon, debate_loop,
                deliberation, dispatch, events, evidence, frontmatter, grants, goals,
                index, knowledge, l0, maintenance, messaging, seats, squad, store,
                telemetry, topology, tui, vcs, workspaces as ws_mod)
 from .errors import BrainError, CycleDetectedError, DeliberationGate, DependencyBlockedError, LeaseConflict, NotFound, ReviewGate, TopologyError, UnverifiedEvidenceError
-from .paths import VAULT, lock, lock_status, stdout_utf8, time_ago
+from .paths import lock, lock_status, stdout_utf8, time_ago
 
 ROLE_HINT = {
     "planner": "draft invariants + split into cards (do not bulk-edit code)",
@@ -94,7 +95,7 @@ def cmd_init(args, out, cfg):
         "*/logs/\n"
         "*.log\n"
     )
-    ignore_path = VAULT / ".gitignore"
+    ignore_path = paths.vault_path() / ".gitignore"
     existing = ignore_path.read_text(encoding="utf-8") if ignore_path.exists() else ""
     if "brain state" not in existing:
         atomic_write(ignore_path, (existing.rstrip() + "\n" + gitignore).lstrip("\n"))
@@ -104,8 +105,8 @@ def cmd_init(args, out, cfg):
         vcs._git(["init"])
     index.reindex_all()
     l0.write_all()
-    return out.payload({"vault": str(VAULT), "workspaces": ws_mod.all_slugs()},
-                       f"vault ready at {VAULT}\nworkspaces: {', '.join(ws_mod.all_slugs())}\n"
+    return out.payload({"vault": str(paths.vault_path()), "workspaces": ws_mod.all_slugs()},
+                       f"vault ready at {paths.vault_path()}\nworkspaces: {', '.join(ws_mod.all_slugs())}\n"
                        "next: brain setup   (configures every agent CLI it can find)")
 
 
@@ -142,7 +143,7 @@ def cmd_migrate(args, out, cfg):
     legacy = {"claims": "claims", "specs": "specs", "tasks": "tasks",
               "sessions": "sessions", "context": "context"}
     for kind, dirname in legacy.items():
-        source = VAULT / dirname
+        source = paths.vault_path() / dirname
         if not source.is_dir():
             continue
         for path in sorted(source.glob(store.GLOBS[kind])):
@@ -238,7 +239,8 @@ def cmd_recall(args, out, cfg):
     shown, withheld = knowledge.recall(
         query=args.query or "", workspace=slug, tag=args.tag or "", status=args.status or "",
         maturity=getattr(args, "maturity", "") or "",
-        include_withheld=args.all, all_workspaces=args.all_workspaces, limit=args.limit or 0)
+        include_withheld=args.all, all_workspaces=args.all_workspaces, limit=args.limit or 0,
+        semantic=getattr(args, "semantic", False))
     if out.as_json:
         return out.payload({"workspace": slug, "matches": shown, "withheld": withheld})
     lines = [f"== RECALL '{args.query or ''}' in '{slug}' — {len(shown)} match(es), "
@@ -320,7 +322,7 @@ def cmd_status(args, out, cfg):
     dstatus = daemon.daemon_status()
     budget = l0.budget_state(slug)
     payload = {
-        "vault": str(VAULT), "workspace": slug,
+        "vault": str(paths.vault_path()), "workspace": slug,
         "claims": stats, "board": board_data["counts"], "tasks_total": board_data["total"],
         "active_sessions": len(sessions), "file_locks": len(locks),
         "daemon": dstatus, "l0": budget,
@@ -328,7 +330,7 @@ def cmd_status(args, out, cfg):
     }
     lines = [
         f"== SECOND BRAIN — workspace '{slug}' ==",
-        f"vault: {VAULT}",
+        f"vault: {paths.vault_path()}",
         f"claims: {stats['total']}  by status: {stats['by_status']}  "
         f"(shared/global: {stats['global']})",
         "board: " + " | ".join(f"{k}: {v}" for k, v in board_data["counts"].items()),
@@ -347,12 +349,12 @@ def cmd_lock(args, out, cfg):
     state = lock_status()
     owner = state["owner"]
     if owner:
-        text = (f"== VAULT LOCK ==\npath: {state['path']}\nstate: held\n"
+        text = (f"== paths.vault_path() LOCK ==\npath: {state['path']}\nstate: held\n"
                 f"pid: {owner.get('pid', '')}\ncommand: {owner.get('command', '')}\n"
                 f"started_at: {owner.get('started_at', '')}\nhost: {owner.get('host', '')}\n"
                 f"workspace: {owner.get('workspace', '')}")
     else:
-        text = f"== VAULT LOCK ==\npath: {state['path']}\nstate: free"
+        text = f"== paths.vault_path() LOCK ==\npath: {state['path']}\nstate: free"
     return out.payload(state, text)
 
 
@@ -499,7 +501,7 @@ def cmd_repair(args, out, cfg):
     fixed, failed, clean = [], [], 0
     candidates = []
     for kind in store.KINDS:
-        legacy = VAULT / store.DIRS[kind]
+        legacy = paths.vault_path() / store.DIRS[kind]
         if legacy.is_dir():
             candidates += [(kind, f"legacy/{kind}", p)
                            for p in sorted(legacy.glob(store.GLOBS[kind]))]
@@ -1327,7 +1329,7 @@ def cmd_bypass_grant(args, out, cfg):
             "written to the event stream as such.")
     call = const.witness_invocation(
         ["grant-bypass", "--seat", seat,
-         "--reason", args.reason, "--minutes", str(args.minutes), "--vault", str(VAULT)],
+         "--reason", args.reason, "--minutes", str(args.minutes), "--vault", str(paths.vault_path())],
         password=True)
     if call is None:
         raise BrainError(f"no witness service at {const.WITNESS_BINARY}: no human-authorised "
@@ -1350,11 +1352,11 @@ def cmd_verify_boundary(args, out, cfg):
     A green unit suite means the code does what it says when used honestly. This asks
     whether a dishonest agent inside the trust domain can defeat it.
     """
-    suite = VAULT / "tests" / "hostile"
+    suite = paths.vault_path() / "tests" / "hostile"
     if not suite.is_dir():
         raise BrainError(f"no hostile probe suite at {suite}")
-    res = subprocess.run([sys.executable, str(VAULT / "tools" / "hostile_report.py"),
-                          str(VAULT)], capture_output=True, text=True, cwd=str(VAULT))
+    res = subprocess.run([sys.executable, str(paths.vault_path() / "tools" / "hostile_report.py"),
+                          str(paths.vault_path())], capture_output=True, text=True, cwd=str(paths.vault_path()))
     try:
         report = json.loads(res.stdout)
     except (json.JSONDecodeError, ValueError):
@@ -1503,7 +1505,7 @@ def cmd_topology(args, out, cfg):
             raise BrainError(f"no witness at {const.WITNESS_BINARY}: a topology pin is a "
                              "runtime signature, not a file an agent may write")
         call = const.witness_invocation(
-            ["pin-topology", "--workspace", slug, "--vault", str(VAULT)]
+            ["pin-topology", "--workspace", slug, "--vault", str(paths.vault_path())]
             + (["--note", args.note] if args.note else []), password=True)
         if call is None:
             raise BrainError(f"no witness service at {const.WITNESS_BINARY}: a topology "
@@ -1724,7 +1726,13 @@ def cmd_guard(args, out, cfg):
     files = list(_files(getattr(args, "files", "") or ""))
     if getattr(args, "stdin_json", False):
         files += _stdin_files()
-    decision = coordination.admit(agent, files=files, workspace=slug)
+    mode = os.environ.get("BRAIN_EXECUTION_MODE", "interactive").strip().lower()
+    if mode not in {"interactive", "detached"}:
+        print(f"[brain-guard] BLOCKED ({agent} in '{slug}'): invalid execution mode {mode!r}",
+              file=sys.stderr)
+        return 1
+    decision = coordination.admit(agent, files=files, workspace=slug,
+                                  require_session=mode == "detached")
     if decision["ok"]:
         return 0
     # Asked once, and only here: a grant is spent by the asking, whether or not it wins.
@@ -1775,7 +1783,7 @@ def cmd_whoami(args, out, cfg):
     info = {
         "agent": agent, "role": role, "workspace": slug,
         "workspace_path": ws_mod.entry(slug).get("path", ""),
-        "vault": str(VAULT),
+        "vault": str(paths.vault_path()),
         "session": active[0]["id"] if active else None,
         "leases": _files(active[0]["fm"].get("files")) if active else [],
         "hint": ROLE_HINT.get(role, ""),
@@ -1787,7 +1795,7 @@ def cmd_whoami(args, out, cfg):
         f"agent:     {agent} ({role})",
         f"identity:  {info['identity']}",
         f"workspace: {slug}  ->  {info['workspace_path'] or '(unbound)'}",
-        f"vault:     {VAULT}",
+        f"vault:     {paths.vault_path()}",
         f"session:   {info['session'] or 'none — run `brain start`'}",
         f"leases:    {', '.join(info['leases']) if info['leases'] else 'none'}",
         f"role hint: {info['hint']}",
@@ -1807,7 +1815,7 @@ def cmd_doctor(args, out, cfg):
     check("python >= 3.11", sys.version_info >= (3, 11), sys.version.split()[0])
     check("sqlite fts5", index.available(), "BM25 search enabled" if index.available()
           else "falling back to LIKE scans")
-    check("vault initialised", (VAULT / const.META_DIR).is_dir(), str(VAULT))
+    check("vault initialised", (paths.vault_path() / const.META_DIR).is_dir(), str(paths.vault_path()))
     check("vault is a git repo", vcs.is_repo(), vcs.current_branch() or "no branch")
     check("workspaces registered", bool(ws_mod.all_slugs()),
           ", ".join(ws_mod.all_slugs()))
@@ -1869,8 +1877,8 @@ def api_checks():
     """Agent config files we expect to own. Each is PARSED (tomllib/json), never
     grepped: a parse error or the exact stale field is reported, because 'stale or
     missing entry' is not actionable."""
-    expected_vault = str(VAULT)
-    expected_server = str(VAULT / "mcp" / "brain_mcp.py")
+    expected_vault = str(paths.vault_path())
+    expected_server = str(paths.vault_path() / "mcp" / "brain_mcp.py")
 
     def load_toml(path):
         import tomllib
@@ -2102,6 +2110,8 @@ def build_parser() -> argparse.ArgumentParser:
     recall.add_argument("--limit", type=int, default=0)
     recall.add_argument("--all", action="store_true",
                         help="include withheld (superseded/disputed/expired) claims")
+    recall.add_argument("--semantic", action="store_true",
+                        help="force semantic vector dense retrieval (Epistemic Hybrid RAG)")
     related = add("related", "claims linked to this one")
     related.add_argument("id")
     verify = add("verify", "schema, chain and round-trip check")
@@ -2279,7 +2289,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     who_working = add("who-working", "show active presence for a task or across the workspace")
     who_working.add_argument("--task", default="")
-    guard = add("guard", "enforcement hook: refuse writes without a session")
+    guard = add("guard", "check live leases and detached runner sessions")
     guard.add_argument("--agent", default="")
     guard.add_argument("--files", default="",
                         help="files the tool is about to touch, so a lease conflict can "

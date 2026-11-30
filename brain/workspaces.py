@@ -19,9 +19,9 @@ import re
 import subprocess
 from pathlib import Path
 
+from . import paths
 from . import const
-from .paths import (VAULT, read_json, read_text, workspaces_path, workspaces_root,
-                    write_json, atomic_write)
+from .paths import (read_json, read_text, workspaces_path, workspaces_root, write_json, atomic_write)
 
 _CACHE = {}
 
@@ -64,7 +64,7 @@ def _default_registry() -> dict:
         "default": const.GLOBAL_WORKSPACE,
         "workspaces": {
             const.GLOBAL_WORKSPACE: {
-                "path": str(VAULT),
+                "path": str(paths.vault_path()),
                 "description": "Cross-project truth. Included in every workspace's recall.",
                 "aliases": ["all", "shared"],
             }
@@ -311,7 +311,7 @@ def _from_marker(start: Path):
             name = marker.read_text(encoding="utf-8", errors="replace").strip()
             if name:
                 return resolve_alias(name.splitlines()[0])
-        if parent == VAULT.parent:
+        if parent == paths.vault_path().parent:
             break
     return ""
 
@@ -402,7 +402,7 @@ def pointer_block(slug: str) -> str:
 
 {POINTER_MARK}
 
-This project is bound to the `{slug}` workspace of the shared brain at `{VAULT}`.
+This project is bound to the `{slug}` workspace of the shared brain at `{paths.vault_path()}`.
 Any agent working here should use it: the workspace is detected from the cwd, so no
 configuration is needed.
 
@@ -416,7 +416,7 @@ brain claim "..." --source <path>    # anything durable you proved
 brain end <session-id> --summary "..." --test-status "pytest: N passed"
 ```
 
-Full protocol: `brain bootstrap`, or read `{VAULT}/AGENTS.md`.
+Full protocol: `brain bootstrap`, or read `{paths.vault_path()}/AGENTS.md`.
 """
 
 

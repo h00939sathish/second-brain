@@ -18,8 +18,9 @@ import sys
 import tempfile
 from pathlib import Path
 
+from . import paths
 from . import const
-from .paths import VAULT, seal_private
+from .paths import seal_private
 
 
 def trust_dir_for(platform: str = "") -> str:
@@ -128,7 +129,7 @@ def signer_identity_ok() -> bool:
 
 
 def _vault_trust_dir() -> Path:
-    return VAULT / VAULT_TRUST_DIR
+    return paths.vault_path() / VAULT_TRUST_DIR
 
 
 def public_key_path() -> Path:

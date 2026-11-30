@@ -3,6 +3,8 @@ import unittest
 from pathlib import Path
 from unittest import mock
 
+import tests.harness as h  # noqa: F401  (redirects the vault before brain_mcp imports it)
+
 ROOT = Path(__file__).resolve().parents[1]
 
 try:

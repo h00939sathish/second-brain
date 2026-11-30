@@ -12,9 +12,10 @@ import os
 from pathlib import Path
 from typing import Any, Dict, Optional, Tuple
 
+from . import paths
 from . import board, const, events, evidence
 from .errors import BrainError
-from .paths import VAULT, lock, lock_status, now
+from .paths import lock, lock_status, now
 
 
 # ---- 1. Actor & Auth Service ---------------------------------------------

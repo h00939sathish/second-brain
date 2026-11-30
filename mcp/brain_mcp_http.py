@@ -34,7 +34,19 @@ import urllib.parse
 import urllib.request
 from pathlib import Path
 
-VAULT = Path(os.environ.get("SECOND_BRAIN_VAULT") or Path(__file__).resolve().parent.parent)
+_DEFAULT_VAULT = Path(__file__).resolve().parent.parent
+
+
+def _vault() -> Path:
+    """Resolve the vault at call time so a test can repoint it after import."""
+    return Path(os.environ.get("SECOND_BRAIN_VAULT") or _DEFAULT_VAULT)
+
+
+def __getattr__(name: str):
+    if name == "VAULT":
+        return _vault()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
 PORT = int(os.environ.get("SECOND_BRAIN_PORT", "8000"))
 BASE = f"http://127.0.0.1:{PORT}"
 SEAT = os.environ.get("BRAIN_AGENT", "codex")
@@ -49,7 +61,7 @@ class GapError(Exception):
 
 def _token():
     # read at call time, never printed, never cached
-    return (VAULT / ".trust" / "http-token").read_text(encoding="utf-8").strip()
+    return (_vault() / ".trust" / "http-token").read_text(encoding="utf-8").strip()
 
 
 def _rest(method, path, params=None, body=None, raw=False):

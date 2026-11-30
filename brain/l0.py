@@ -16,8 +16,9 @@ Fixes over the previous generator:
 
 import re
 
+from . import paths
 from . import board, const, coordination, dispatch, store, workspaces as ws_mod
-from .paths import VAULT, atomic_write, l0_path, now, parse_ts, time_ago
+from .paths import atomic_write, l0_path, now, parse_ts, time_ago
 
 
 def clip(text: str, limit: int = const.L0_MAX_LINE) -> str:

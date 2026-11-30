@@ -16,9 +16,10 @@ Design decisions worth knowing:
 import os
 import re
 
+from . import paths
 from . import const, events, index, l0, store, vcs, workspaces as ws_mod
 from .errors import BrainError, NotFound
-from .paths import VAULT, now, parse_ts
+from .paths import now, parse_ts
 
 
 # The exact strings the previous vault used for "no value here".
@@ -234,8 +235,8 @@ def invalidate_stale_claims(workspace: str = "", cwd=None) -> list:
             repo_path = cwd
         elif project_path and vcs.is_repo(project_path):
             repo_path = project_path
-        elif vcs.is_repo(str(VAULT)):
-            repo_path = str(VAULT)
+        elif vcs.is_repo(str(paths.vault_path())):
+            repo_path = str(paths.vault_path())
         else:
             continue
 
@@ -370,18 +371,33 @@ def _related_ids(tag_list, exclusive: str = "") -> list:
 
 def recall(query: str = "", workspace: str = "", tag: str = "", status: str = "",
            maturity: str = "", include_withheld: bool = False, all_workspaces: bool = False,
-           limit: int = 0):
-    """Search claims. Scoped to the current workspace plus shared/global by default."""
+           limit: int = 0, semantic: bool = False):
+    """Search claims. Scoped to the current workspace plus shared/global by default.
+    
+    Uses lexical FTS5 (BM25), with automatic Epistemic Hybrid RAG fallback on vocabulary mismatch
+    or when semantic=True.
+    """
     slug = workspace or ws_mod.default_workspace()
     scope = ws_mod.all_slugs() if all_workspaces else ws_mod.read_scope(slug)
     index.sync(kinds=("claims",))
     filters = {"status": status, "tags": tag}
     if maturity:
         filters["maturity"] = maturity
-    rows = index.search(
-        "claims", query=query, workspace=scope, limit=limit,
-        filters=filters,
-    )
+
+    if semantic:
+        from . import rag
+        rows = rag.hybrid_search("claims", query=query, workspace=scope, limit=limit, filters=filters)
+    else:
+        rows = index.search(
+            "claims", query=query, workspace=scope, limit=limit,
+            filters=filters,
+        )
+        if not rows and query:
+            try:
+                from . import rag
+                rows = rag.hybrid_search("claims", query=query, workspace=scope, limit=limit, filters=filters)
+            except Exception:
+                pass
     withheld_statuses = set(const.WITHHELD_STATUSES)
     shown, withheld = [], []
     for row in rows:

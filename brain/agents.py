@@ -24,9 +24,11 @@ import subprocess
 import tomllib
 from pathlib import Path
 
+from . import paths
 from . import const, workspaces as ws_mod
-from .paths import (USER_CONFIG, VAULT, atomic_write, now, read_json, read_text, write_json)
+from .paths import (USER_CONFIG, atomic_write, now, read_json, read_text, write_json)
 
+import functools
 HOME = Path.home()
 BACKUP_SUFFIX = ".brainbak"
 
@@ -34,6 +36,7 @@ BACKUP_SUFFIX = ".brainbak"
 # ---- discovery -----------------------------------------------------------
 
 
+@functools.lru_cache(maxsize=64)
 def find_cli(agent: str):
     """Absolute path of an agent CLI, or None. Tries PATH, then ~/.local/bin."""
     spec = const.AGENT_CLIS.get(agent)
@@ -68,7 +71,7 @@ def detect_agents() -> dict:
 
 def python_for_mcp() -> str:
     """Prefer the MCP venv interpreter (it has the `mcp` package), else python3."""
-    venv = VAULT / "mcp" / ".venv"
+    venv = paths.vault_path() / "mcp" / ".venv"
     for candidate in (venv / "bin" / "python", venv / "Scripts" / "python.exe"):
         if candidate.exists():
             return str(candidate)
@@ -78,8 +81,8 @@ def python_for_mcp() -> str:
 def mcp_server_entry() -> dict:
     return {
         "command": python_for_mcp(),
-        "args": [str(VAULT / "mcp" / "brain_mcp.py")],
-        "env": {"SECOND_BRAIN_VAULT": str(VAULT)},
+        "args": [str(paths.vault_path() / "mcp" / "brain_mcp.py")],
+        "env": {"SECOND_BRAIN_VAULT": str(paths.vault_path())},
         "description": "Second Brain — shared memory, task board and agent coordination.",
     }
 
@@ -241,9 +244,9 @@ def configure_codex(actions: list, dry_run: bool = False) -> None:
         "enabled = true\n"
         f"command = {json.dumps(entry['command'])}\n"
         f"args = [ {json.dumps(entry['args'][0])} ]\n"
-        f"cwd = {json.dumps(str(VAULT))}\n"
+        f"cwd = {json.dumps(str(paths.vault_path()))}\n"
         "\n[mcp_servers.second-brain.env]\n"
-        f"SECOND_BRAIN_VAULT = {json.dumps(str(VAULT))}\n"
+        f"SECOND_BRAIN_VAULT = {json.dumps(str(paths.vault_path()))}\n"
     )
     if node is None:
         actions.append("codex (MCP): CLI not installed, skipped")
@@ -295,9 +298,9 @@ def configure_opencode(actions: list, dry_run: bool = False) -> None:
     }
     # Rewrite any stale pointer to this vault's own instruction files, so a move of the
     # vault (or a Windows-era path) heals on the next `brain setup` instead of lingering.
-    owned = {("AGENTS.md",): str(VAULT / "AGENTS.md"),
-             (const.L0_NAME,): str(VAULT / "meta" / const.L0_NAME),
-             ("agent_instructions.md",): str(VAULT / "meta" / "agent_instructions.md")}
+    owned = {("AGENTS.md",): str(paths.vault_path() / "AGENTS.md"),
+             (const.L0_NAME,): str(paths.vault_path() / "meta" / const.L0_NAME),
+             ("agent_instructions.md",): str(paths.vault_path() / "meta" / "agent_instructions.md")}
     instructions, seen = [], set()
     for entry in data.get("instructions", []) or []:
         name = Path(str(entry)).name
@@ -401,7 +404,7 @@ def configure_crush(actions: list, dry_run: bool = False) -> None:
 def configure_repo(actions: list, dry_run: bool = False) -> None:
     """Vault-local pointers plus the global skill, read by every agent."""
     install_skill(actions, dry_run=dry_run)
-    mcp_json = VAULT / ".mcp.json"
+    mcp_json = paths.vault_path() / ".mcp.json"
     data = _load_json(mcp_json)
     entry = mcp_server_entry()
     data.setdefault("mcpServers", {})["second-brain"] = {
@@ -412,7 +415,7 @@ def configure_repo(actions: list, dry_run: bool = False) -> None:
     else:
         _save_json_if_changed(mcp_json, data, actions, "repo .mcp.json")
 
-    agents_md = VAULT / "AGENTS.md"
+    agents_md = paths.vault_path() / "AGENTS.md"
     content = bootstrap_brief()
     if agents_md.exists() and read_text(agents_md).strip() == content.strip():
         actions.append("AGENTS.md: up to date")
@@ -442,7 +445,7 @@ def configure_projects(actions: list, dry_run: bool = False) -> None:
         if str(root) in seen or not root.is_dir():
             continue
         seen.add(str(root))
-        if root.resolve() == Path(VAULT).resolve():
+        if root.resolve() == Path(paths.vault_path()).resolve():
             # The vault's own AGENTS.md *is* the generated brief (see configure_repo),
             # so appending a pointer to it would duplicate the whole document.
             continue
@@ -510,27 +513,27 @@ def shim_paths() -> list:
 
 
 def shim_body() -> str:
-    engine = VAULT / "engine.py"
+    engine = paths.vault_path() / "engine.py"
     if os.name == "nt":
         return (
             "@echo off\r\n"
-            f'set SECOND_BRAIN_VAULT={VAULT}\r\n'
+            f'set SECOND_BRAIN_VAULT={paths.vault_path()}\r\n'
             f'python "{engine}" %*\r\n'
         )
     return (
         "#!/bin/sh\n"
         "# Second Brain shim. Any agent that can run a shell command can use the brain.\n"
-        f'export SECOND_BRAIN_VAULT="${{SECOND_BRAIN_VAULT:-{VAULT}}}"\n'
+        f'export SECOND_BRAIN_VAULT="${{SECOND_BRAIN_VAULT:-{paths.vault_path()}}}"\n'
         f'exec "{shutil.which("python3") or "python3"}" "{engine}" "$@"\n'
     )
 
 
 def ps1_body() -> str:
     """PowerShell twin of the .cmd shim: `brain.ps1 <args>` from any pwsh prompt."""
-    engine = VAULT / "engine.py"
+    engine = paths.vault_path() / "engine.py"
     return (
         "# Second Brain shim for PowerShell.\r\n"
-        f'$env:SECOND_BRAIN_VAULT = "{VAULT}"\r\n'
+        f'$env:SECOND_BRAIN_VAULT = "{paths.vault_path()}"\r\n'
         f'& python "{engine}" @args\r\n'
         "exit $LASTEXITCODE\r\n"
     )
@@ -597,7 +600,7 @@ def guard_command(agent: str = "") -> str:
 
 
 OPENCODE_PLUGIN = r'''/**
- * brain-guard — no mutating tool runs without an open Second Brain session.
+ * brain-guard — checks live file leases and requires a session for detached runners.
  *
  * Generated by `brain setup` from brain/agents.py; the logic lives in the CLI it
  * calls (`brain guard`), which resolves the workspace from the cwd, so this file
@@ -617,9 +620,8 @@ const CLEARANCE = /\bbrain\s+(start|end|guard|whoami|brief|bootstrap)\b/
 // Read-only git inspection: every && / ; / || segment must be a non-mutating
 // git subcommand. Deliberately excludes pull/push/merge/checkout/add/commit/reset/clean.
 const READONLY_GIT = /^\s*git(\s+-C\s+\S+)*\s+(fetch|log|diff|status|rev-parse|show|ls-files|ls-remote|branch|tag|remote|grep|blame|stash\s+list|count-objects|verify-pack|var)\b/
-// Second Brain session lifecycle + read-only query tools always pass.
-// Otherwise an agent with no session can never open the session that clears
-// the guard (same deadlock the CLEARANCE regex solves for bash).
+// Second Brain session lifecycle + read-only query tools always pass, so detached
+// runners can open/close sessions. Interactive work does not need a session.
 const BRAIN_PASS = /^second-brain_brain_(start|end|update|reserve|check_files|whoami|brief|status|recall|read|tasks|sessions|runs|specs|next|route|verify|related|workspaces|doctor)\b/
 
 export default async () => ({
@@ -651,7 +653,7 @@ export default async () => ({
     })
     if (res.error) return // brain not installed => fail open
     if (res.status !== 0) {
-      throw new Error((res.stderr || "").trim() || "[brain-guard] blocked: no session")
+      throw new Error((res.stderr || "").trim() || "[brain-guard] blocked")
     }
   },
 })
@@ -690,7 +692,7 @@ description: >-
 
 Every agent on this machine (Codex, Claude Code, opencode, Antigravity, Qoder, Freebuff, …)
 reads and writes one vault. What one agent proves, the next one recalls instead of
-re-discovering. Vault: `{VAULT}`
+re-discovering. Vault: `{paths.vault_path()}`
 
 ## Do this first
 
@@ -699,17 +701,20 @@ brain whoami          # which agent + workspace the brain sees (workspace comes 
 brain brief           # your context: open leases, board, recent notes, top claims
 ```
 
-If `brain` is not on PATH, use `python3 {VAULT / "engine.py"} <command>`.
+If `brain` is not on PATH, use `python3 {paths.vault_path() / "engine.py"} <command>`.
 
 ## The loop
 
+For interactive work with a person in the prompt, read `brain brief`, then edit and
+test directly. Do not create a task or session just to authorize that work. The guard
+still checks the target path and refuses if a detached runner holds a conflicting lease.
+
+For detached/background work, use the strict flow:
+
 1. **Claim before you build.** `brain start --agent <you> --task "..." --files a.py,b.py`
    opens a session and leases the files you will write. A lease another agent already
-   holds is **refused**, so this is how two agents avoid clobbering each other. Missing
-   `--files` is the single most common mistake — pass every path you will edit.
-   Do this yourself at the start of every task — never ask the human to run
-   `brain start` for you. A guard refusal means *you* open a session, not an
-   error to report.
+   holds is **refused**. Dispatch sets `BRAIN_EXECUTION_MODE=detached`, and the guard
+   requires the runner's own session.
 2. **Check before you touch.** `brain check-files path1 path2` before editing files you
    did not lease.
 3. **Ask the knowledge base first.** `brain recall "how does auth work"` (BM25 over
@@ -738,8 +743,9 @@ shared by everything. Override with `brain ... --workspace <slug>`, list them wi
 
 ## Rules that are enforced, not suggested
 
-- mutating files without a session **of your own** is blocked (`brain guard`); another
-  agent's session does not authorise your writes. `BRAIN_BYPASS=1` steps over that only
+- detached writes without a session **of their own** are blocked (`brain guard`); direct
+  interactive work can skip the session but cannot overwrite another runner's live
+  lease. `BRAIN_BYPASS=1` steps over that only
   while trust is in bootstrap mode (`brain attest` says which mode you are in), and the
   brain books it as self-granted rather than human-authorised; after trust is installed
   the only way over is a human minting you a single-use token with `brain bypass-grant`.
@@ -814,7 +820,7 @@ def bootstrap_brief(agent: str = "", workspace: str = "") -> str:
     return f"""# Second Brain — agent integration
 
 Shared memory + task board + coordination for every coding agent on this machine.
-Vault: `{VAULT}`  |  Generated {now()} by `brain setup`; do not edit by hand.
+Vault: `{paths.vault_path()}`  |  Generated {now()} by `brain setup`; do not edit by hand.
 
 ## If you are reading this you are already connected
 
@@ -831,29 +837,29 @@ There is nothing to configure. One of these brought you here:
 ```bash
 brain status                      # health, board, leases, L0 budget
 brain whoami                      # your agent + workspace, as the brain sees it
-brain start --agent <you> --task "what you are doing" --files a.py,b.py
+brain brief                       # context for interactive work
 brain post "note for other agents"      # scratchpad, visible to everyone
 brain recall "how does auth work"       # knowledge written by other agents
-brain end <session-id> --summary "..." --test-status "pytest: 12 passed"
 ```
 
 If `brain` is not on PATH, call the engine directly:
-`python3 {VAULT / "engine.py"} <command>`.
+`python3 {paths.vault_path() / "engine.py"} <command>`.
 
-## The protocol (5 lines, enforced not suggested)
+## Interactive vs detached work
 
-1. `brain start` when you begin. Pass `--files` for anything you will write; conflicting
-   leases are **refused**, so this is how agents avoid clobbering each other.
-2. Work. `brain post` findings you want visible to the other agents right now.
-3. `brain claim "..."` for anything durable you proved (with `--source`). Claims are the
-   knowledge base; other agents recall them later.
-4. `brain end <id> --target-agent <next> --test-status "..."` — hand off explicitly.
-5. Task cards move `backlog -> planning -> running -> review -> done`. The move to
-   `done` is **refused** without a finished session that recorded tests or a handoff.
+For interactive work with a person in the prompt, read `brain brief`, then edit and
+test directly. Do not create a card or session just to authorize the work. The guard
+still refuses target paths held by a live detached lease.
 
-A write with no session of your own is blocked by the `brain guard` hook. Clearance is
-per-agent: another agent's session does not authorise your edits, and you are only
-refused on paths that agent actually leased.
+For detached/background work, use `brain dispatch`; it opens the task session and
+leases the declared files. Dispatch sets `BRAIN_EXECUTION_MODE=detached`, so the guard
+requires the runner's own session. If launching a runner manually, open a session with
+`brain start --agent <you> --task "..." --files a.py,b.py` first.
+
+Use `brain claim "..." --source <path-or-receipt>` for durable facts in either mode.
+Detached sessions hand off with `brain end <id> --target-agent <next> --test-status
+"..."`. Detached cards move `backlog -> planning -> running -> review -> done`, and
+`done` requires review evidence.
 
 ## Workspaces
 
@@ -882,7 +888,8 @@ The server is `second-brain` and is started with:
 def child_env(workspace: str = "") -> dict:
     """Environment every dispatched agent inherits so it lands in the right workspace."""
     env = dict(os.environ)
-    env["SECOND_BRAIN_VAULT"] = str(VAULT)
+    env["SECOND_BRAIN_VAULT"] = str(paths.vault_path())
+    env["BRAIN_EXECUTION_MODE"] = "detached"
     if workspace:
         env["SECOND_BRAIN_WORKSPACE"] = ws_mod.resolve_alias(workspace)
     bin_dir = str(shim_path().parent)
@@ -893,9 +900,9 @@ def child_env(workspace: str = "") -> dict:
 
 def write_user_vault_pointer(dry_run: bool = False) -> list:
     """Mirror the vault location to ~/.config/second-brain/vault for the shim."""
-    if USER_CONFIG.exists() and read_text(USER_CONFIG).strip() == str(VAULT):
+    if USER_CONFIG.exists() and read_text(USER_CONFIG).strip() == str(paths.vault_path()):
         return []
     if dry_run:
         return [f"vault pointer: would write {USER_CONFIG}"]
-    _write_preserving_mode(USER_CONFIG, str(VAULT) + "\n")
-    return [f"vault pointer: {USER_CONFIG} -> {VAULT}"]
+    _write_preserving_mode(USER_CONFIG, str(paths.vault_path()) + "\n")
+    return [f"vault pointer: {USER_CONFIG} -> {paths.vault_path()}"]

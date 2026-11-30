@@ -20,11 +20,12 @@ from types import SimpleNamespace
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 
-from brain import (board, const, coordination, daemon, dispatch, frontmatter, index,  # noqa: E402
+from brain import (board, const, coordination, daemon, dispatch, frontmatter, index,
+                   paths,  # noqa: E402
                    knowledge, l0, maintenance, store, vcs, workspaces as ws_mod)
 from brain import agents, cli  # noqa: E402
 from brain.errors import BrainError, LeaseConflict, NotFound, ReviewGate  # noqa: E402
-from brain.paths import (FileLock, VAULT, atomic_write, lock, l0_path, now,  # noqa: E402
+from brain.paths import (FileLock, atomic_write, lock, l0_path, now,  # noqa: E402
                          parse_ts, stdout_utf8, time_ago)
 
 # ---- legacy constants ----------------------------------------------------
@@ -73,9 +74,9 @@ def frontmatter_block(fm, key_order=None):
     return frontmatter.dumps(fm, key_order)
 
 
-def git_commit(msg, paths=None):
+def git_commit(msg, targets=None):
     """Was `git add -A` + commit --allow-empty. Now scoped to brain data dirs."""
-    targets = paths or [str(ws_mod.workspaces_root()), str(VAULT / "meta")]
+    targets = targets or [str(ws_mod.workspaces_root()), str(paths.vault_path() / "meta")]
     return vcs.commit(msg, paths=targets)
 
 

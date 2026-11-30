@@ -3,8 +3,9 @@
 
 import subprocess
 import sys
+from . import paths
 
-from .paths import VAULT
+
 
 INVARIANT_CATALOG = (
     ("INV-001", "Active Uncontested File Lease", "tests.invariants.test_inv001_leases"),
@@ -26,7 +27,7 @@ def verify_all() -> dict:
     for inv_id, title, test_module in INVARIANT_CATALOG:
         res = subprocess.run(
             [sys.executable, "-m", "unittest", test_module],
-            cwd=str(VAULT),
+            cwd=str(paths.vault_path()),
             capture_output=True,
             text=True,
             timeout=30,

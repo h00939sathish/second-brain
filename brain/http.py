@@ -23,18 +23,21 @@ from datetime import datetime, timezone
 from http.cookies import SimpleCookie
 from http.server import SimpleHTTPRequestHandler
 from http.server import ThreadingHTTPServer as _BaseHTTPServer
+from pathlib import Path
 from urllib.parse import parse_qs, urlparse
 
+from . import paths
 from . import (agents, board, const, coordination, daemon, deliberation, dispatch, events,
                goals, knowledge, l0, maintenance, messaging, seats, squad, store,
                workspaces as ws_mod)
 from .errors import (BrainError, CycleDetectedError, DeliberationGate, LeaseConflict, NotFound,
                     ReviewGate)
-from .paths import VAULT, lock, lock_status, now, parse_ts, seal_private, stdout_utf8
+from .paths import lock, lock_status, now, parse_ts, seal_private, stdout_utf8
 
 PORT = int(os.environ.get("PORT", "8000"))
 HOST = os.environ.get("BRAIN_HOST", "127.0.0.1")
-DIST_DIR = VAULT / "dist"
+def dist_dir() -> Path:
+    return paths.vault_path() / "dist"
 VERBOSE = os.environ.get("BRAIN_HTTP_VERBOSE") == "1"
 TOKEN_NAME = "http-token"
 SESSION_NAME = "http-session"
@@ -55,7 +58,7 @@ def _persisted_secret(name: str) -> str:
     be applied, the error stops the request; a file that pretends to be
     protected is worse than no file.
     """
-    path = VAULT / ".trust" / name
+    path = paths.vault_path() / ".trust" / name
     while True:
         try:
             value = path.read_text(encoding="utf-8").strip()
@@ -89,7 +92,7 @@ def _persisted_secret(name: str) -> str:
 
 
 def token_path():
-    return VAULT / ".trust" / TOKEN_NAME
+    return paths.vault_path() / ".trust" / TOKEN_NAME
 
 
 def ensure_token() -> str:
@@ -115,6 +118,15 @@ def _int(value, default=0):
         return int(value)
     except (TypeError, ValueError):
         return default
+
+
+def _clamp_int(value, default=0, min_val=0, max_val=50):
+    val = _int(value, default)
+    if val < min_val:
+        return min_val
+    if val > max_val:
+        return max_val
+    return val
 
 
 def _flag(value):
@@ -242,6 +254,8 @@ class Handler(SimpleHTTPRequestHandler):
         return app.resolve_actor(body=body)
 
     def _send(self, payload, status=200, content_type="application/json; charset=utf-8"):
+        if self.command in ("POST", "DELETE", "PATCH", "PUT"):
+            self.__class__._mc_cache = {}
         if isinstance(payload, (dict, list)):
             body = json.dumps(payload, indent=2).encode("utf-8")
         else:
@@ -305,7 +319,7 @@ class Handler(SimpleHTTPRequestHandler):
         query = self._query()
         try:
             if path == "/api/health":
-                return self._send({"ok": True, "vault": str(VAULT), "time": now()})
+                return self._send({"ok": True, "vault": str(paths.vault_path()), "time": now()})
             if path == "/api/session":
                 # Loopback handshake for the served dashboard: the browser picks
                 # up its mutation credential here (or from the served index.html).
@@ -354,6 +368,9 @@ class Handler(SimpleHTTPRequestHandler):
             if path == "/api/graph":
                 self._require_scope(query)
                 return self._send(self._graph(query))
+            if path == "/api/graph/neighbors":
+                self._require_scope(query)
+                return self._send(self._graph_neighbors(query))
             if path == "/api/leases":
                 return self._send(self._leases(query))
             if path == "/api/handoffs":
@@ -498,7 +515,7 @@ class Handler(SimpleHTTPRequestHandler):
         budget = l0.budget_state()
         return {
             "status": "healthy",
-            "vault": str(VAULT),
+            "vault": str(paths.vault_path()),
             "version": __import__("brain").__version__,
             "workspaces": ws_mod.all_slugs(),
             "default_workspace": ws_mod.default_workspace(),
@@ -637,22 +654,39 @@ class Handler(SimpleHTTPRequestHandler):
                 if not inbox.is_dir():
                     continue
                 agent = inbox.name[len("inbox-"):]
+                msg_files = sorted(inbox.glob("msg-*.md"), reverse=True)
+                if not msg_files:
+                    continue
                 entry = ensure(workspace, agent)
                 if entry is None:
                     continue
-                messages = messaging.read_inbox(agent, workspace, unread_only=False)
-                entry["unreadCount"] = sum(not message["read"] for message in messages)
-                for message in messages:
-                    entry["messages"].append({
-                        "id": message["id"],
-                        "from": message["from"],
-                        "kind": message["kind"],
-                        "taskId": message["task_id"],
-                        "read": message["read"],
-                        "created": message["created"],
-                        "body": message["body"],
-                    })
-                    entry["lastEventAt"] = max(entry["lastEventAt"], message["created"])
+                unread = 0
+                from .frontmatter import parse as fm_parse
+                for i, path in enumerate(msg_files):
+                    try:
+                        text = path.read_text(encoding="utf-8", errors="replace")
+                        if i < 6:
+                            fm, body = fm_parse(text)
+                            is_unread = not fm.get("read", False)
+                            if is_unread:
+                                unread += 1
+                            entry["messages"].append({
+                                "id": fm.get("id", path.stem),
+                                "from": fm.get("from", ""),
+                                "kind": fm.get("kind", "message"),
+                                "taskId": fm.get("task_id", ""),
+                                "read": not is_unread,
+                                "created": fm.get("created", ""),
+                                "body": body.strip(),
+                            })
+                            if fm.get("created"):
+                                entry["lastEventAt"] = max(entry["lastEventAt"], str(fm["created"]))
+                        else:
+                            if "read: true" not in text[:250]:
+                                unread += 1
+                    except Exception:
+                        pass
+                entry["unreadCount"] = unread
 
         for target, info in store.build_locks().items():
             if info["workspace"] not in slugs:
@@ -662,7 +696,7 @@ class Handler(SimpleHTTPRequestHandler):
                 entry["leases"].append(target)
 
         recent_events = events.read_events(workspace=slug, all_workspaces=all_workspaces,
-                                           reverse=True, limit=0)
+                                           reverse=True, limit=300)
         for event in recent_events:
             actor = str(event.get("actor") or "")
             if not actor.startswith("agent:"):
@@ -675,6 +709,7 @@ class Handler(SimpleHTTPRequestHandler):
         task_priority = {"running": 0, "blocked": 1, "review": 2, "coordinating": 3,
                          "planning": 4, "ready": 5, "backlog": 6}
         result = []
+        now_utc = datetime.now(timezone.utc)
         for entry in entries.values():
             entry["tasks"].sort(key=lambda task: task["updatedAt"], reverse=True)
             entry["sessions"].sort(key=lambda session: session["started"], reverse=True)
@@ -703,15 +738,25 @@ class Handler(SimpleHTTPRequestHandler):
 
             task_states = {task["status"] for task in entry["tasks"]}
             last_event = parse_ts(entry["lastEventAt"])
-            is_stale = (last_event is not None and
-                        (datetime.now(timezone.utc) - last_event).total_seconds() > 86400)
+            is_stale = (last_event is None or
+                        (now_utc - last_event).total_seconds() > 86400)
+
+            # Check if any review/blocked tasks were actually updated recently (within 7 days)
+            recent_task_states = set()
+            for task in entry["tasks"]:
+                t_up = parse_ts(task.get("updatedAt"))
+                if t_up and (now_utc - t_up).total_seconds() <= 7 * 86400:
+                    recent_task_states.add(task["status"])
+
             if active_sessions:
                 entry["status"] = "running"
-            elif "blocked" in task_states:
+            elif "blocked" in recent_task_states:
                 entry["status"] = "blocked"
-            elif "review" in task_states:
+            elif "review" in recent_task_states:
                 entry["status"] = "review"
             elif is_stale:
+                entry["status"] = "stale"
+            elif "blocked" in task_states or "review" in task_states:
                 entry["status"] = "stale"
             entry["sessions"] = entry["sessions"][:6]
             entry["messages"] = entry["messages"][:6]
@@ -742,22 +787,146 @@ class Handler(SimpleHTTPRequestHandler):
         return {"goals": specs, "count": len(specs)}
 
     def _claims(self, query):
+        if _flag(query.get("semantic")) or _flag(query.get("graph")):
+            res = self._recall(query)
+            return {"claims": res["matches"], "withheld": res.get("withheld", []), "count": len(res["matches"])}
         shown, withheld = knowledge.recall(
             query=query.get("q", ""), workspace=query.get("workspace", ""),
             tag=query.get("tag", ""), status=query.get("status", ""),
             include_withheld=str(query.get("withheld", "")).lower() in ("1", "true"),
             all_workspaces=self._all_workspaces(query),
-            limit=_int(query.get("limit")),
+            limit=_clamp_int(query.get("limit"), default=0, min_val=0, max_val=50),
         )
         return {"claims": shown, "withheld": withheld, "count": len(shown) + len(withheld)}
 
     def _recall(self, query):
-        shown, withheld = knowledge.recall(
-            query=query.get("q", ""), workspace=query.get("workspace", ""),
-            tag=query.get("tag", ""), status=query.get("status", ""),
-            all_workspaces=self._all_workspaces(query), limit=_int(query.get("limit")),
+        semantic = _flag(query.get("semantic"))
+        graph = _flag(query.get("graph"))
+        limit = _clamp_int(query.get("limit"), default=10, min_val=1, max_val=50)
+        status = query.get("status", "active") or "active"
+        tag = query.get("tag", "")
+        maturity = query.get("maturity", "")
+        slug = query.get("workspace", "")
+        all_ws = self._all_workspaces(query)
+
+        if semantic or graph:
+            from . import rag, workspaces as ws_mod
+            scope = ws_mod.all_slugs() if all_ws else ws_mod.read_scope(slug or ws_mod.default_workspace())
+            filters = {"status": status}
+            if tag:
+                filters["tags"] = tag
+            if maturity:
+                filters["maturity"] = maturity
+
+            max_n = _clamp_int(query.get("max_neighbors"), default=2, min_val=1, max_val=5)
+            raw_matches = rag.hybrid_search(
+                kind="claims",
+                query=query.get("q", ""),
+                workspace=scope,
+                limit=limit,
+                filters=filters,
+                with_graph=graph,
+                max_graph_neighbors=max_n,
+            )
+            matches = []
+            for row in raw_matches:
+                entry = {
+                    "id": row["id"],
+                    "workspace": row.get("workspace", ""),
+                    "claim": row.get("claim", ""),
+                    "status": row.get("status") or "active",
+                    "confidence": row.get("confidence") or "",
+                    "maturity": row.get("maturity") or "provisional",
+                    "source": row.get("source", ""),
+                    "tags": row.get("tags", ""),
+                }
+                if "score" in row:
+                    entry["score"] = row["score"]
+                if "graph_hop" in row:
+                    entry["graph_hop"] = row["graph_hop"]
+                    entry["graph_parent"] = row.get("graph_parent", "")
+                matches.append(entry)
+            return {"matches": matches, "withheld": []}
+        else:
+            shown, withheld = knowledge.recall(
+                query=query.get("q", ""), workspace=slug,
+                tag=tag, status=status,
+                all_workspaces=all_ws, limit=limit,
+            )
+            return {"matches": shown, "withheld": withheld}
+
+    def _graph_neighbors(self, query):
+        claim_id = (query.get("id") or query.get("claim_id") or "").strip()
+        if not claim_id:
+            return {"error": "Missing required parameter 'id'", "neighbors": []}
+
+        from . import rag, store, workspaces as ws_mod
+        slug = query.get("workspace", "") or ws_mod.default_workspace()
+        rec = store.read_record("claims", claim_id, slug)
+        if not rec and slug != "global":
+            rec = store.read_record("claims", claim_id, "global")
+
+        body = ""
+        fm = {}
+        target_ws = slug
+        if rec:
+            body = rec.get("body", "")
+            fm = rec.get("fm", {})
+            target_ws = rec.get("workspace", slug)
+        else:
+            conn = rag._connect()
+            try:
+                table_name = index._table("claims") if hasattr(index, "_table") else "claims_fts"
+                row = conn.execute(f"SELECT body, workspace FROM {table_name} WHERE id = ?", (claim_id,)).fetchone()
+                if row:
+                    body = row[0] or ""
+                    target_ws = row[1] or slug
+            except Exception:
+                pass
+            finally:
+                conn.close()
+
+        if not body and not fm:
+            return {"id": claim_id, "neighbors": [], "count": 0}
+
+        candidate = {
+            "id": claim_id,
+            "fm": fm,
+            "body": body,
+            "score": 1.0,
+        }
+        all_ws = self._all_workspaces(query)
+        scope = ws_mod.all_slugs() if all_ws else ws_mod.read_scope(slug)
+        max_n = _clamp_int(query.get("max_neighbors"), default=2, min_val=1, max_val=5)
+
+        raw_neighbors = rag.expand_graph_neighbors(
+            candidates=[candidate],
+            workspaces=scope,
+            max_neighbors=max_n,
         )
-        return {"matches": shown, "withheld": withheld}
+        neighbors = []
+        for n in raw_neighbors:
+            entry = {
+                "id": n["id"],
+                "workspace": n.get("workspace", ""),
+                "claim": n.get("claim", ""),
+                "status": n.get("status") or "active",
+                "confidence": n.get("confidence") or "",
+                "maturity": n.get("maturity") or "provisional",
+                "source": n.get("source", ""),
+                "tags": n.get("tags", ""),
+                "score": n.get("score", 0.0),
+                "graph_hop": n.get("graph_hop", 1),
+                "graph_parent": n.get("graph_parent", claim_id),
+            }
+            neighbors.append(entry)
+
+        return {
+            "id": claim_id,
+            "workspace": rec.get("workspace", slug),
+            "neighbors": neighbors,
+            "count": len(neighbors),
+        }
 
     def _graph(self, query):
         slug = query.get("workspace", "")
@@ -956,7 +1125,7 @@ class Handler(SimpleHTTPRequestHandler):
             "role": board.role_of(agent),
             "workspace": slug,
             "workspace_path": ws_mod.entry(slug).get("path", ""),
-            "vault": str(VAULT),
+            "vault": str(paths.vault_path()),
             "session": active[0]["id"] if active else None,
             "leases": leases,
         }
@@ -993,18 +1162,30 @@ class Handler(SimpleHTTPRequestHandler):
                 "unreviewed": len(pending), "unreviewed_examples": pending[:5]}
 
     def _mission_control_state(self, query):
+        cache_key = (self._workspace(query), self._all_workspaces(query))
+        now_time = time.time()
+        cached = getattr(self.__class__, "_mc_cache", {}).get(cache_key)
+        if cached and (now_time - cached["ts"]) < 4.0:
+            return cached["data"]
+
         from . import evidence, models
         slug = self._workspace(query)
         tasks = board.list_tasks(slug)
         status_map = {t["id"]: str(t.get("fm", {}).get("status", "backlog")) for t in tasks}
         active_sessions = coordination.list_sessions(slug, active_only=True)
         session_by_task = {str(s.get("fm", {}).get("task_id", "")): s for s in active_sessions if s.get("fm", {}).get("task_id")}
-        all_receipts = evidence.get_receipts(workspace=slug, limit=0)
+        rdir = evidence.receipts_dir(slug or ws_mod.default_workspace())
         receipts_by_task = {}
-        for r in all_receipts:
-            t_id = str(r.get("task_id") or "")
-            if t_id:
-                receipts_by_task.setdefault(t_id, []).append(r)
+        if rdir.is_dir():
+            for path in rdir.glob("*.json"):
+                try:
+                    with open(path, "r", encoding="utf-8") as f:
+                        r = json.load(f)
+                    t_id = str(r.get("task_id") or "")
+                    if t_id:
+                        receipts_by_task.setdefault(t_id, []).append(r)
+                except Exception:
+                    pass
 
         runs = {r.get("task_id"): r for r in dispatch.all_run_records(slug)}
         projected_tasks = []
@@ -1062,10 +1243,14 @@ class Handler(SimpleHTTPRequestHandler):
             })
 
         agent_entries = self._agents(query)
+        if not hasattr(self.__class__, "_executor_cache"):
+            self.__class__._executor_cache = {}
         for a in agent_entries:
             canonical = a["id"]
-            adapter = models.get_executor_adapter("local_process", workspace=slug, agent=canonical)
-            a["executor"] = adapter.describe()
+            if canonical not in self.__class__._executor_cache:
+                adapter = models.get_executor_adapter("local_process", workspace=slug, agent=canonical)
+                self.__class__._executor_cache[canonical] = adapter.describe()
+            a["executor"] = dict(self.__class__._executor_cache[canonical])
 
         executors = {
             name: models.get_executor_capabilities(name)
@@ -1090,15 +1275,15 @@ class Handler(SimpleHTTPRequestHandler):
         tmode = attest.mode()
         active_sessions_data = [dict(s.get("fm", {}), id=s["id"]) for s in active_sessions]
 
-        return {
+        state_dict = {
             "provenance": "canonical_engine",
             "freshness": now(),
             "workspace": slug,
             "workspaces": ws_mod.all_slugs(),
-            "vault": str(VAULT),
+            "vault": str(paths.vault_path()),
             "lock": lock_status(),
             "daemon": dstatus,
-            "health": {"ok": True, "time": now(), "vault": str(VAULT)},
+            "health": {"ok": True, "time": now(), "vault": str(paths.vault_path())},
             "trust_capability": cap,
             "trust_mode": tmode,
             "tasks": projected_tasks,
@@ -1112,6 +1297,10 @@ class Handler(SimpleHTTPRequestHandler):
             "executors": executors,
             "capabilities": ui_capabilities,
         }
+        if not hasattr(self.__class__, "_mc_cache"):
+            self.__class__._mc_cache = {}
+        self.__class__._mc_cache[cache_key] = {"ts": time.time(), "data": state_dict}
+        return state_dict
 
     def _mission_control_capabilities(self, query):
         from . import models
@@ -1144,10 +1333,14 @@ class Handler(SimpleHTTPRequestHandler):
         from . import models
         slug = self._workspace(query)
         agent_entries = self._agents(query)
+        if not hasattr(self.__class__, "_executor_cache"):
+            self.__class__._executor_cache = {}
         for a in agent_entries:
             canonical = a["id"]
-            adapter = models.get_executor_adapter("local_process", workspace=slug, agent=canonical)
-            a["executor"] = adapter.describe()
+            if canonical not in self.__class__._executor_cache:
+                adapter = models.get_executor_adapter("local_process", workspace=slug, agent=canonical)
+                self.__class__._executor_cache[canonical] = adapter.describe()
+            a["executor"] = dict(self.__class__._executor_cache[canonical])
         return {
             "provenance": "canonical_engine",
             "freshness": now(),
@@ -1182,7 +1375,7 @@ class Handler(SimpleHTTPRequestHandler):
                 leased_files.extend(sc.get("fm", {}).get("leases", []))
 
         ws_info = ws_mod.entry(slug)
-        ws_path = str(ws_info.get("path") or VAULT).replace("\\", "/")
+        ws_path = str(ws_info.get("path") or paths.vault_path()).replace("\\", "/")
 
         diff_text = self._compute_diff(slug, task_id)
         logs_text = self._compute_logs(slug, task_id)
@@ -1218,12 +1411,12 @@ class Handler(SimpleHTTPRequestHandler):
 
     def _compute_diff(self, slug, task_id=""):
         import subprocess
-        from .paths import VAULT
+        
         try:
-            res = subprocess.run(["git", "-C", str(VAULT), "diff", "--stat"],
+            res = subprocess.run(["git", "-C", str(paths.vault_path()), "diff", "--stat"],
                                  capture_output=True, text=True, timeout=5)
             stat = res.stdout
-            res_full = subprocess.run(["git", "-C", str(VAULT), "diff"],
+            res_full = subprocess.run(["git", "-C", str(paths.vault_path()), "diff"],
                                       capture_output=True, text=True, timeout=5)
             return {"stat": stat, "patch": res_full.stdout[:50000]}
         except Exception as exc:
@@ -1244,9 +1437,9 @@ class Handler(SimpleHTTPRequestHandler):
 
     def _workspace_diff(self, query):
         import subprocess
-        from .paths import VAULT
+        
         rel_path = query.get("path", "").strip()
-        cmd = ["git", "-C", str(VAULT), "diff"]
+        cmd = ["git", "-C", str(paths.vault_path()), "diff"]
         if rel_path:
             cmd.extend(["--", rel_path])
         try:
@@ -1857,15 +2050,15 @@ class Handler(SimpleHTTPRequestHandler):
     # ---- static ----
 
     def _static(self, path):
-        if not DIST_DIR.exists():
+        if not dist_dir().exists():
             return self._send(
                 "Second Brain API is running, but there is no built dashboard.\n"
                 "Run `npm install && npm run build`, or `npm run dev` for the dev server.\n"
                 "Universal agent entry point: GET /agent/bootstrap\n",
                 content_type="text/plain; charset=utf-8")
-        target = DIST_DIR / (path.lstrip("/") or "index.html")
+        target = dist_dir() / (path.lstrip("/") or "index.html")
         if not target.is_file():
-            target = DIST_DIR / "index.html"
+            target = dist_dir() / "index.html"
         mime, _ = mimetypes.guess_type(str(target))
         try:
             content = target.read_bytes()
@@ -1905,7 +2098,7 @@ def main(port: int = PORT, host: str = HOST) -> int:
         return 1
     print("=" * 62)
     print(f"  Second Brain — Mission Control  http://{host}:{port}")
-    print(f"  vault: {VAULT}")
+    print(f"  vault: {paths.vault_path()}")
     print(f"  agents reach it with:  curl -s http://{host}:{port}/agent/bootstrap")
     print("=" * 62)
     try:

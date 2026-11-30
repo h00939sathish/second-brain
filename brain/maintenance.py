@@ -7,8 +7,9 @@ agent edits into a bookkeeping commit; commits are now scoped to the files sweep
 actually changed, and only when asked.
 """
 
+from . import paths
 from . import coordination, index, knowledge, l0, store, vcs, workspaces as ws_mod
-from .paths import VAULT, now, parse_ts
+from .paths import now, parse_ts
 
 
 def sweep(workspace: str = "", commit: bool = False, quiet: bool = False, cfg=None):
@@ -52,12 +53,17 @@ def sweep(workspace: str = "", commit: bool = False, quiet: bool = False, cfg=No
             changed.append((record["id"], f"stale ({age_days}d since review)"))
 
     index.sync()
+    try:
+        from . import rag
+        rag.sync_vectors()
+    except Exception:
+        pass
     l0.write_all()
 
     if commit:
         # Scoped on purpose: only brain data directories, never the repo root, so an
         # agent mid-edit elsewhere in the vault is not swept into this commit.
-        targets = [str(ws_mod.workspaces_root()), str(VAULT / "meta")]
+        targets = [str(ws_mod.workspaces_root()), str(paths.vault_path() / "meta")]
         message = f"sweep {now()}: {len(changed)} items processed"
         ok, detail = vcs.commit(message, paths=targets)
         if not quiet:

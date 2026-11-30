@@ -14,8 +14,9 @@ import subprocess
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
+from . import paths
 from . import attest, const
-from .paths import VAULT
+
 
 GRANT_KIND = "bypass-grant"
 MANDATE_KIND = "council-mandate"
@@ -26,7 +27,7 @@ WITNESS = const.WITNESS_BINARY
 
 
 def grants_dir() -> Path:
-    return VAULT / const.GRANTS_DIR
+    return paths.vault_path() / const.GRANTS_DIR
 
 
 def _used_dir() -> Path:
@@ -145,7 +146,7 @@ def _retire(grant: dict, path: Path) -> tuple[bool, str]:
     grant_id = str(grant.get("grant_id") or path.stem)
     if not grant_id or any(c in grant_id for c in "/\\\0") or grant_id.startswith("."):
         return False, f"grant id {grant_id!r} is not a bare name"
-    argv = ["sudo", "-n", WITNESS, "spend-grant", "--vault", str(VAULT), grant_id]
+    argv = ["sudo", "-n", WITNESS, "spend-grant", "--vault", str(paths.vault_path()), grant_id]
     try:
         res = subprocess.run(argv, capture_output=True, text=True, timeout=30)
     except (OSError, subprocess.SubprocessError) as exc:
@@ -323,7 +324,7 @@ def mint_council_mandate(decision_id: str, seat: str, role: str, source: str,
 
     slug = workspace or ws_mod.default_workspace()
     if attest.installed():
-        pinned, detail = topology.policy_is_pinned(VAULT, slug)
+        pinned, detail = topology.policy_is_pinned(paths.vault_path(), slug)
         if not pinned:
             return False, f"council_grants policy is not operator-pinned: {detail}"
     decision = deliberation.load_decision(decision_id, slug)

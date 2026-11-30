@@ -14,9 +14,17 @@ import uuid
 from datetime import datetime
 from pathlib import Path
 
+from . import paths
 from . import const, frontmatter, index, workspaces as ws_mod
 from .errors import BrainError, NotFound
-from .paths import (VAULT, atomic_write, parse_ts, read_text, now)
+from .paths import (atomic_write, parse_ts, read_text, now)
+
+
+def __getattr__(name: str):
+    """`store.VAULT` remains readable for callers/tests, always current."""
+    if name == "VAULT":
+        return paths.vault_path()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 KINDS = ("claims", "specs", "tasks", "sessions", "context")
 
@@ -179,7 +187,7 @@ def all_records(kind: str, workspaces=None, detail: bool = True):
 def quarantine_path(path: Path) -> Path:
     from .paths import now
 
-    target = VAULT / const.META_DIR / "quarantine"
+    target = paths.vault_path() / const.META_DIR / "quarantine"
     target.mkdir(parents=True, exist_ok=True)
     return target / f"{path.name}.{now().replace(':', '')}"
 
@@ -356,7 +364,7 @@ def save_config(cfg: dict) -> None:
 
 def ensure_dirs() -> None:
     for sub in const.WS_SUBDIRS:
-        (VAULT / sub).mkdir(parents=True, exist_ok=True)
+        (paths.vault_path() / sub).mkdir(parents=True, exist_ok=True)
     ws_mod.ensure_all()
 
 

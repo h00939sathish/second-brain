@@ -10,14 +10,15 @@ Rules the previous implementation broke:
 
 import subprocess
 from pathlib import Path
+from . import paths
 
-from .paths import VAULT
+
 
 
 def _git(args, cwd=None):
     try:
         return subprocess.run(
-            ["git", *args], cwd=str(cwd or VAULT),
+            ["git", *args], cwd=str(cwd or paths.vault_path()),
             capture_output=True, text=True, timeout=20,
         )
     except (OSError, subprocess.SubprocessError) as exc:
@@ -25,7 +26,7 @@ def _git(args, cwd=None):
 
 
 def is_repo(path=None) -> bool:
-    target = Path(path or VAULT)
+    target = Path(path or paths.vault_path())
     return (target / ".git").exists()
 
 

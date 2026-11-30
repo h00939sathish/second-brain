@@ -28,8 +28,19 @@ from pathlib import Path
 from types import SimpleNamespace
 
 DEFAULT_VAULT = str(Path(__file__).resolve().parent.parent)
-VAULT = os.environ.get("SECOND_BRAIN_VAULT", DEFAULT_VAULT)
-sys.path.insert(0, VAULT)
+sys.path.insert(0, os.environ.get("SECOND_BRAIN_VAULT") or DEFAULT_VAULT)
+
+
+def _vault() -> Path:
+    """The vault as it is right now, not the one that existed when this was imported."""
+    return Path(os.environ.get("SECOND_BRAIN_VAULT") or DEFAULT_VAULT)
+
+
+def __getattr__(name: str):
+    if name == "VAULT":
+        return _vault()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
 
 from brain import app, cli, store  # noqa: E402
 from brain.errors import BrainError, LeaseConflict, NotFound, ReviewGate  # noqa: E402
@@ -56,6 +67,10 @@ _READ_ONLY = {
     # meanwhile both starves every agent and stops the awaited note from being posted.
     cli.cmd_wait,
 }
+# These handlers manage their own narrow lock windows. Wrapping them in the generic
+# MCP mutation lock keeps that lock held while a child starts; on Windows the child's
+# first `brain start` then waits on the same vault lock until dispatch kills it.
+_SELF_LOCKING = {cli.cmd_dispatch, cli.cmd_auto_cycle}
 # Handlers whose arguments do not exist in the shared default set.
 _DEFAULTS = {
     "workspace": "", "agent": "", "project": "", "task": "", "task_id": "", "files": "",
@@ -82,7 +97,7 @@ def _run(handler, **kwargs):
     stdout, stderr = io.StringIO(), io.StringIO()
     try:
         cfg = store.config()
-        if handler in _READ_ONLY:
+        if handler in _READ_ONLY or handler in _SELF_LOCKING:
             with redirect_stdout(stdout), redirect_stderr(stderr):
                 code = handler(args, out, cfg)
         else:
@@ -243,6 +258,7 @@ def brain_claim(text: str, source: str = "", tags: str = "", confidence: float =
     output) and scope='global' when it applies to every workspace.
     Optional maturity: 'provisional', 'established', 'canonical'."""
     return _run(cli.cmd_claim, text=text, source=source, tags=tags, confidence=confidence,
+                status="active",
                 maturity=maturity, global_scope=str(scope).lower() == "global",
                 workspace=workspace)
 

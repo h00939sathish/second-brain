@@ -10,7 +10,7 @@ import unittest.mock
 from pathlib import Path
 
 import tests.harness as h
-from brain import agents
+from brain import agents, paths
 
 
 class ConfigWriters(unittest.TestCase):
@@ -18,7 +18,9 @@ class ConfigWriters(unittest.TestCase):
         self.home = Path(tempfile.mkdtemp(prefix="brain-home-"))
         self._original = agents.HOME
         agents.HOME = self.home
+        agents.find_cli.cache_clear()  # HOME changed; discovery must re-run
         self.addCleanup(lambda: setattr(agents, "HOME", self._original))
+        self.addCleanup(agents.find_cli.cache_clear)
 
     def write(self, rel, text):
         path = self.home / rel
@@ -101,7 +103,7 @@ class ConfigWriters(unittest.TestCase):
         cases = [r"C:\Users\a b", "C:\\", r'C:\Users\quo"te', r"D:\Vaults\ünïcode-путь"]
         for case in cases:
             with self.subTest(case=case):
-                with unittest.mock.patch.object(agents, "VAULT", Path(case)), \
+                with unittest.mock.patch.object(paths, "vault_path", return_value=Path(case)), \
                      unittest.mock.patch.object(agents, "find_cli",
                                                 return_value="/bin/codex"):
                     agents.configure_codex([])
@@ -176,9 +178,15 @@ class ConfigWriters(unittest.TestCase):
 
     def test_bootstrap_brief_mentions_the_enforced_rules(self):
         text = agents.bootstrap_brief(agent="opencode", workspace="jarvis")
-        for needle in ("brain start", "refused", "brain claim", "brain recall",
+        for needle in ("brain start", "refuses", "brain claim", "brain recall",
                        "--global", "jarvis"):
             self.assertIn(needle, text)
+
+    def test_bootstrap_brief_distinguishes_interactive_and_detached_work(self):
+        text = agents.bootstrap_brief(agent="codex", workspace="second-brain")
+        self.assertIn("interactive work", text)
+        self.assertIn("detached/background", text)
+        self.assertIn("BRAIN_EXECUTION_MODE=detached", text)
 
 
 class Skill(unittest.TestCase):

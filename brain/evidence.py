@@ -19,9 +19,10 @@ import time
 import uuid
 from pathlib import Path
 
+from . import paths
 from . import attest, board, const, events, store, vcs, workspaces as ws_mod
 from .errors import BrainError
-from .paths import VAULT, atomic_write, now, usable_cwd
+from .paths import atomic_write, now, usable_cwd
 
 
 def receipts_dir(workspace: str = "") -> Path:
@@ -257,7 +258,7 @@ def run_test(task_id: str, command: str, cwd: str = None, workspace: str = "",
     if not argv:
         raise ValueError("a test command is required")
     start_time = time.monotonic()
-    log_dir = VAULT / const.WORKSPACES_DIR / slug / "logs"
+    log_dir = paths.vault_path() / const.WORKSPACES_DIR / slug / "logs"
     log_dir.mkdir(parents=True, exist_ok=True)
     transcript = log_dir / f"{task_id or 'adhoc'}.{int(time.time())}.transcript.log"
     ran, error = True, ""
@@ -291,7 +292,7 @@ def _run_witnessed(task_id: str, command: str, run_cwd: str, slug: str,
     call = const.witness_invocation(
         ["exec", "--task", task_id,
          "--workspace", slug, "--cwd", run_cwd, "--timeout", str(int(timeout)),
-         "--vault", str(VAULT)])
+         "--vault", str(paths.vault_path())])
     if call is None:
         raise RuntimeError(f"no witness service at {const.WITNESS_BINARY}: witness is not installed")
     if session_id:
@@ -328,7 +329,7 @@ def check_working_tree(workspace: str = "", leased_files: list = None, cwd: str 
     slug = workspace or ws_mod.default_workspace()
     ws_info = ws_mod.entry(slug)
     project_path = ws_info.get("path") if ws_info else ""
-    root = str(Path(project_path or VAULT).resolve())
+    root = str(Path(project_path or paths.vault_path()).resolve())
     if cwd:
         # A caller-chosen directory is a caller-chosen answer: pointed at any clean repo,
         # this check would report "nothing changed outside the lease". The workspace
