@@ -45,6 +45,23 @@ class Detection(unittest.TestCase):
         nested.mkdir(parents=True, exist_ok=True)
         self.assertEqual(ws_mod.detect(cwd=nested), self.slug)
 
+    def test_cross_host_paths_list_resolves_live_host_path(self):
+        live_dir = h.VAULT / "win-repo"
+        live_dir.mkdir(parents=True, exist_ok=True)
+        reg = ws_mod.load_registry(reload=True)
+        reg["workspaces"]["xhost"] = {
+            "name": "CrossHost",
+            "path": "/mnt/shared/projects/nonexistent-on-windows",
+            "paths": [
+                "/mnt/shared/projects/nonexistent-on-windows",
+                str(live_dir),
+            ],
+        }
+        ws_mod.save_registry(reg)
+        self.assertEqual(ws_mod.registered_path_problem("xhost"), "")
+        self.assertEqual(ws_mod.active_path("xhost"), str(live_dir))
+        self.assertEqual(ws_mod.detect(cwd=live_dir), "xhost")
+
     def test_unbound_directory_falls_back_to_default(self):
         with tempfile.TemporaryDirectory() as tmp:
             self.assertEqual(ws_mod.detect(cwd=tmp), ws_mod.default_workspace())

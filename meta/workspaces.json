@@ -3,7 +3,11 @@
   "default": "global",
   "workspaces": {
     "global": {
-      "path": "/mnt/shared/projects/second-brain",
+      "path": "D:\\projects\\second-brain",
+      "paths": [
+        "D:\\projects\\second-brain",
+        "/mnt/shared/projects/second-brain"
+      ],
       "description": "Cross-project truth. Included in every workspace's recall.",
       "aliases": [
         "all",
@@ -33,7 +37,11 @@
     },
     "jarvis": {
       "name": "JARVIS",
-      "path": "/mnt/shared/projects/JARVIS/voice-assistant",
+      "path": "D:\\projects\\JARVIS\\voice-assistant",
+      "paths": [
+        "D:\\projects\\JARVIS\\voice-assistant",
+        "/mnt/shared/projects/JARVIS/voice-assistant"
+      ],
       "description": "JARVIS voice assistant (Arch Linux, RTX 3050)",
       "aliases": [
         "jarvis",

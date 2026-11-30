@@ -108,6 +108,27 @@ def entry(slug: str) -> dict:
     return load_registry()["workspaces"].get(slug, {})
 
 
+def entry_paths(slug: str) -> list:
+    """All registered host paths for `slug`, deduplicated while preserving order."""
+    info = entry(slug)
+    raw = [info.get("path"), *(info.get("paths") or [])]
+    seen = []
+    for p in raw:
+        s = str(p or "").strip()
+        if s and s not in seen:
+            seen.append(s)
+    return seen
+
+
+def active_path(slug: str) -> str:
+    """First registered path for `slug` that exists on this host, else its primary."""
+    candidates = entry_paths(slug)
+    for candidate in candidates:
+        if os.path.isdir(candidate):
+            return candidate
+    return candidates[0] if candidates else ""
+
+
 def resolve_alias(name: str) -> str:
     """Accept a slug, a display name, or a registered alias."""
     if not name:
@@ -147,7 +168,14 @@ def register(name: str, path: str = "", description: str = "", aliases=None,
     reg = load_registry(reload=True)
     data = reg["workspaces"].setdefault(slug, {})
     data["name"] = display_name or name
-    data["path"] = str(Path(path).expanduser().resolve()) if path else data.get("path", "")
+    if path:
+        bound = str(Path(path).expanduser().resolve())
+        known = [str(p) for p in (data.get("paths") or [])]
+        data["path"] = bound
+        if bound not in known:
+            known.append(bound)
+        # Keep other hosts' paths alive so one shared registry serves both.
+        data["paths"] = known
     if description:
         data["description"] = description
     if aliases:
@@ -337,16 +365,14 @@ def _from_path(start: Path) -> str:
         return ""
     best, best_len = "", -1
     for slug, data in load_registry()["workspaces"].items():
-        raw = data.get("path")
-        if not raw:
-            continue
-        try:
-            base = Path(raw).resolve()
-        except OSError:
-            continue
-        if resolved == base or base in resolved.parents:
-            if len(str(base)) > best_len:
-                best, best_len = slug, len(str(base))
+        for raw in entry_paths(slug):
+            try:
+                base = Path(raw).resolve()
+            except OSError:
+                continue
+            if resolved == base or base in resolved.parents:
+                if len(str(base)) > best_len:
+                    best, best_len = slug, len(str(base))
     return best
 
 
@@ -373,12 +399,12 @@ def registered_path_problem(slug: str) -> str:
     (e.g. WSL `/mnt/...`) that no subprocess here can work in. Printing such a
     path as if it were live is the lie run_test used to act on.
     """
-    path = str(entry(slug).get("path") or "")
-    if not path:
+    candidates = entry_paths(slug)
+    if not candidates:
         return "no path bound"
-    if not os.path.isdir(path):
-        return f"path does not exist on this host: {path}"
-    return ""
+    if any(os.path.isdir(c) for c in candidates):
+        return ""
+    return f"path does not exist on this host: {', '.join(candidates)}"
 
 
 def describe(cwd=None, explicit: str = "") -> dict:
