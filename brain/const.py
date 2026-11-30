@@ -373,4 +373,13 @@ DEFAULT_CONFIG = {
     "search": {"engine": "sqlite_fts5", "algorithm": "bm25"},
     "vcs": {"auto_commit": True},
     "enforce": {"lease_conflicts": True, "review_gate": True},
+    "breaker": {
+        "enabled": True,
+        "hard_stop": False,
+        "repeated_tool_limit": 8,
+        "error_storm_limit": 5,
+        "token_velocity_per_min": 60000,
+        "cost_cap_usd": None,
+        "agent_token_caps": {},
+    },
 }
