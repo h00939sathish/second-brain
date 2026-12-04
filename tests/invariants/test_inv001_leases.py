@@ -20,8 +20,8 @@ class TestInv001Leases(unittest.TestCase):
         h.reset_vault()
         self.slug = h.fresh_workspace("inv001")
 
-    def test_write_without_session_is_rejected_by_guard(self):
-        """INV-001.1: Guard must reject agent write attempts if no session exists."""
+    def test_write_without_session_is_rejected_by_strict_admission(self):
+        """Detached admission requires a session when no session is active."""
         decision = coordination.admit(agent="codex", files=["src/auth.py"], workspace=self.slug)
         self.assertFalse(decision["ok"], "Guard must deny writes when no session is active")
         self.assertIn("no active session", decision["reason"])

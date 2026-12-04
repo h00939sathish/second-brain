@@ -1,0 +1,33 @@
+You have been dispatched by the Second Brain board.
+
+Task:    t-20261202-24be0f — P2B Wire --broker & --data-provider switching into paper_session.py and eod_report_watcher.py per docs/superpowers/plans/2026-12-02-unified-realtime-gateway.md
+Status:  [ready]        Role: builder (qoder)
+Project: titan  Workspace: titan
+Files:   scripts/paper_session.py,scripts/eod_report_watcher.py,tests/operations/test_provider_gateway.py
+
+## Linked spec [[spec-20261202-f5afa1]]
+# Spec: Unified Realtime Paper-Trading Gateway and Switchable Providers
+
+## Overview
+See docs/superpowers/plans/2026-12-02-unified-realtime-gateway.md. Unify paper_session.py and run_live_paper_session.py around swappable RealtimeFeed (alpaca-iex/alpaca-sip/tws/replay), BrokerAdapter (alpaca/tws/simulated), and AlpacaComplianceGate policy hooks while preserving ADR-019, ADR-028, ADR-040, and ADR-042 fail-closed safety invariants.
+
+## Execution Phases
+- [ ] **Phase 1:** P1 Spec & Proposed ADR-045 (claude); P2A RealtimeFeed protocol & provider_factory.py (opencode); P2B Wire paper_session.py & eod_report_watcher.py (claude); P2C Optional live IEX price refresh for run_live_paper_session.py & runbook (codex); P3 Adversarial verification & ADR gate signoff (codex)
+
+## Protocol
+
+Your session s-20261204-320fa8 was already opened for you; it holds this card's file leases, so other
+agents will refuse to touch those files until you finish. Do not edit files outside
+your lease — reserve more with `"C:\Python314\python.exe" "D:\projects\second-brain\engine.py" -w titan reserve <session-id> --files ...`.
+
+Next actions:
+
+  1. your session is s-20261204-320fa8; do not start a new one; reserve more with `"C:\Python314\python.exe" "D:\projects\second-brain\engine.py" -w titan reserve s-20261204-320fa8 --files scripts/paper_session.py,scripts/eod_report_watcher.py,tests/operations/test_provider_gateway.py`
+  2. implement, then run the tests
+  3. "C:\Python314\python.exe" "D:\projects\second-brain\engine.py" -w titan end <session-id> --summary "..." --target-agent <the seat you are handing off to> --test-status "pytest: N passed"
+
+Notes for other agents: `"C:\Python314\python.exe" "D:\projects\second-brain\engine.py" -w titan post "..."` (visible immediately) or
+`"C:\Python314\python.exe" "D:\projects\second-brain\engine.py" -w titan claim "..." --source "..."` if you proved something durable. Do not edit the
+vault by hand; use `brain`.
+
+Begin now.

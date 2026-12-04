@@ -11,12 +11,13 @@ import json
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 from . import paths
-from . import (agents, attest, board, const, coordination, daemon, debate_loop,
+from . import (agents, attest, board, breaker, broker, const, coordination, daemon, debate_loop,
                deliberation, dispatch, events, evidence, frontmatter, grants, goals,
-               index, knowledge, l0, maintenance, messaging, seats, squad, store,
+               index, knowledge, l0, maintenance, messaging, sealed_secrets, seats, squad, store,
                telemetry, topology, tui, vcs, workspaces as ws_mod)
 from .errors import BrainError, CycleDetectedError, DeliberationGate, DependencyBlockedError, LeaseConflict, NotFound, ReviewGate, TopologyError, UnverifiedEvidenceError
 from .paths import lock, lock_status, stdout_utf8, time_ago
@@ -1731,6 +1732,21 @@ def cmd_guard(args, out, cfg):
         print(f"[brain-guard] BLOCKED ({agent} in '{slug}'): invalid execution mode {mode!r}",
               file=sys.stderr)
         return 1
+    if agent:
+        cb = breaker.load_breaker(slug, cfg)
+        if cb.cfg.enabled:
+            if cb.level_for(agent) == "stopped":
+                print(f"[brain-guard] REFUSED (circuit breaker): {agent} is stopped in "
+                      f"'{slug}'; the run must be reviewed — "
+                      f"brain breaker reset --agent {agent} --workspace {slug}",
+                      file=sys.stderr)
+                return 1
+            for target in (files or [""]):
+                cb.record_tool_use(agent, "guard", {"file": target})
+            try:
+                breaker.save_breaker(slug, cb)
+            except OSError:
+                pass
     decision = coordination.admit(agent, files=files, workspace=slug,
                                   require_session=mode == "detached")
     if decision["ok"]:
@@ -1749,6 +1765,125 @@ def cmd_guard(args, out, cfg):
         f"export {grants.TOKEN_ENV}=<token> (one use).",
         file=sys.stderr)
     return 1
+
+
+# ---- agents / setup ------------------------------------------------------
+
+
+def cmd_breaker(args, out, cfg):
+    """Inspect, reset, or feed the per-agent circuit breaker for a workspace."""
+    slug = _slug(args)
+    action = getattr(args, "action", "status") or "status"
+    agent = _agent(getattr(args, "agent", "") or "")
+    cb = breaker.load_breaker(slug, cfg)
+    if action == "reset":
+        cb.reset(agent)
+        breaker.save_breaker(slug, cb)
+        who = agent or "every agent"
+        return out.payload({"workspace": slug, "agent": agent, "reset": True},
+                           f"breaker: reset {who} in {slug}")
+    if action == "record-error":
+        if not agent:
+            print("breaker record-error needs --agent", file=sys.stderr)
+            return 1
+        cb.record_error(agent)
+        breaker.save_breaker(slug, cb)
+        return out.payload({"workspace": slug, "agent": agent, "recorded": "error"},
+                           f"breaker: recorded error for {agent} in {slug}")
+    if action == "record-sample":
+        if not agent:
+            print("breaker record-sample needs --agent", file=sys.stderr)
+            return 1
+        sample = breaker.UsageSample(
+            agent_id=agent, session_id=getattr(args, "session", "") or "",
+            ts_ms=int(time.time() * 1000), input_tokens=int(args.input or 0),
+            output_tokens=int(args.output or 0), model=getattr(args, "model", "") or "",
+            usd=float(args.usd or 0.0))
+        cb.tick([breaker.BreakerInput(agent_id=agent, sample=sample, progressing=True)])
+        breaker.save_breaker(slug, cb)
+        return out.payload({"workspace": slug, "agent": agent, "recorded": "sample"},
+                           f"breaker: recorded sample for {agent} in {slug}")
+    data = cb.snapshot()
+    data["workspace"] = slug
+    tripped = data.get("agents") or {}
+    lines = [f"workspace: {slug}  (enabled={data['enabled']}, hard_stop={data['hard_stop']})"]
+    if not tripped:
+        lines.append("all agents healthy")
+    for name, state in sorted(tripped.items()):
+        lines.append(f"  {name}: {state['level']} ({state['cause'] or 'no cause'}, "
+                     f"{state['trips']} trip(s))")
+    return out.payload(data, "\n".join(lines))
+
+
+def cmd_secret(args, out, cfg):
+    """Manage AES-256-GCM sealed secrets (never echoes plaintext values)."""
+    action = getattr(args, "action", "list") or "list"
+    ref = str(getattr(args, "ref", "") or "").strip()
+    if action == "set":
+        if not ref:
+            print("secret set requires --ref", file=sys.stderr)
+            return 1
+        val = args.value
+        if getattr(args, "stdin", False) or not val:
+            val = sys.stdin.read().rstrip("\r\n") if getattr(args, "stdin", False) else val
+        use = {"kind": args.kind or "env"}
+        if args.url:
+            use["url"] = args.url
+        sealed_secrets.put_secret(ref, use, val)
+        return out.payload({"ref": ref, "use": sealed_secrets.clean_use(use), "stored": True},
+                           f"secret: sealed {ref} ({use['kind']})")
+    if action == "release":
+        if not ref:
+            print("secret release requires --ref", file=sys.stderr)
+            return 1
+        use = sealed_secrets.release_held(ref)
+        return out.payload({"ref": ref, "use": use, "released": True},
+                           f"secret: released {ref} -> {use['kind']}")
+    if action == "delete":
+        if not ref:
+            print("secret delete requires --ref", file=sys.stderr)
+            return 1
+        removed = sealed_secrets.delete_secret(ref)
+        return out.payload({"ref": ref, "deleted": removed},
+                           f"secret: {'deleted' if removed else 'not found'} {ref}")
+    rows = sealed_secrets.list_secrets()
+    lines = [f"  {r['ref']}  ({r.get('use', {}).get('kind', '')})" for r in rows] or ["  (no secrets)"]
+    return out.payload({"secrets": rows}, "== SECRETS ==\n" + "\n".join(lines))
+
+
+def cmd_integration(args, out, cfg):
+    """Manage capability-brokered upstream HTTP integrations."""
+    action = getattr(args, "action", "list") or "list"
+    iid = str(getattr(args, "id", "") or "").strip()
+    if action == "add":
+        if not iid or not args.url:
+            print("integration add requires --id and --url", file=sys.stderr)
+            return 1
+        secret_val = args.secret or ""
+        if getattr(args, "secret_stdin", False) and not secret_val:
+            secret_val = sys.stdin.read().rstrip("\r\n")
+        entry = broker.register_integration(
+            integration_id=iid,
+            base_url=args.url,
+            auth_mode=args.auth or "bearer",
+            header_name=args.header or "",
+            query_param=args.query_param or "",
+            secret_value=secret_val,
+            enabled=not bool(getattr(args, "disabled", False)),
+            held=bool(getattr(args, "held", False)),
+        )
+        return out.payload({"integration": entry}, f"integration: registered {entry['id']} -> {entry['base_url']}")
+    if action == "remove":
+        if not iid:
+            print("integration remove requires --id", file=sys.stderr)
+            return 1
+        removed = broker.remove_integration(iid)
+        return out.payload({"id": iid, "deleted": removed},
+                           f"integration: {'removed' if removed else 'not found'} {iid}")
+    rows = broker.list_integrations()
+    lines = [f"  {r['id']}  {r['base_url']}  auth={r['auth_mode']} enabled={r['enabled']}"
+             for r in rows] or ["  (no integrations)"]
+    return out.payload({"integrations": rows}, "== INTEGRATIONS ==\n" + "\n".join(lines))
 
 
 # ---- agents / setup ------------------------------------------------------
@@ -2297,6 +2432,37 @@ def build_parser() -> argparse.ArgumentParser:
     guard.add_argument("--stdin-json", action="store_true",
                         help="read the hook's JSON payload from stdin (Claude Code style)")
 
+    brk = add("breaker", "inspect or feed the per-agent circuit breaker")
+    brk.add_argument("action", nargs="?", default="status",
+                     choices=["status", "reset", "record-error", "record-sample"])
+    brk.add_argument("--agent", default="")
+    brk.add_argument("--input", type=int, default=0)
+    brk.add_argument("--output", type=int, default=0)
+    brk.add_argument("--usd", type=float, default=0.0)
+    brk.add_argument("--session", default="")
+    brk.add_argument("--model", default="")
+
+    sec = add("secret", "manage sealed secrets in .trust/secrets.json")
+    sec.add_argument("action", nargs="?", default="list",
+                     choices=["list", "set", "release", "delete"])
+    sec.add_argument("--ref", default="")
+    sec.add_argument("--kind", default="env", choices=list(sealed_secrets.VALID_USES))
+    sec.add_argument("--url", default="")
+    sec.add_argument("--value", default="")
+    sec.add_argument("--stdin", action="store_true")
+
+    integ = add("integration", "manage capability-brokered HTTP integrations")
+    integ.add_argument("action", nargs="?", default="list", choices=["list", "add", "remove"])
+    integ.add_argument("--id", default="")
+    integ.add_argument("--url", default="")
+    integ.add_argument("--auth", default="bearer", choices=list(broker.AUTH_MODES))
+    integ.add_argument("--header", default="")
+    integ.add_argument("--query-param", default="")
+    integ.add_argument("--secret", default="")
+    integ.add_argument("--secret-stdin", action="store_true")
+    integ.add_argument("--held", action="store_true")
+    integ.add_argument("--disabled", action="store_true")
+
     setup = add("setup", "wire every agent CLI and project on this machine")
     setup.add_argument("--agent", action="append", default=[])
     setup.add_argument("--dry-run", action="store_true")
@@ -2466,7 +2632,8 @@ HANDLERS = {
     "bypass-grant": cmd_bypass_grant, "grants": cmd_grants, "mandate": cmd_mandate,
     "verify-boundary": cmd_verify_boundary,
     "telemetry": cmd_telemetry,
-    "post": cmd_post, "read": cmd_read, "guard": cmd_guard,
+    "post": cmd_post, "read": cmd_read, "guard": cmd_guard, "breaker": cmd_breaker,
+    "secret": cmd_secret, "integration": cmd_integration,
     "wait": cmd_wait, "watch": cmd_watch,
     "deliberate": cmd_deliberate, "room": cmd_room,
     "who-working": cmd_who_working,
@@ -2497,7 +2664,7 @@ def main(argv=None) -> int:
         if args.cmd in ("daemon", "serve"):
             # Long-running processes manage their own locking.
             return handler(args, out, cfg)
-        if args.cmd in ("guard", "brief", "whoami", "bootstrap", "status", "doctor", "lock", "serve", "events", "receipts", "telemetry", "topology", "seat", "squad", "role", "models", "tui", "attest", "witness", "transcript", "grants", "bypass-grant", "verify-boundary", "wait", "watch", "dispatch", "auto-cycle"):
+        if args.cmd in ("guard", "breaker", "brief", "whoami", "bootstrap", "status", "doctor", "lock", "serve", "events", "receipts", "telemetry", "topology", "seat", "squad", "role", "models", "tui", "attest", "witness", "transcript", "grants", "bypass-grant", "verify-boundary", "wait", "watch", "dispatch", "auto-cycle"):
             # Read-only, self-contained, or self-locking: no lock across the whole
             # handler. dispatch self-locks around its board mutations only, so the
             # first-output watchdog never blocks the worker it just launched.

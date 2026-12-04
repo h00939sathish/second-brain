@@ -176,7 +176,12 @@ class GuardHook(unittest.TestCase):
         self.slug = h.fresh_workspace("guard")
 
     def test_guard_refuses_without_a_session(self):
-        code, _, err = h.run("guard", "--agent", "opencode", "-w", self.slug, expect=None)
+        import os
+        from unittest import mock
+
+        with mock.patch.dict(os.environ, {"BRAIN_EXECUTION_MODE": "detached"}):
+            code, _, err = h.run("guard", "--agent", "opencode", "-w", self.slug,
+                                 expect=None)
         self.assertEqual(code, 1)
         self.assertIn("BLOCKED", err)
 
@@ -221,6 +226,22 @@ class GuardHook(unittest.TestCase):
         decision = coordination.admit("claude", files="a.py", workspace=self.slug)
         self.assertTrue(decision["ok"])
         self.assertTrue(decision["session"])
+
+    def test_interactive_guard_allows_unleased_edit_without_session(self):
+        code, _, _ = h.run("guard", "--agent", "claude", "-w", self.slug,
+                           "--files", "src/new.py", expect=None)
+        self.assertEqual(code, 0)
+
+    def test_detached_guard_requires_its_own_session_even_when_another_is_active(self):
+        import os
+        from unittest import mock
+
+        coordination.start(agent="opencode", workspace=self.slug, files="src/held.py")
+        with mock.patch.dict(os.environ, {"BRAIN_EXECUTION_MODE": "detached"}):
+            code, _, err = h.run("guard", "--agent", "claude", "-w", self.slug,
+                                 "--files", "src/new.py", expect=None)
+        self.assertEqual(code, 1)
+        self.assertIn("session", err)
 
     def test_expired_session_no_longer_clears_the_guard(self):
         """INV-001: authority ends with the lease. An expired session is not a holder."""

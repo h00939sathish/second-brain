@@ -1,0 +1,15 @@
+{
+  "task_id": "t-20261202-8c1f12",
+  "workspace": "titan",
+  "agent": "opencode",
+  "session_id": "s-20261203-d4df2b",
+  "mode": "background",
+  "started": "2026-12-03T11:41:32Z",
+  "pid": 14660,
+  "returncode": null,
+  "model": "",
+  "log": "D:\\projects\\second-brain\\workspaces\\titan\\logs\\t-20261202-8c1f12.log",
+  "prompt": "D:\\projects\\second-brain\\workspaces\\titan\\logs\\t-20261202-8c1f12.prompt.txt",
+  "cwd": "D:\\projects\\Project TITAN",
+  "finished": ""
+}

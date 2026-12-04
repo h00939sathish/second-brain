@@ -133,6 +133,7 @@ export const FloorView: React.FC<FloorViewProps> = ({
   const shouldReduceMotion = useReducedMotion();
   const [selectedAgentKey, setSelectedAgentKey] = useState<string | null>(null);
   const [statusFilter, setStatusFilter] = useState<'all' | AgentPresenceStatus>('all');
+  const [hideStale, setHideStale] = useState<boolean>(true);
   const [searchQuery, setSearchQuery] = useState('');
   const [displayLimit, setDisplayLimit] = useState<number>(48);
   const detailPanelRef = useRef<HTMLDivElement>(null);
@@ -172,6 +173,10 @@ export const FloorView: React.FC<FloorViewProps> = ({
   // Filtered agent list
   const filteredAgents = useMemo(() => {
     return agents.filter((agent) => {
+      // Hide stale/inactive agents by default unless user explicitly chose the stale filter tab
+      if (hideStale && statusFilter !== 'stale' && agent.status === 'stale') {
+        return false;
+      }
       const matchesStatus =
         statusFilter === 'all' || agent.status === statusFilter;
       const q = searchQuery.toLowerCase().trim();
@@ -184,7 +189,7 @@ export const FloorView: React.FC<FloorViewProps> = ({
           agent.currentTask.title.toLowerCase().includes(q));
       return matchesStatus && matchesSearch;
     });
-  }, [agents, statusFilter, searchQuery]);
+  }, [agents, statusFilter, searchQuery, hideStale]);
 
   const displayedAgents = useMemo(() => {
     return filteredAgents.slice(0, displayLimit);
@@ -293,7 +298,7 @@ export const FloorView: React.FC<FloorViewProps> = ({
                 : 'bg-white/5 text-white/60 hover:text-white hover:bg-white/10 border border-white/5'
             }`}
           >
-            All <span className="ml-1 text-white/40">({counts.total})</span>
+            All <span className="ml-1 text-white/40">({hideStale ? counts.total - counts.stale : counts.total})</span>
           </button>
           <button
             onClick={() => setStatusFilter('running')}
@@ -365,12 +370,32 @@ export const FloorView: React.FC<FloorViewProps> = ({
               ({counts.stale})
             </span>
           </button>
+          {counts.stale > 0 && (
+            <button
+              onClick={() => {
+                if (statusFilter === 'stale') {
+                  setStatusFilter('all');
+                  setHideStale(true);
+                } else {
+                  setHideStale((h) => !h);
+                }
+              }}
+              className={`px-3 py-1.5 rounded-full font-code-sm text-xs transition-all cursor-pointer flex items-center gap-1.5 border ${
+                hideStale && statusFilter !== 'stale'
+                  ? 'bg-amber-500/10 text-amber-300/80 border-amber-500/30 hover:bg-amber-500/20'
+                  : 'bg-white/10 text-white/90 border-white/20 hover:bg-white/15'
+              }`}
+              title={hideStale ? 'Stale agents hidden from floor. Click to reveal.' : 'Click to hide stale agents'}
+            >
+              <span>{hideStale && statusFilter !== 'stale' ? `Hiding Stale (${counts.stale})` : 'Showing All'}</span>
+            </button>
+          )}
           {onOpenDeliberation && (
             <button
               onClick={onOpenDeliberation}
               className="px-3.5 py-1.5 rounded-full font-code-sm text-xs transition-all cursor-pointer flex items-center gap-1.5 bg-[#C9A86A]/10 text-[#C9A86A] hover:bg-[#C9A86A]/20 border border-[#C9A86A]/40 shadow-[0_0_12px_rgba(201,168,106,0.15)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#C9A86A]"
             >
-              <span className="w-2 h-2 rounded-full bg-amber-400 animate-pulse" />
+              <span className={`w-2 h-2 rounded-full bg-amber-400 ${shouldReduceMotion ? '' : 'animate-pulse'}`} />
               <span>Deliberation Room</span>
             </button>
           )}

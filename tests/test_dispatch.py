@@ -63,6 +63,7 @@ class Portability(unittest.TestCase):
         env = agents.child_env("some-workspace")
         self.assertEqual(env["SECOND_BRAIN_VAULT"], str(h.VAULT))
         self.assertEqual(env["SECOND_BRAIN_WORKSPACE"], "some-workspace")
+        self.assertEqual(env["BRAIN_EXECUTION_MODE"], "detached")
         self.assertIn(str(agents.shim_path().parent), env["PATH"])
 
 

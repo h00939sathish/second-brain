@@ -15,7 +15,7 @@ brain setup           # wire every agent CLI found on this machine
 
 ---
 
-## The 60-second version
+## Detached/background tasks: the 60-second version
 
 ```bash
 brain start --agent opencode --task "fix the risk gate" --files src/gate.py
@@ -27,11 +27,13 @@ brain end <session-id> --summary "added the boundary test" \
                        --target-agent agy --test-status "pytest: 12 passed"
 ```
 
-Five rules, and they are **enforced**, not suggested:
+Use that flow when work is dispatched to a background agent. Direct interactive work with an agent in the prompt can edit and test without a card or session. The guard still refuses edits that collide with a live file lease.
+
+Detached runner rules are **enforced**, not suggested:
 
 | Rule | Enforced by |
 |---|---|
-| Open a session before you write | `brain guard` hook (any agent with command hooks) and agent plugins |
+| Open a session before detached work writes | `brain guard` hook (any agent with command hooks) and agent plugins |
 | A lease only clears the agent that holds it | `brain guard` matches the session's agent, or fails the write on the specific leased path |
 | Do not touch files another agent holds | `brain start` / `brain reserve` refuse with `LeaseConflict` |
 | Record what you proved | `brain claim` requires text; `brain review` is the only thing that marks it verified |
@@ -41,6 +43,8 @@ Five rules, and they are **enforced**, not suggested:
 Refusals exit non-zero, are returned as HTTP 409 by the API, and are reported to MCP
 clients with a `REFUSED` prefix, so an agent cannot miss them. `BRAIN_BYPASS=1` (or
 `--force` on the specific command) is the documented break-glass path.
+
+`brain dispatch` marks its child as detached and opens its task session. The `brain` CLI remains available when an MCP client is unavailable or slow; MCP is an optional transport over the same handlers.
 
 ---
 
@@ -115,6 +119,15 @@ Search is SQLite FTS5 (BM25) over an incrementally maintained index in
 cheap stat-walk and reparses only files that changed. If your SQLite lacks FTS5 the
 index degrades to `LIKE` scans instead of failing.
 
+Optional semantic recall uses FastEmbed `0.9.1` with the pinned
+`BAAI/bge-small-en-v1.5` model. Install `requirements-rag.txt` into the same Python
+environment that runs `brain` with `python -m pip install -r requirements-rag.txt`.
+For the MCP venv on Windows, use `uv pip install --python
+mcp/.venv/Scripts/python.exe -r requirements-rag.txt`. The first semantic query
+downloads and caches the quantized ONNX model. If FastEmbed is unavailable, semantic
+hybrid recall falls back to the lexical results. The daemon refreshes vectors whose
+source or model signature changed; old hash vectors are ignored until refreshed.
+
 ---
 
 ## Reaching a new agent
@@ -176,6 +189,7 @@ Every command takes `-w/--workspace` and `--json`. `brain <cmd> --help` for deta
 brain status                     # health, board, leases, daemon, L0 budget
 brain tasks --all-workspaces     # the whole board
 brain recall "risk gate"         # BM25, scoped to your workspace + shared
+brain recall "risk gate" --semantic  # hybrid lexical + FastEmbed retrieval
 brain recall "risk gate" --all-workspaces --status active
 brain dispatch <task-id> --tab   # run the assigned agent in a terminal window
 brain auto-cycle                 # dispatch the next actionable card, exactly once

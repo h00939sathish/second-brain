@@ -347,6 +347,19 @@ class Handler(SimpleHTTPRequestHandler):
                 return self._send(self._status())
             if path == "/api/runs":
                 return self._send(dispatch.all_run_records(self._workspace(query)))
+            if path == "/api/breaker":
+                self._require_scope(query)
+                from . import breaker
+                slug = self._workspace(query)
+                data = breaker.load_breaker(slug, store.config()).snapshot()
+                data["workspace"] = slug
+                return self._send(data)
+            if path == "/api/integrations":
+                from . import broker, sealed_secrets
+                return self._send({
+                    "integrations": broker.list_integrations(),
+                    "secrets": sealed_secrets.list_secrets(),
+                })
             if path == "/api/tasks":
                 self._require_scope(query)
                 return self._send(self._tasks(query))
@@ -1270,10 +1283,12 @@ class Handler(SimpleHTTPRequestHandler):
         }
 
         dstatus = daemon.daemon_status()
-        from . import attest
+        from . import attest, breaker
         cap = attest.capability()
         tmode = attest.mode()
         active_sessions_data = [dict(s.get("fm", {}), id=s["id"]) for s in active_sessions]
+        breaker_state = breaker.load_breaker(slug, store.config()).snapshot()
+        breaker_state["workspace"] = slug
 
         state_dict = {
             "provenance": "canonical_engine",
@@ -1283,6 +1298,7 @@ class Handler(SimpleHTTPRequestHandler):
             "vault": str(paths.vault_path()),
             "lock": lock_status(),
             "daemon": dstatus,
+            "breaker": breaker_state,
             "health": {"ok": True, "time": now(), "vault": str(paths.vault_path())},
             "trust_capability": cap,
             "trust_mode": tmode,
@@ -1773,6 +1789,41 @@ class Handler(SimpleHTTPRequestHandler):
                                            project=body.get("project", ""),
                                            tab=bool(body.get("tab")))
                 return self._send(result, status=200 if result.get("ok") else 409)
+            if path == "/api/breaker/reset":
+                from . import breaker
+                slug = body.get("workspace") or self._workspace(self._query())
+                agent_name = str(body.get("agent") or "").strip()
+                cb = breaker.load_breaker(slug, store.config())
+                cb.reset(agent_name)
+                breaker.save_breaker(slug, cb)
+                data = cb.snapshot()
+                data["workspace"] = slug
+                return self._send({"success": True, **data})
+            if path == "/api/integrations":
+                from . import broker
+                entry = broker.register_integration(
+                    integration_id=body.get("id", ""),
+                    base_url=body.get("base_url", ""),
+                    auth_mode=body.get("auth_mode", "bearer"),
+                    header_name=body.get("header_name", ""),
+                    query_param=body.get("query_param", ""),
+                    secret_value=body.get("secret", ""),
+                    enabled=bool(body.get("enabled", True)),
+                    held=bool(body.get("held", False)),
+                )
+                return self._send({"success": True, "integration": entry})
+            if path == "/api/secrets":
+                from . import sealed_secrets
+                ref = str(body.get("ref") or "").strip()
+                use = body.get("use") or {}
+                value = body.get("value", "")
+                sealed_secrets.put_secret(ref, use, value)
+                return self._send({"success": True, "ref": ref, "use": sealed_secrets.clean_use(use)})
+            if path == "/api/secrets/release":
+                from . import sealed_secrets
+                ref = str(body.get("ref") or "").strip()
+                use = sealed_secrets.release_held(ref)
+                return self._send({"success": True, "ref": ref, "use": use})
             if path == "/api/claims":
                 return self._send({"success": True, **knowledge.add(
                     text=body.get("text", ""), workspace=body.get("workspace", ""),
@@ -2014,6 +2065,12 @@ class Handler(SimpleHTTPRequestHandler):
         try:
             mutation_lock = self._mutation_lock("DELETE", path, self._workspace())
             mutation_lock.__enter__()
+            if path.startswith("/api/integrations/"):
+                from . import broker
+                iid = path.split("/")[3]
+                if not broker.remove_integration(iid):
+                    return self._error(NotFound(f"integration {iid} not found"), 404)
+                return self._send({"success": True, "deleted": iid})
             if path.startswith("/api/tasks/"):
                 task_id = path.split("/")[3]
                 slug = self._query().get("workspace", "")
@@ -2087,9 +2144,15 @@ def main(port: int = PORT, host: str = HOST) -> int:
     stdout_utf8()
     ensure_token()
     l0.write("")
+    from . import broker
+    brk = broker.IntegrationBroker()
+    brk.start()
+    dispatch.set_active_broker(brk)
     try:
         server = ThreadingHTTPServer((host, port), Handler)
     except OSError as exc:
+        brk.stop()
+        dispatch.set_active_broker(None)
         # A raw traceback here is unhelpful: the usual cause is another service on the
         # port (a project's own API, or a second brain), and the fix is a different port.
         print(f"could not listen on {host}:{port} — {exc}\n"
@@ -2099,6 +2162,7 @@ def main(port: int = PORT, host: str = HOST) -> int:
     print("=" * 62)
     print(f"  Second Brain — Mission Control  http://{host}:{port}")
     print(f"  vault: {paths.vault_path()}")
+    print(f"  broker: {brk.url}")
     print(f"  agents reach it with:  curl -s http://{host}:{port}/agent/bootstrap")
     print("=" * 62)
     try:
@@ -2106,5 +2170,7 @@ def main(port: int = PORT, host: str = HOST) -> int:
     except KeyboardInterrupt:
         print("\nshutting down")
     finally:
+        dispatch.set_active_broker(None)
+        brk.stop()
         server.server_close()
     return 0

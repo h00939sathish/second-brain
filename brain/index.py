@@ -130,6 +130,11 @@ def remove(kind: str, record_id: str, workspace: str) -> None:
         conn.commit()
     finally:
         conn.close()
+    try:
+        from . import rag
+        rag.remove_doc_vector(kind, record_id, workspace)
+    except Exception:
+        pass
 
 
 def reindex_doc(kind: str, workspace: str, path: Path, fm: dict, body: str) -> None:
@@ -165,6 +170,13 @@ def reindex_doc(kind: str, workspace: str, path: Path, fm: dict, body: str) -> N
         conn.commit()
     finally:
         conn.close()
+    if kind in ("claims", "specs"):
+        try:
+            from . import rag
+            text = f"{fm.get('claim', '')} {fm.get('title', '')} {body}"
+            rag.upsert_doc_vector(kind, record_id, workspace, text, doc_hash=digest)
+        except Exception:
+            pass
 
 
 def sync(kinds=KINDS, workspace: str = "", verbose: bool = False) -> int:

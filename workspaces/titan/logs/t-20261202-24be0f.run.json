@@ -1,0 +1,15 @@
+{
+  "task_id": "t-20261202-24be0f",
+  "workspace": "titan",
+  "agent": "qoder",
+  "session_id": "s-20261204-320fa8",
+  "mode": "background",
+  "started": "2026-12-04T14:22:57Z",
+  "pid": null,
+  "returncode": 0,
+  "model": "Qwen3.8-Flash",
+  "log": "D:\\projects\\second-brain\\workspaces\\titan\\logs\\t-20261202-24be0f.log",
+  "prompt": "D:\\projects\\second-brain\\workspaces\\titan\\logs\\t-20261202-24be0f.prompt.txt",
+  "cwd": "D:\\projects\\Project TITAN",
+  "finished": "2026-12-04T14:27:47Z"
+}

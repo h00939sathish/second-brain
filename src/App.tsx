@@ -42,7 +42,7 @@ const ChatroomDeliberationView = React.lazy(() =>
 const ViewLoadingFallback = () => (
   <div className="flex items-center justify-center min-h-[400px] text-white/40 font-code-sm text-xs">
     <div className="flex items-center gap-2">
-      <div className="w-2 h-2 rounded-full bg-[#C9A86A] animate-ping" />
+      <div className="w-2 h-2 rounded-full bg-[#C9A86A] animate-ping motion-reduce:animate-none" />
       <span>Loading view module...</span>
     </div>
   </div>

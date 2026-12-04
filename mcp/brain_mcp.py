@@ -70,7 +70,7 @@ _READ_ONLY = {
 # These handlers manage their own narrow lock windows. Wrapping them in the generic
 # MCP mutation lock keeps that lock held while a child starts; on Windows the child's
 # first `brain start` then waits on the same vault lock until dispatch kills it.
-_SELF_LOCKING = {cli.cmd_dispatch, cli.cmd_auto_cycle}
+_SELF_LOCKING = {cli.cmd_dispatch, cli.cmd_auto_cycle, cli.cmd_breaker}
 # Handlers whose arguments do not exist in the shared default set.
 _DEFAULTS = {
     "workspace": "", "agent": "", "project": "", "task": "", "task_id": "", "files": "",
@@ -85,6 +85,7 @@ _DEFAULTS = {
     "timeout": 0, "verbose": False, "write": False, "dry_run": False, "no_shim": False,
     "bind": "", "no_commit": False, "once": False, "interval": 15, "max_retries": 3,
     "port": 8000, "host": "127.0.0.1", "scope": "",
+    "input": 0, "output": 0, "usd": 0.0, "session": "", "model": "",
 }
 
 
@@ -414,6 +415,15 @@ def brain_models(action: str = "list", agent: str = "", prompt: str = "", role: 
     """Discover available AI models for agent CLIs or recommend the best model for a task.
     Action can be 'list' (list models per agent CLI) or 'recommend' (recommend optimal model based on complexity and role)."""
     return _run(cli.cmd_models, action=action, agent=agent, prompt=prompt, role=role, files=files)
+
+
+@mcp.tool()
+def brain_breaker(action: str = "status", agent: str = "", workspace: str = "",
+                  input: int = 0, output: int = 0, usd: float = 0.0) -> str:
+    """Inspect, feed, or reset the per-agent 5-arm circuit breaker.
+    Action can be 'status', 'reset', 'record-error', or 'record-sample'."""
+    return _run(cli.cmd_breaker, action=action, agent=agent, workspace=workspace,
+                input=input, output=output, usd=usd)
 
 
 # ---- maintenance ---------------------------------------------------------

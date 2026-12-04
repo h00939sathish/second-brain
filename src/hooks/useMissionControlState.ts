@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback } from 'react';
+import { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import {
   KanbanTask,
   FileLease,
@@ -36,24 +36,40 @@ export interface UseMissionControlStateResult {
   refresh: () => Promise<void>;
 }
 
+function getInitialSnapshot(scopeKey: string): any {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = localStorage.getItem(`mc_snapshot_${scopeKey}`);
+    if (raw) return JSON.parse(raw);
+  } catch {
+    // Ignore storage parse errors
+  }
+  return null;
+}
+
 export function useMissionControlState(workspace: string): UseMissionControlStateResult {
-  const [daemon, setDaemon] = useState<{ active: boolean; detail: string; pid?: number }>({
-    active: false,
-    detail: 'connecting',
-  });
-  const [workspaces, setWorkspaces] = useState<string[]>([]);
-  const [vaultPath, setVaultPath] = useState('');
-  const [kanbanTasks, setKanbanTasks] = useState<KanbanTask[]>([]);
-  const [fileLeases, setFileLeases] = useState<FileLease[]>([]);
-  const [handoffs, setHandoffs] = useState<AgentHandoff[]>([]);
-  const [contextMessages, setContextMessages] = useState<ContextStreamMessage[]>([]);
-  const [logs, setLogs] = useState<LogEntry[]>([]);
-  const [graphNodes, setGraphNodes] = useState<GraphNode[]>([]);
-  const [agents, setAgents] = useState<AgentPresence[]>([]);
-  const [trustCapability, setTrustCapability] = useState<string>('bootstrap');
-  const [trustMode, setTrustMode] = useState<string>('bootstrap');
-  const [health, setHealth] = useState<{ ok: boolean; status: string; detail?: string } | null>(null);
-  const [apiOnline, setApiOnline] = useState<boolean | null>(null);
+  const scopeKey = workspace || 'all';
+  const initialSnap = useMemo(() => getInitialSnapshot(scopeKey), [scopeKey]);
+
+  const [daemon, setDaemon] = useState<{ active: boolean; detail: string; pid?: number }>(
+    initialSnap?.daemon ?? {
+      active: false,
+      detail: 'connecting',
+    }
+  );
+  const [workspaces, setWorkspaces] = useState<string[]>(initialSnap?.workspaces ?? []);
+  const [vaultPath, setVaultPath] = useState(initialSnap?.vault ?? '');
+  const [kanbanTasks, setKanbanTasks] = useState<KanbanTask[]>(initialSnap?.tasks ?? []);
+  const [fileLeases, setFileLeases] = useState<FileLease[]>(initialSnap?.leases ?? []);
+  const [handoffs, setHandoffs] = useState<AgentHandoff[]>(initialSnap?.handoffs ?? []);
+  const [contextMessages, setContextMessages] = useState<ContextStreamMessage[]>(initialSnap?.context ?? []);
+  const [logs, setLogs] = useState<LogEntry[]>(initialSnap?.logs ?? []);
+  const [graphNodes, setGraphNodes] = useState<GraphNode[]>(initialSnap?.graph ?? []);
+  const [agents, setAgents] = useState<AgentPresence[]>(initialSnap?.agents ?? []);
+  const [trustCapability, setTrustCapability] = useState<string>(initialSnap?.trust_capability || 'bootstrap');
+  const [trustMode, setTrustMode] = useState<string>(initialSnap?.trust_mode || 'bootstrap');
+  const [health, setHealth] = useState<{ ok: boolean; status: string; detail?: string } | null>(initialSnap?.health || null);
+  const [apiOnline, setApiOnline] = useState<boolean | null>(initialSnap ? true : null);
   const [lastSuccessfulFetch, setLastSuccessfulFetch] = useState<string>('');
 
   const refreshTimerRef = useRef<number | null>(null);
@@ -79,6 +95,12 @@ export function useMissionControlState(workspace: string): UseMissionControlStat
         if (Array.isArray(data.logs)) setLogs(data.logs.slice(-500));
         if (Array.isArray(data.graph)) setGraphNodes(data.graph);
         if (Array.isArray(data.agents)) setAgents(data.agents);
+
+        try {
+          localStorage.setItem(`mc_snapshot_${scopeKey}`, JSON.stringify(data));
+        } catch {
+          // Ignore storage quota errors
+        }
 
         setApiOnline(true);
         setLastSuccessfulFetch(new Date().toLocaleTimeString());

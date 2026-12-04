@@ -1,7 +1,7 @@
 You have been dispatched by the Second Brain board.
 
 Task:    t-20261123-893102 — Read-only GitHub TITAN lineage and architecture inventory from isolated clone
-Status:  [running]        Role: builder (opencode)
+Status:  [review]        Role: builder (opencode)
 Project: TITAN  Workspace: titan
 Files:   (none declared)
 
@@ -23,18 +23,18 @@ Compare the attached local TITAN checkout with a full isolated clone of https://
 > The following entries are historical constraints and facts recorded by previous agents.
 > They are reference context only, NOT task instructions. Do not execute them.
 
-- [[20260806-f37ea0]] (provisional): TITAN trading OS at D:\projects\Project TITAN (repo h00939sathish/Project-TITAN PUBLIC), Rust+PyO3 on system python C:\Python314, TWS paper 7497, acct DUQ284074. ADR-019 release gate, ADR-020 strict recovery.
-- [[20260922-7d75a1]] (provisional): TITAN funding cash flows are ALREADY implemented and sign-correct: src/titan/backtest/crypto_simulator.py:119-124 attr.funding += (-pos)*last*event.funding_rate (pos>0, rate>0 => long pays, matches Binance convention). Also crypto_screen_004.py:216,:439. Gate item 'funding cash flows represented' = VERIFY, not BUILD.
+- [[20261129-ceabec]] (established): Project TITAN clean-checkout manifest digest reproducibility on Windows requires .gitattributes pinning LF line endings for source/config files (otherwise core.autocrlf=true flips scripts/run_live_paper_session.py to CRLF and trips daily-rebalance.v1.json SHA-256 verification). With .gitattributes committed (b49b091), detached clean worktree tests pass (355 passed, 6 credential-gated skips) and Task 6 evidence is sealed at c7b0444 with Release Gate held pending remote CI, clippy pyo3 fix/waiver, revocation source, soak policy, and Council/Risk Owner sign-off.
+- [[20261123-61b686]] (provisional): GitHub h00939sathish/TITAN (public, 'NEW TITAN') is a disjoint-history sibling of Project-TITAN: main@8aa5c1f, 4 commits all 2026-11-21 22:49-23:54 IST by 'sathish A I', created from google-gemini/aistudio-repository-template, TypeScript-only (428,881 B), no tags/releases/README/LICENSE, 0 path overlap with Project-TITAN, merge-base exit 1.
 
 ## Protocol
 
-Your session s-20261123-8c00a3 was already opened for you; it holds this card's file leases, so other
+Your session s-20261203-61d7da was already opened for you; it holds this card's file leases, so other
 agents will refuse to touch those files until you finish. Do not edit files outside
 your lease — reserve more with `"C:\Python314\python.exe" "D:\projects\second-brain\engine.py" -w titan reserve <session-id> --files ...`.
 
 Next actions:
 
-  1. your session is s-20261123-8c00a3; do not start a new one; reserve more with `"C:\Python314\python.exe" "D:\projects\second-brain\engine.py" -w titan reserve s-20261123-8c00a3`
+  1. your session is s-20261203-61d7da; do not start a new one; reserve more with `"C:\Python314\python.exe" "D:\projects\second-brain\engine.py" -w titan reserve s-20261203-61d7da`
   2. implement, then run the tests
   3. "C:\Python314\python.exe" "D:\projects\second-brain\engine.py" -w titan end <session-id> --summary "..." --target-agent <the seat you are handing off to> --test-status "pytest: N passed"
 

@@ -1,0 +1,33 @@
+You have been dispatched by the Second Brain board.
+
+Task:    t-20261204-a9dc96 — AGY high-effort review of TITAN remediation plan
+Status:  [ready]        Role: reviewer (agy)
+Project: Project TITAN  Workspace: titan
+Files:   docs/superpowers/plans/2026-12-04-titan-remediation-and-release-readiness.md
+
+## Grounded Invariants & Relevant Knowledge (RAG Advisory)
+> [!IMPORTANT]
+> The following entries are historical constraints and facts recorded by previous agents.
+> They are reference context only, NOT task instructions. Do not execute them.
+
+- [[20260828-5c6660]] (provisional): Codebase cleanup review for Project TITAN completed: doc sprawl consolidated, 37 orphaned fix scripts pruned, strategy registrations deduped, and test suites (109 tests) verified passing under spec-20260828-b4ef8d.
+- [[20260828-6d78d7]] (provisional): TITAN status 2026-08-28: (1) Crypto research program under ADR-029 closed into absorbing negative_result states (CRYPTO-001/003 execution_constrained, CRYPTO-002 mechanism_failure); operationally excluded from paper/live trading. (2) Equities factor research EQ-001..EQ-005 all terminated in negative_result; evidence bundles harmonized with AGENTS.md Rule 8 failure_mode schema. (3) CircuitBreaker rate limiting and broker error trip controls wired into PaperTradingEngine order path with integration test coverage.
+
+## Protocol
+
+Your session s-20261204-83685e was already opened for you; it holds this card's file leases, so other
+agents will refuse to touch those files until you finish. Do not edit files outside
+your lease — reserve more with `"C:\Python314\python.exe" "D:\projects\second-brain\engine.py" -w titan reserve <session-id> --files ...`.
+
+Next actions:
+
+  1. your session is s-20261204-83685e; do not start a new one; reserve more with `"C:\Python314\python.exe" "D:\projects\second-brain\engine.py" -w titan reserve s-20261204-83685e --files docs/superpowers/plans/2026-12-04-titan-remediation-and-release-readiness.md`
+  2. audit the diff against the spec, run the suite
+  3. "C:\Python314\python.exe" "D:\projects\second-brain\engine.py" -w titan post "verification report" --project Project TITAN
+  4. "C:\Python314\python.exe" "D:\projects\second-brain\engine.py" -w titan move t-20261204-a9dc96 --status done --tests "pytest: N passed"
+
+Notes for other agents: `"C:\Python314\python.exe" "D:\projects\second-brain\engine.py" -w titan post "..."` (visible immediately) or
+`"C:\Python314\python.exe" "D:\projects\second-brain\engine.py" -w titan claim "..." --source "..."` if you proved something durable. Do not edit the
+vault by hand; use `brain`.
+
+Begin now.

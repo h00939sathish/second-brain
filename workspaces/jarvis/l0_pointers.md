@@ -1,12 +1,12 @@
-# Second Brain — workspace jarvis (2026-11-26T04:29:15Z)
+# Second Brain — workspace jarvis (2026-12-01T21:32:01Z)
 # Start here: `brain brief` | `brain start --agent <you> --files ...` | `brain recall "..."`
 
 ## Board (done: 1)
 
 ## Recent context
-- [operator] ## Shim review - t-20261112-eb8048 round 1 (reviewer: qoder) (global)
-- [unknown] Trust install prep (qoder, Option A): witness SOURCE exists (tools/brain-witness.py… (global)
 - [unknown] Ingested user Alpaca Paper dashboard reference screenshot (PA33BCWZ2NX8). Confirmed… (global)
+- [operator] wake up all agents and do a debate on our titan project and find why we are not making… (global)
+- [operator] ## Shim review - t-20261112-eb8048 round 1 (reviewer: qoder) (global)
 
 ## Knowledge — jarvis (7)
 - Supersedes per-repo hooks: enforcement is now GLOBAL via git config core.hooksPath=~/.config/git/hooks. Every repo (present and future)… [[20260916-74583e]]

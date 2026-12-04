@@ -1,100 +1,62 @@
-# Second Brain — repository agent contract
+# Second Brain — agent integration
 
-This repository is a coordination and evidence system for coding agents. The goal is not merely to run multiple agents; it is to make their work isolated, observable, verifiable, and reusable.
+Shared memory + task board + coordination for every coding agent on this machine.
+Vault: `D:\projects\second-brain`  |  Generated 2026-12-04T14:21:00Z by `brain setup`; do not edit by hand.
 
-## Instruction precedence
+## If you are reading this you are already connected
 
-Apply instructions in this order:
+There is nothing to configure. One of these brought you here:
 
-1. System and platform rules.
-2. The active Second Brain task card, including owner, dependencies, scope, and acceptance criteria.
-3. The nearest applicable directory-level `AGENTS.md`.
-4. This repository-level `AGENTS.md`.
-5. The assigned role instructions and `.context/` manifests.
+* the `second-brain` **skill** in `.agents/skills/`, `~/.agents/skills/`, `~/.qoder/skills/`
+  or your client's own skill directory — your client discovered it on its own
+* the **MCP** server `second-brain`
+* the `brain` command on `PATH`
+* this file, because it was pasted in
 
-More-specific instructions may refine a general rule, but must not weaken safety, lease, provenance, or evidence requirements.
+## Zero-config access
 
-## Start and finish protocol
-
-Before the first write, identify yourself and open a leased session:
-
-```text
-brain whoami
-brain start --agent <seat> --task "<concise task>" --files "path/a,path/b"
+```bash
+brain status                      # health, board, leases, L0 budget
+brain whoami                      # your agent + workspace, as the brain sees it
+brain brief                       # context for interactive work
+brain post "note for other agents"      # scratchpad, visible to everyone
+brain recall "how does auth work"       # knowledge written by other agents
 ```
 
-During work:
+If `brain` is not on PATH, call the engine directly:
+`python3 D:\projects\second-brain\engine.py <command>`.
 
-```text
-brain status
-brain post "<finding or blocker for other agents>"
-brain claim "<durable fact>" --source <path-or-receipt>
+## Interactive vs detached work
+
+For interactive work with a person in the prompt, read `brain brief`, then edit and
+test directly. Do not create a card or session just to authorize the work. The guard
+still refuses target paths held by a live detached lease.
+
+For detached/background work, use `brain dispatch`; it opens the task session and
+leases the declared files. Dispatch sets `BRAIN_EXECUTION_MODE=detached`, so the guard
+requires the runner's own session. If launching a runner manually, open a session with
+`brain start --agent <you> --task "..." --files a.py,b.py` first.
+
+Use `brain claim "..." --source <path-or-receipt>` for durable facts in either mode.
+Detached sessions hand off with `brain end <id> --target-agent <next> --test-status
+"..."`. Detached cards move `backlog -> planning -> running -> review -> done`, and
+`done` requires review evidence.
+
+## Workspaces
+
+Work is auto-scoped: the workspace is detected from your cwd (a `.brain-workspace`
+marker or `git config brain.workspace`), so what you write about JARVIS stays in the
+JARVIS workspace. Claims written with `--global` are shared with every workspace.
+Your brief prints them as two labelled sections. Detected workspace: `auto-detected from your cwd`.
+
+## MCP (if your agent supports it)
+
+`brain setup` writes the server entry into Claude, Codex, opencode, Gemini/Antigravity,
+Qoder and Crush configs automatically, and installs the skill everywhere it is discovered.
+The server is `second-brain` and is started with:
+
+```
+"D:\\projects\\second-brain\\mcp\\brain_mcp.py"
 ```
 
-Before finishing, verify the result and hand it off explicitly:
-
-```text
-brain end <session-id> --summary "<what changed and what remains>" --test-status "<exact commands and results>"
-```
-
-Never claim completion without evidence. A task moves through `backlog -> planning -> running -> review -> done`; `done` requires a finished session with test evidence or an explicit handoff.
-
-## Lease and workspace rules
-
-- Lease every file you may write before editing it.
-- Treat a lease conflict as a coordination issue; do not bypass it by editing, copying over, or using a hidden path.
-- Keep work scoped to the detected workspace unless the task explicitly names another workspace.
-- Do not impersonate another agent seat to claim work, create receipts, or close a card.
-- Keep generated artifacts, logs, and temporary outputs out of the source tree unless the task requires them.
-
-## Product and trust rules
-
-- Preserve the core loop: assign -> isolate -> execute -> observe -> verify -> review -> preserve.
-- Agents may propose actions; deterministic application services and review gates decide whether actions are allowed.
-- Bootstrap or agent-readable evidence is never sufficient for trusted automatic completion.
-- Every durable claim must include provenance: source path, commit, test receipt, event, URL, or document passage.
-- If a trusted witness or required capability is unavailable, report `coordination-only` or `blocked`; do not silently downgrade the trust boundary.
-- Separate builder output from verifier judgment. A verifier must inspect underlying changes and evidence, not merely restate the builder report.
-
-## Scope discipline
-
-Before implementation, state:
-
-- In scope and explicitly out of scope.
-- Files and interfaces that may change.
-- Dependencies and blockers.
-- Acceptance checks and required evidence.
-
-Do not add speculative UI controls or new integrations without a backed capability and a user decision they improve. Prefer a small reliable vertical slice over broad, partially connected surfaces.
-
-## Builder handoff
-
-Every builder handoff must include:
-
-- Summary of changes and files touched.
-- Tests/checks run with exact results.
-- Evidence or receipt identifiers.
-- Known limitations and unverified assumptions.
-- Follow-up work or requested reviewer action.
-
-Use `.context/BUILDER-VERIFIER-RUBRIC.md` for the executable checklist.
-
-## Verifier responsibilities
-
-The verifier is independent from the builder’s conclusion. It must check scope, diff, tests, provenance, security/trust implications, platform behavior, and regression risk. It may return `pass`, `pass-with-risk`, `repair-required`, or `blocked`; only `pass` satisfies a trusted completion gate.
-
-## Role separation
-
-Role-specific instructions belong in task cards, role files, or task-local manifests:
-
-- **Planner:** decompose goals, dependencies, risks, and acceptance criteria.
-- **Builder:** implement only the leased scope and produce evidence.
-- **Tester:** reproduce failures, classify them, and add regression coverage.
-- **Verifier/reviewer:** independently inspect changes and evidence.
-- **Releaser:** confirm gates, rollback, packaging, and known limitations.
-
-Do not put changing assignments, agent names, current status, or one-off decisions in this file. Store those in Second Brain cards, handoffs, and claims.
-
-## Compatibility files
-
-`CLAUDE.md` is a client-specific compatibility layer. It may add Claude-specific commands, but it must not contradict this contract. Other clients should use their own thin compatibility file and read this document first.
+`brain doctor` verifies all of the above end to end.

@@ -12,10 +12,12 @@ Two loop bugs from the previous implementation are fixed here:
 
 import json
 import os
+import subprocess
 import time
+from pathlib import Path
 
 from . import paths
-from . import board, coordination, dispatch, workspaces as ws_mod
+from . import board, breaker, coordination, dispatch, events, store, workspaces as ws_mod
 from .paths import atomic_write, heartbeat_path, lock, now, read_json
 
 MAX_ATTEMPTS = 3
@@ -102,9 +104,132 @@ def clear_attempts(task_id: str, workspace: str = "") -> None:
         save_attempts(workspace, attempts)
 
 
+def _kill_pid(pid) -> None:
+    try:
+        pid = int(pid)
+    except (TypeError, ValueError):
+        return
+    if pid <= 0:
+        return
+    try:
+        if os.name == "nt":
+            subprocess.run(["taskkill", "/T", "/F", "/PID", str(pid)],
+                           capture_output=True, timeout=15)
+        else:
+            os.kill(pid, 15)
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+
+def tick_live_runs(workspace: str = "", cfg=None, now_ms: int | None = None,
+                   progress_window_ms: int = 60_000) -> list:
+    """Evaluate active background runs against the workspace circuit breaker."""
+    cfg = cfg if cfg is not None else store.config()
+    slugs = [workspace] if workspace else ws_mod.all_slugs()
+    ts_ms = int(now_ms if now_ms is not None else time.time() * 1000)
+    all_decisions = []
+    for slug in slugs:
+        cb = breaker.load_breaker(slug, cfg)
+        if not cb.cfg.enabled:
+            continue
+        live_by_agent = {}
+        for rec in dispatch.all_run_records(slug):
+            if rec.get("mode") != "background" or rec.get("returncode") is not None:
+                continue
+            if not pid_alive(rec.get("pid")):
+                continue
+            agent_id = str(rec.get("agent") or "").strip()
+            if not agent_id:
+                continue
+            log_path = Path(rec.get("log") or "")
+            last_work_ms = None
+            progressing = False
+            if rec.get("log") and log_path.is_file():
+                try:
+                    last_work_ms = int(log_path.stat().st_mtime * 1000)
+                    progressing = (ts_ms - last_work_ms) <= progress_window_ms
+                except OSError:
+                    pass
+            prev = live_by_agent.get(agent_id)
+            if prev is None:
+                live_by_agent[agent_id] = {"recs": [rec], "progressing": progressing,
+                                           "last_work_ms": last_work_ms}
+            else:
+                prev["recs"].append(rec)
+                prev["progressing"] = prev["progressing"] or progressing
+                if last_work_ms and (not prev["last_work_ms"] or last_work_ms > prev["last_work_ms"]):
+                    prev["last_work_ms"] = last_work_ms
+        if not live_by_agent:
+            continue
+        inputs = [
+            breaker.BreakerInput(
+                agent_id=agent_id,
+                progressing=info["progressing"],
+                last_work_ms=info["last_work_ms"],
+            )
+            for agent_id, info in sorted(live_by_agent.items())
+        ]
+        decisions = cb.tick(inputs, now_ms=ts_ms)
+        breaker.save_breaker(slug, cb)
+        for dec in decisions:
+            dec["workspace"] = slug
+            all_decisions.append(dec)
+            action = dec.get("action")
+            agent_id = dec["state"]["agent_id"]
+            if action not in ("steer", "constrain", "stop"):
+                continue
+            recs = live_by_agent[agent_id]["recs"]
+            task_id = str(recs[0].get("task_id") or "")
+            reason = dec.get("reason") or dec["state"].get("cause") or action
+            event_type = {"steer": "BREAKER_STEER", "constrain": "BREAKER_CONSTRAIN",
+                          "stop": "BREAKER_STOP"}[action]
+            try:
+                events.emit(event_type, stage="OBSERVE", actor="daemon",
+                            workspace=slug, task_id=task_id,
+                            payload={"agent": agent_id, "level": dec["state"]["level"],
+                                     "cause": dec["state"].get("cause", ""), "reason": reason})
+            except Exception:
+                pass
+            try:
+                with lock(command=f"breaker-{action} {agent_id}", workspace=slug, timeout=1):
+                    coordination.post(
+                        f"circuit breaker [{dec['state']['level']}] for {agent_id}"
+                        + (f" on {task_id}" if task_id else "") + f": {reason}",
+                        workspace=slug, agent="daemon", topic="breaker",
+                    )
+                    if action == "stop":
+                        for rec in recs:
+                            _kill_pid(rec.get("pid"))
+                            rec_task = str(rec.get("task_id") or "")
+                            sid = str(rec.get("session_id") or "")
+                            if sid:
+                                try:
+                                    coordination.end(sid, summary=f"stopped by circuit breaker: {reason}",
+                                                     workspace=slug, reason="blocked")
+                                except Exception:
+                                    pass
+                            if rec_task:
+                                try:
+                                    board.move(rec_task, "blocked", workspace=slug,
+                                               agent="daemon", notes=f"circuit breaker stop: {reason}")
+                                except Exception:
+                                    pass
+                                rec["returncode"] = -1
+                                rec["breaker_stopped"] = True
+                                rec["finished"] = now()
+                                dispatch.write_run_record(slug, rec_task, rec)
+            except Exception:
+                pass
+    return all_decisions
+
+
 def auto_cycle(workspace: str = "", project: str = "", tab: bool = False,
                max_attempts: int = MAX_ATTEMPTS, cfg=None) -> dict:
     """Dispatch the highest-priority actionable card, exactly once."""
+    try:
+        tick_live_runs(workspace=workspace, cfg=cfg)
+    except Exception:
+        pass
     step = board.actionable(workspace=workspace, project=project)
     if not step:
         return {"ok": True, "action": "idle", "detail": "board is clear"}

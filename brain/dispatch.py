@@ -38,6 +38,19 @@ TERMINALS = (
     ("wt.exe", lambda title, script: ["wt.exe", "-w", "0", "new-tab", "bash", "-lc", script]),
 )
 
+_ACTIVE_BROKER = None
+
+
+def set_active_broker(broker_instance) -> None:
+    """Register a running IntegrationBroker for child dispatches."""
+    global _ACTIVE_BROKER
+    _ACTIVE_BROKER = broker_instance
+
+
+def get_active_broker():
+    """Return the active IntegrationBroker if registered and listening."""
+    return _ACTIVE_BROKER
+
 
 def cli_argv(agent: str, prompt_file=None, prompt: str = None, model: str = ""):
     """argv for one headless run of `agent`, or None when the CLI is missing.
@@ -485,6 +498,23 @@ def dispatch(task_id: str, agent: str = "", workspace: str = "", tab: bool = Fal
     # inherits the caller's BRAIN_AGENT and its own `brain start` is refused
     # ("identity is a seat, not a flag to pick").
     env["BRAIN_AGENT"] = canonical
+    broker_worker_id = ""
+    active_broker = get_active_broker()
+    if active_broker is not None:
+        from . import broker as broker_mod
+        enabled_ids = [e["id"] for e in broker_mod.list_integrations(enabled_only=True)]
+        if enabled_ids:
+            broker_worker_id = f"{slug}:{task_id}:{session_id}"
+            broker_tok = active_broker.grant(broker_worker_id, enabled_ids)
+            env["BRAIN_BROKER_URL"] = active_broker.url
+            env["BRAIN_BROKER_TOKEN"] = broker_tok
+            broker_file = directory / f"{task_id}.broker.json"
+            atomic_write(broker_file, json.dumps({
+                "url": active_broker.url,
+                "token": broker_tok,
+                "integrations": enabled_ids,
+            }, indent=2) + "\n")
+            paths.seal_private(broker_file)
     started = now()
     if tab:
         launch = open_tab(f"{canonical}: {task_id}", argv, prompt_file, directory)
@@ -541,8 +571,13 @@ def dispatch(task_id: str, agent: str = "", workspace: str = "", tab: bool = Fal
                 else:
                     proc.poll()
     except (OSError, subprocess.SubprocessError) as exc:
+        if broker_worker_id and active_broker is not None:
+            active_broker.revoke(broker_worker_id)
         return {"ok": False, "agent": canonical, "task_id": task_id, "workspace": slug,
                 "session_id": session_id, "detail": f"failed to start {canonical}: {exc}"}
+
+    if wait and broker_worker_id and active_broker is not None:
+        active_broker.revoke(broker_worker_id)
 
     with _post_launch_lock():
         write_run_record(slug, task_id, {

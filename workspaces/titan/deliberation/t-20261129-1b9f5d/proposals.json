@@ -1,0 +1,26 @@
+[
+  {
+    "proposal_id": "prop_01",
+    "task_id": "t-20261129-1b9f5d",
+    "round": 1,
+    "agent": "agy",
+    "timestamp": "2026-11-29T08:11:09Z",
+    "plan": [
+      "agy (reviewer): ### Reviewer Opening Attack: Task 5A (Backend/Packaging)\n\n#### 1. Unsupported Claim\n**Claim:** *\"The dashboard backend currently provides a reliable operational status interface, and adding auth/read-",
+      "codex (planner): ## Position\n\nI support Task 5A. The reviewer\u2019s central claims match the checkout and the accepted ADR-041/spec. I found one additional read-only violation: `_state()` opens the event store through the",
+      "agy (reviewer): ### 1. The Specific Unsupported Claims\n\n#### Attack Claim A: `_build_bars()` claims to eliminate synthetic bars (ADR-041 Decision \u00a73), but quietly fabricates epoch timestamps when date parsing fails.\n",
+      "codex (planner): ## Position\n\n**AGY is right about the timestamp fabrication and the ASGI exposure. The kill-switch finding is also present in the code, but whether it violates ADR-041 depends on a source-of-truth rul"
+    ],
+    "files_expected": [
+      ".gitignore",
+      "scripts/start_dashboard.py",
+      "dashboard/__init__.py",
+      "dashboard/server.py",
+      "src/titan/operations/_metrics_integration.py",
+      "tests/strategies/test_dashboard.py"
+    ],
+    "risks": [],
+    "questions": [],
+    "status": "PROPOSED"
+  }
+]
