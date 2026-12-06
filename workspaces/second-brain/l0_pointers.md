@@ -1,10 +1,10 @@
-# Second Brain — workspace second-brain (2026-12-01T21:32:02Z)
+# Second Brain — workspace second-brain (2026-12-06T11:09:33Z)
 # Start here: `brain brief` | `brain start --agent <you> --files ...` | `brain recall "..."`
 
 ## Dispatched right now
-- opencode on t-20261120-acb317 (pid 21352, 11d ago)
-- agy on t-20261116-3723eb (pid 28528, 15d ago)
-- opencode on t-20261116-b310b2 (pid 9564, 15d ago)
+- opencode on t-20261120-acb317 (pid 21352, 16d ago)
+- agy on t-20261116-3723eb (pid 28528, 19d ago)
+- opencode on t-20261116-b310b2 (pid 9564, 20d ago)
 
 ## Board (backlog: 3 | blocked: 3 | ready: 2 | running: 1 | review: 8 | done: 77)
 - [REVIEW] t-20261105-48c184: P1 fix: floor accessibility, stale filter, task navigation, motion…
