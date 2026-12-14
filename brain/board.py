@@ -11,7 +11,9 @@ The board is where the protocol is *enforced* rather than described:
   `move` — see `may_speak_for`, which is the same question a lease asks.
 """
 
+import contextvars
 import os
+from contextlib import contextmanager
 
 from . import paths
 from . import const, events, index, store, workspaces as ws_mod
@@ -36,6 +38,21 @@ READY = "ready"
 SEAT_ENV = "BRAIN_AGENT"
 OPERATOR = "operator"
 OWNERSHIP_EVENT = "OWNERSHIP_CONFLICT_REFUSED"
+
+# One HTTP server serves many session tokens, so the seat belongs to the request
+# context, not to the process environment. A ContextVar is per-thread/task and is
+# reset even when the handler raises.
+_SEAT_OVERRIDE = contextvars.ContextVar("brain_seat_override", default="")
+
+
+@contextmanager
+def seat_override(agent: str):
+    """Answer `seat()` as `agent` for this context only; never touch os.environ."""
+    token = _SEAT_OVERRIDE.set(resolve_agent(agent))
+    try:
+        yield
+    finally:
+        _SEAT_OVERRIDE.reset(token)
 
 
 def _as_phases(phases) -> list:
@@ -268,7 +285,10 @@ def review_evidence(task_id: str, workspace: str = "") -> tuple:
 # ---- ownership: one rule, asked the same way for cards and for leases ------
 
 def seat() -> str:
-    """Who is asking, as this process declared it ($BRAIN_AGENT). Empty when unseated."""
+    """Who is asking: the request's bound seat first, else $BRAIN_AGENT."""
+    override = _SEAT_OVERRIDE.get()
+    if override:
+        return override
     return resolve_agent(os.environ.get(SEAT_ENV, ""))
 
 

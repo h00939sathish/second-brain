@@ -361,6 +361,80 @@ def zone_for_path(path: str) -> str:
     return ZONE_STATE
 
 
+# ---- session grants & MCP exposure (spec-20261214-5bc688) -----------------
+# A dispatched agent carries `sbg_<grant_id>.<secret>` instead of the shared
+# .trust/http-token. The secret itself is never stored: `token_hash` is SHA-256.
+SESSION_TOKEN_ENV = "BRAIN_SESSION_TOKEN"
+SESSION_GRANT_MAX_TTL_SECONDS = 28800  # 8 hours; a dispatch outliving this is a leak
+
+# Tool names are the MCP surface, so these tables stay plain strings (no imports).
+SESSION_CORE_TOOLS = (
+    "brain_bootstrap", "brain_whoami", "brain_doctor", "brain_workspaces",
+    "brain_start", "brain_update", "brain_reserve", "brain_check_files",
+    "brain_end", "brain_sessions", "brain_post", "brain_read", "brain_wait",
+    "brain_recall", "brain_related", "brain_tasks", "brain_next", "brain_specs",
+    "brain_route", "brain_models", "brain_squad", "brain_role", "brain_status",
+    "brain_brief", "brain_capabilities",
+)
+ROLE_TOOL_ALLOWLIST = {
+    "orchestrator": frozenset(SESSION_CORE_TOOLS + (
+        "brain_task_create", "brain_move", "brain_spec_create", "brain_dispatch",
+        "brain_auto_cycle", "brain_runs", "brain_sweep", "brain_mission_control_state",
+    )),
+    "planner": frozenset(SESSION_CORE_TOOLS + (
+        "brain_task_create", "brain_move", "brain_spec_create", "brain_dispatch",
+        "brain_auto_cycle",
+    )),
+    "builder": frozenset(SESSION_CORE_TOOLS + (
+        "brain_claim", "brain_elevate", "brain_promote", "brain_task_create",
+        "brain_move", "brain_spec_create", "brain_verify",
+    )),
+    "reviewer": frozenset(SESSION_CORE_TOOLS + (
+        "brain_review", "brain_dispute", "brain_supersede", "brain_verify",
+        "brain_move",
+    )),
+    "tester": frozenset(SESSION_CORE_TOOLS + (
+        "brain_claim", "brain_review", "brain_verify", "brain_move",
+    )),
+}
+# mcpfs calls a tool with a 5s ceiling; brain_wait is a long poll by design.
+MCPFS_BLOCKED_TOOLS = frozenset({"brain_wait"})
+
+# Who may move a card *into* each column. Only a reviewer may close a card.
+TASK_MOVE_ROLE_RULES = {
+    "backlog": frozenset({"planner", "orchestrator"}),
+    "blocked": frozenset({"planner", "builder", "reviewer", "tester", "orchestrator"}),
+    "planning": frozenset({"planner", "orchestrator"}),
+    "coordinating": frozenset({"orchestrator", "planner"}),
+    "ready": frozenset({"planner", "orchestrator", "builder"}),
+    "running": frozenset({"builder", "planner", "orchestrator"}),
+    "review": frozenset({"builder", "tester", "planner", "orchestrator"}),
+    "done": frozenset({"reviewer"}),
+}
+
+# Read-only MCP resources as `(uri, mimeType, ttlMs, description)`. Fixed URIs so
+# mcpfs can discover them at mount time; `ttlMs` is the shim's cache hint (0 = always
+# re-read), not a promise the data is frozen.
+MCP_FIXED_RESOURCES = (
+    ("brain://session/BRIEF.md", "text/markdown", 5000,
+     "Role duties, L0 brief, and read-only rules"),
+    ("brain://session/whoami.json", "application/json", 0,
+     "Bound seat, role, workspace, and active session"),
+    ("brain://session/work/task.md", "text/markdown", 0,
+     "Active task card for this session"),
+    ("brain://session/work/spec.md", "text/markdown", 5000,
+     "Upstream spec linked to the active task"),
+    ("brain://session/work/leases.txt", "text/plain", 0,
+     "Currently leased files for this session"),
+    ("brain://session/work/scratchpad.md", "text/markdown", 0,
+     "Recent context notes for this workspace/task"),
+    ("brain://workspace/board.md", "text/markdown", 0,
+     "Workspace kanban snapshot"),
+    ("brain://workspace/claims.jsonl", "application/x-ndjson", 0,
+     "Active workspace + global claims"),
+)
+
+
 DEFAULT_CONFIG = {
     "vault_version": 5,
     "sweep": {"expire_unreviewed_after_days": 120, "stale_after_days": 90},
