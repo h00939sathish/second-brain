@@ -343,8 +343,21 @@ def end(session_id: str, summary: str = "", target_agent: str = "", next_steps: 
                                notes=f"session {session_id} finished")
         except (BrainError, NotFound):
             pass
+    resolved_agent = current_agent or str(session["fm"].get("agent") or "")
+    from . import grants
+    if task_id:
+        grants.revoke_session_grants_for(
+            seat=resolved_agent, workspace=slug, task_id=task_id,
+            reason="session_ended")
+    elif resolved_agent:
+        other_active = [s for s in list_sessions(agent=resolved_agent, workspace=slug,
+                                                 active_only=True)
+                        if s["id"] != session_id]
+        if not other_active:
+            grants.revoke_session_grants_for(
+                seat=resolved_agent, workspace=slug, reason="session_ended")
     return {"id": session_id, "workspace": slug, "status": status,
-            "agent": current_agent or str(session["fm"].get("agent") or ""),
+            "agent": resolved_agent,
             "task_id": task_id}
 
 

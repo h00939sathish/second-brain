@@ -13,6 +13,7 @@ import json
 import os
 import shutil
 import subprocess
+import sys
 import tempfile
 import threading
 import unittest
@@ -23,8 +24,8 @@ from pathlib import Path
 from unittest import mock
 
 import tests.harness as h  # noqa: F401  (must import first: redirects the vault)
-from brain import (attest, board, const, coordination, grants, http, service, store,
-                   workspaces as ws_mod)
+from brain import (attest, board, const, coordination, daemon, dispatch, grants, http,
+                   maintenance, service, store, workspaces as ws_mod)
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -891,6 +892,144 @@ class TestMcpHttpShimMultiTokenIsolation(unittest.TestCase):
                                            "method": "tools/list"})["result"]["tools"]
         self.assertEqual({name for name, *_ in self.shim.TOOL_DEFS},
                          {tool["name"] for tool in operator_tools})
+
+
+class TestAsyncDispatchAndReaping(unittest.TestCase):
+    def setUp(self):
+        h.reset_vault()
+        self.slug = h.fresh_workspace("async-grants")
+        self.card = board.create_task(title="Run dispatched worker", workspace=self.slug,
+                                      agent="opencode")
+
+    def _child_argv(self, code):
+        return [sys.executable, "-c", code]
+
+    def _assert_retired(self, grant_id):
+        self.assertFalse(grants.find_session_grant(grant_id)[0])
+        self.assertTrue((grants.grants_dir() / "used" / f"{grant_id}.json").is_file())
+
+    def test_wait_dispatch_injects_token_and_revokes_synchronously(self):
+        marker = h.VAULT / "wait-session-token.txt"
+        code = ("import os,pathlib; pathlib.Path(%r).write_text("
+                "os.environ.get(%r, ''), encoding='utf-8')") % (
+                    str(marker), const.SESSION_TOKEN_ENV)
+        with mock.patch.object(dispatch, "cli_argv", return_value=self._child_argv(code)):
+            result = dispatch.dispatch(self.card["id"], workspace=self.slug,
+                                       wait=True, timeout=10)
+
+        self.assertTrue(result["ok"], result)
+        token = marker.read_text(encoding="utf-8")
+        self.assertTrue(token.startswith(grants.SESSION_TOKEN_PREFIX))
+        grant_id, secret = grants.parse_session_token(token)
+        self.assertTrue(secret)
+        self.assertEqual(grant_id, result["session_grant_id"])
+        self._assert_retired(grant_id)
+        run_rec = dispatch.read_run_record(self.slug, self.card["id"])
+        self.assertTrue(run_rec["grant_revoked"])
+
+    def test_async_dispatch_reaps_grant_after_pid_exits(self):
+        marker = h.VAULT / "async-session-token.txt"
+        code = ("import os,pathlib,time; print('started', flush=True); "
+                "pathlib.Path(%r).write_text(os.environ.get(%r, ''), encoding='utf-8'); "
+                "time.sleep(30)") % (str(marker), const.SESSION_TOKEN_ENV)
+        with mock.patch.object(dispatch, "cli_argv", return_value=self._child_argv(code)):
+            result = dispatch.dispatch(self.card["id"], workspace=self.slug,
+                                       wait=False, first_output_seconds=2)
+
+        try:
+            self.assertTrue(result["ok"], result)
+            token = marker.read_text(encoding="utf-8")
+            grant_id, secret = grants.parse_session_token(token)
+            self.assertTrue(secret)
+            self.assertEqual(grant_id, result["session_grant_id"])
+            run_rec = dispatch.read_run_record(self.slug, self.card["id"])
+            self.assertEqual(grant_id, run_rec["session_grant_id"])
+            self.assertFalse(run_rec["grant_revoked"])
+            with mock.patch.object(daemon, "pid_alive", return_value=True):
+                self.assertEqual([], daemon.reap_dead_run_grants(self.slug))
+            with mock.patch.object(daemon, "pid_alive", return_value=False):
+                self.assertEqual([grant_id], daemon.reap_dead_run_grants(self.slug))
+            self._assert_retired(grant_id)
+            run_rec = dispatch.read_run_record(self.slug, self.card["id"])
+            self.assertTrue(run_rec["grant_revoked"])
+        finally:
+            daemon._kill_pid(result.get("pid"))
+
+    def test_dispatch_stall_and_launch_failure_revoke_grant(self):
+        minted = []
+        mint = grants.mint_session_grant
+
+        def capture_mint(*args, **kwargs):
+            ok, payload = mint(*args, **kwargs)
+            if ok:
+                minted.append(payload["grant"]["grant_id"])
+            return ok, payload
+
+        silent = self._child_argv("import time; time.sleep(30)")
+        with mock.patch.object(grants, "mint_session_grant", side_effect=capture_mint), \
+             mock.patch.object(dispatch, "cli_argv", return_value=silent):
+            stalled = dispatch.dispatch(self.card["id"], workspace=self.slug,
+                                         first_output_seconds=0.1)
+        self.assertFalse(stalled["ok"])
+        self.assertTrue(stalled.get("detail", "").find("produced no output") >= 0)
+        self.assertEqual(1, len(minted))
+        self._assert_retired(minted[-1])
+        self.assertTrue(dispatch.read_run_record(self.slug, self.card["id"])["grant_revoked"])
+
+        card = board.create_task(title="Fail to launch", workspace=self.slug,
+                                 agent="opencode")
+        before = len(minted)
+        child_argv = self._child_argv("pass")
+        original_popen = dispatch.subprocess.Popen
+
+        def fail_agent_spawn(argv, *args, **kwargs):
+            if list(argv) == child_argv:
+                raise OSError("spawn failed")
+            return original_popen(argv, *args, **kwargs)
+
+        with mock.patch.object(grants, "mint_session_grant", side_effect=capture_mint), \
+             mock.patch.object(dispatch, "cli_argv", return_value=child_argv), \
+             mock.patch.object(dispatch.subprocess, "Popen", side_effect=fail_agent_spawn):
+            failed = dispatch.dispatch(card["id"], workspace=self.slug)
+        self.assertFalse(failed["ok"])
+        self.assertIn("spawn failed", failed["detail"])
+        self.assertEqual(before + 1, len(minted), failed)
+        self._assert_retired(minted[-1])
+
+    def test_coordination_end_revokes_matching_session_grant(self):
+        code = "import time; print('started', flush=True); time.sleep(30)"
+        with mock.patch.object(dispatch, "cli_argv", return_value=self._child_argv(code)):
+            result = dispatch.dispatch(self.card["id"], workspace=self.slug,
+                                       wait=False, first_output_seconds=2)
+        try:
+            self.assertTrue(result["ok"], result)
+            grant_id = result["session_grant_id"]
+            with mock.patch.dict(os.environ, {"BRAIN_AGENT": "opencode"}):
+                taskless = coordination.start(agent="opencode", workspace=self.slug,
+                                               project=self.slug, task="Ad hoc work")
+                coordination.end(taskless["id"], workspace=self.slug)
+                self.assertTrue(grants.find_session_grant(grant_id)[0])
+                ended = coordination.end(result["session_id"], workspace=self.slug)
+
+            self.assertEqual(self.card["id"], ended["task_id"])
+            self._assert_retired(grant_id)
+        finally:
+            daemon._kill_pid(result.get("pid"))
+
+    def test_maintenance_sweep_retires_expired_session_grants(self):
+        ok, payload = grants.mint_session_grant(
+            "opencode", "tester", self.slug, self.card["id"])
+        self.assertTrue(ok, payload)
+        grant_id = payload["grant"]["grant_id"]
+        record, path = grants.find_session_grant(grant_id)
+        unsigned = dict(record)
+        unsigned.pop(attest.ATTEST_FIELD, None)
+        unsigned["expires"] = grants._plus(grants._stamp(), -60)
+        path.write_text(json.dumps(attest.sign(unsigned), indent=2), encoding="utf-8")
+
+        maintenance.sweep(workspace=self.slug, quiet=True)
+
+        self._assert_retired(grant_id)
 
 
 if __name__ == "__main__":

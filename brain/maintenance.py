@@ -8,7 +8,7 @@ actually changed, and only when asked.
 """
 
 from . import paths
-from . import coordination, index, knowledge, l0, store, vcs, workspaces as ws_mod
+from . import coordination, grants, index, knowledge, l0, store, vcs, workspaces as ws_mod
 from .paths import now, parse_ts
 
 
@@ -19,6 +19,7 @@ def sweep(workspace: str = "", commit: bool = False, quiet: bool = False, cfg=No
     touched_paths = []
 
     changed += coordination.expire_stale(workspace=workspace, cfg=cfg)
+    grants.sweep_expired_session_grants(workspace=workspace)
     for note_id, why in coordination.archive_old_notes(cfg=cfg):
         changed.append((note_id, why))
     changed += knowledge.invalidate_stale_claims(workspace=workspace)

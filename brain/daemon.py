@@ -17,7 +17,7 @@ import time
 from pathlib import Path
 
 from . import paths
-from . import board, breaker, coordination, dispatch, events, store, workspaces as ws_mod
+from . import board, breaker, coordination, dispatch, events, grants, store, workspaces as ws_mod
 from .paths import atomic_write, heartbeat_path, lock, now, read_json
 
 MAX_ATTEMPTS = 3
@@ -44,6 +44,38 @@ def pid_alive(pid) -> bool:
         return True
     except OSError:
         return False
+
+
+def reap_dead_run_grants(workspace: str = "") -> list[str]:
+    """Revoke grants whose dispatched run has finished or lost its process."""
+    revoked = []
+    for rec in dispatch.all_run_records(workspace):
+        grant_id = str(rec.get("session_grant_id") or "")
+        if not grant_id or rec.get("grant_revoked"):
+            continue
+        finished = rec.get("returncode") is not None
+        dead_pid = bool(rec.get("pid")) and not pid_alive(rec.get("pid"))
+        if not (finished or dead_pid):
+            continue
+
+        ok, _ = grants.revoke_session_grant(
+            grant_id, reason="process_exited" if dead_pid else "dispatch_finished")
+        if not ok:
+            continue
+        revoked.append(grant_id)
+        rec["grant_revoked"] = True
+        if not rec.get("finished"):
+            rec["finished"] = paths.now()
+        slug = str(rec.get("workspace") or workspace or "")
+        task_id = str(rec.get("task_id") or "")
+        if slug and task_id:
+            try:
+                dispatch.write_run_record(slug, task_id, rec)
+            except OSError:
+                pass
+
+    revoked.extend(grants.sweep_expired_session_grants(workspace=workspace))
+    return revoked
 
 
 def in_flight(task_id: str, workspace: str = "") -> dict:
@@ -217,6 +249,10 @@ def tick_live_runs(workspace: str = "", cfg=None, now_ms: int | None = None,
                                 rec["returncode"] = -1
                                 rec["breaker_stopped"] = True
                                 rec["finished"] = now()
+                                if rec.get("session_grant_id"):
+                                    grants.revoke_session_grant(
+                                        str(rec["session_grant_id"]), reason="breaker_stop")
+                                    rec["grant_revoked"] = True
                                 dispatch.write_run_record(slug, rec_task, rec)
             except Exception:
                 pass
@@ -228,6 +264,10 @@ def auto_cycle(workspace: str = "", project: str = "", tab: bool = False,
     """Dispatch the highest-priority actionable card, exactly once."""
     try:
         tick_live_runs(workspace=workspace, cfg=cfg)
+    except Exception:
+        pass
+    try:
+        reap_dead_run_grants(workspace=workspace)
     except Exception:
         pass
     step = board.actionable(workspace=workspace, project=project)

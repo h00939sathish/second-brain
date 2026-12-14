@@ -21,7 +21,7 @@ import time
 from contextlib import ExitStack, contextmanager, nullcontext
 
 from . import paths
-from . import board, const, coordination, store, workspaces as ws_mod
+from . import attest, board, const, coordination, grants, store, workspaces as ws_mod
 from .errors import AgentUnavailable, NotFound
 from .paths import atomic_write, lock, logs_dir, now, read_json
 from . import agents
@@ -351,6 +351,14 @@ Begin now.
                         lambda m: f"`{engine} -w {slug} {m.group(1)}`", prompt)
     return prompt
 
+def _dispatch_role(canonical: str, elected: str = "", workspace: str = "") -> str:
+    """Choose the role to bind to a dispatched session grant."""
+    if elected in const.ROLES:
+        return elected
+    role = board.role_of(canonical, workspace=workspace)
+    return role if role in const.ROLES else "builder"
+
+
 def dispatch(task_id: str, agent: str = "", workspace: str = "", tab: bool = False,
              timeout: int = 0, wait: bool = False, extra_prompt: str = "", model: str = "",
              first_output_seconds: float = None, self_lock: bool = False):
@@ -443,7 +451,6 @@ def dispatch(task_id: str, agent: str = "", workspace: str = "", tab: bool = Fal
     # A mandate buys exactly one launch: spend it first, so an unburnable mandate
     # aborts the dispatch instead of leaving a used authority on disk.
     if reason.startswith("council-mandate:"):
-        from . import grants
         with _vault_lock():
             spent, spend_why = grants.consume_mandate(caller, caller, canonical, task_id,
                                                       elected, slug)
@@ -498,6 +505,20 @@ def dispatch(task_id: str, agent: str = "", workspace: str = "", tab: bool = Fal
     # inherits the caller's BRAIN_AGENT and its own `brain start` is refused
     # ("identity is a seat, not a flag to pick").
     env["BRAIN_AGENT"] = canonical
+    dispatch_role = _dispatch_role(canonical, elected=elected, workspace=slug)
+    session_grant_id = ""
+    ok_grant, grant_res = grants.mint_session_grant(
+        seat=canonical, role=dispatch_role, workspace=slug, task_id=task_id)
+    if ok_grant and isinstance(grant_res, dict):
+        session_grant_id = str((grant_res.get("grant") or {}).get("grant_id") or "")
+        env[const.SESSION_TOKEN_ENV] = grant_res["token"]
+    elif attest.installed():
+        return {
+            "ok": False, "agent": canonical, "task_id": task_id, "workspace": slug,
+            "session_id": session_id,
+            "detail": f"session grant mint refused: {grant_res}",
+        }
+
     broker_worker_id = ""
     active_broker = get_active_broker()
     if active_broker is not None:
@@ -517,16 +538,27 @@ def dispatch(task_id: str, agent: str = "", workspace: str = "", tab: bool = Fal
             paths.seal_private(broker_file)
     started = now()
     if tab:
-        launch = open_tab(f"{canonical}: {task_id}", argv, prompt_file, directory)
+        tab_argv = argv
+        if session_grant_id:
+            inject_token = (
+                "import os,sys; os.environ[sys.argv[1]]=sys.argv[2]; "
+                "os.execvpe(sys.argv[3],sys.argv[3:],os.environ)"
+            )
+            tab_argv = [sys.executable, "-c", inject_token, const.SESSION_TOKEN_ENV,
+                        env[const.SESSION_TOKEN_ENV], *argv]
+        launch = open_tab(f"{canonical}: {task_id}", tab_argv, prompt_file, directory)
         with _post_launch_lock():
             write_run_record(slug, task_id, {
                 "task_id": task_id, "workspace": slug, "agent": canonical,
                 "session_id": session_id, "mode": "tab", "started": started,
+                "role": dispatch_role, "session_grant_id": session_grant_id,
+                "grant_revoked": False,
                 "model": task_model,
                 "log": str(log_file), "prompt": str(prompt_file), "detail": launch,
             })
         return {"ok": True, "agent": canonical, "task_id": task_id, "workspace": slug,
-                "session_id": session_id, "mode": "tab", "detail": launch}
+                "session_id": session_id, "session_grant_id": session_grant_id,
+                "mode": "tab", "detail": launch}
 
     try:
         with open(prompt_file, "rb") as stdin, open(log_file, "ab") as stdout:
@@ -571,6 +603,8 @@ def dispatch(task_id: str, agent: str = "", workspace: str = "", tab: bool = Fal
                 else:
                     proc.poll()
     except (OSError, subprocess.SubprocessError) as exc:
+        if session_grant_id:
+            grants.revoke_session_grant(session_grant_id, reason="launch_failed")
         if broker_worker_id and active_broker is not None:
             active_broker.revoke(broker_worker_id)
         return {"ok": False, "agent": canonical, "task_id": task_id, "workspace": slug,
@@ -579,10 +613,20 @@ def dispatch(task_id: str, agent: str = "", workspace: str = "", tab: bool = Fal
     if wait and broker_worker_id and active_broker is not None:
         active_broker.revoke(broker_worker_id)
 
+    grant_revoked = False
+    if session_grant_id and (wait or result.get("stalled")
+                             or result["returncode"] is not None):
+        ok_rev, _ = grants.revoke_session_grant(
+            session_grant_id,
+            reason="dispatch_stalled" if result.get("stalled") else "dispatch_finished")
+        grant_revoked = bool(ok_rev)
+
     with _post_launch_lock():
         write_run_record(slug, task_id, {
             "task_id": task_id, "workspace": slug, "agent": canonical,
             "session_id": session_id, "mode": "background", "started": started,
+            "role": dispatch_role, "session_grant_id": session_grant_id,
+            "grant_revoked": grant_revoked,
             "pid": result["pid"], "returncode": result["returncode"],
             "model": task_model,
             "log": str(log_file), "prompt": str(prompt_file),
@@ -619,7 +663,7 @@ def dispatch(task_id: str, agent: str = "", workspace: str = "", tab: bool = Fal
                 os.environ["BRAIN_AGENT"] = prev_seat
     return {"ok": True, "agent": canonical, "task_id": task_id, "workspace": slug,
             "session_id": session_id, "mode": "background", "pid": result["pid"],
-            "log": str(log_file)}
+            "session_grant_id": session_grant_id, "log": str(log_file)}
 
 
 def get_transcript(session_or_task_id: str, workspace: str = "", tail: int = 0, grep: str = "") -> dict:
