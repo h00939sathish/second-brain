@@ -349,17 +349,30 @@ def _grounded_context_block(task: dict, workspace: str, spec_text: str = "") -> 
 
 
 def build_prompt(task: dict, workspace: str = "", agent: str = "",
-                 session_id: str = "") -> str:
+                 session_id: str = "", model: str = "", effort: str = "") -> str:
     """The brief an agent receives when the board hands it a card.
 
     session_id: dispatch opens (or reuses) the child's auto-session before the
     prompt is built, so the prompt hands that session over instead of ordering
     a `brain start` the child's own leases would refuse (t-20261116-f48643).
+
+    model/effort are the dispatch profile's answer, already resolved against the
+    live catalogue. When they are empty the brief derives effort from the card's
+    shape only (pure, offline — a prompt build never probes a CLI) and names the
+    harness default instead of inventing a model id. The role's ECC rules stay at
+    the fixed resource: pasting `ecc/roles/*.md` here would bloat every prompt.
     """
+    from . import models
     fm = task["fm"]
     slug = workspace or task.get("workspace") or ws_mod.default_workspace()
     canonical = board.resolve_agent(agent or fm.get("agent")) or "opencode"
     role = board.role_of(canonical)
+    resolved_effort = effort or models.classify_task_effort(task_fm=fm, role=role)
+    routing = (
+        f"Routing: model {model or 'harness default'} | effort {resolved_effort}\n"
+        f"- ECC: Read `brain://session/ecc.md` (or run `brain ecc status`) for your "
+        f"`{role}` rules & allowed skills.\n"
+    )
 
     spec_text = ""
     spec_id = str(fm.get("spec_id") or "")
@@ -424,7 +437,7 @@ Task:    {task['id']} — {fm.get('title')}
 Status:  [{fm.get('status')}]        Role: {role} ({canonical})
 Project: {fm.get('project') or slug}  Workspace: {slug}
 Files:   {files_arg or '(none declared)'}
-{spec_text}{grounded_text}
+{routing}{spec_text}{grounded_text}
 ## Protocol
 
 {opened}; it holds this card's file leases, so other
@@ -594,7 +607,9 @@ def dispatch(task_id: str, agent: str = "", workspace: str = "", tab: bool = Fal
             else:
                 os.environ["BRAIN_AGENT"] = prev_seat
 
-    prompt = build_prompt(task, workspace=slug, agent=canonical, session_id=session_id)
+    prompt = build_prompt(task, workspace=slug, agent=canonical, session_id=session_id,
+                          model=str(profile.get("model") or ""),
+                          effort=str(profile.get("effort") or ""))
     if extra_prompt:
         prompt = prompt + "\n\n" + extra_prompt
 

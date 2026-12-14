@@ -2,15 +2,20 @@
 """Agent self-configuration is the riskiest code in the project: it edits files the
 user did not ask us to own. These tests point it at a throwaway HOME."""
 
+import io
 import json
 import os
+import shutil
 import tempfile
 import unittest
 import unittest.mock
+from contextlib import redirect_stdout
 from pathlib import Path
 
 import tests.harness as h
-from brain import agents, paths
+from brain import agents, cli, const, ecc, paths
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
 
 
 class ConfigWriters(unittest.TestCase):
@@ -635,6 +640,126 @@ class Shim(unittest.TestCase):
         with unittest.mock.patch.dict(os.environ, {"PATH": ""}):
             actions = agents.install_shim()
         self.assertTrue(all("already installed" in a or a.startswith("NOTE:")
+                            for a in actions), actions)
+
+
+class EccRoleBundles(unittest.TestCase):
+    """`brain ecc status|import` and the two doctor checks (Phase 3).
+
+    Every case points SECOND_BRAIN_ECC_DIR at a throwaway copy, so an import can
+    never rewrite this repository's own `ecc/roles/`.
+    """
+
+    def setUp(self):
+        self.tmp = Path(tempfile.mkdtemp(prefix="brain-ecc-"))
+        self.root = self.tmp / "ecc"
+        shutil.copytree(REPO_ROOT / "ecc", self.root)
+        patcher = unittest.mock.patch.dict(
+            os.environ, {"SECOND_BRAIN_ECC_DIR": str(self.root)})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.addCleanup(shutil.rmtree, self.tmp, True)
+
+    def run_cli(self, *argv):
+        """(exit code, stdout) for one verb, built by the real parser."""
+        args = cli.build_parser().parse_args(list(argv))
+        buffer = io.StringIO()
+        with redirect_stdout(buffer):
+            code = cli.HANDLERS[args.cmd](args, cli.Out(as_json=True), {})
+        return code, buffer.getvalue()
+
+    def bundle(self, role="builder"):
+        return (self.root / "roles" / f"{role}.md").read_text(encoding="utf-8")
+
+    def test_status_lists_all_five_roles_with_their_budget(self):
+        code, raw = self.run_cli("ecc", "status")
+        payload = json.loads(raw)
+        self.assertEqual(0, code, raw)
+        self.assertEqual([], payload["errors"])
+        self.assertEqual(list(const.ROLES), [row["role"] for row in payload["roles"]])
+        for row in payload["roles"]:
+            self.assertLessEqual(row["chars"], row["max_chars"], row)
+            self.assertTrue(row["skills"], row)
+            self.assertTrue(row["file"].endswith(f"{row['role']}.md"), row)
+
+    def test_import_merges_a_compact_rule_inside_the_budget(self):
+        source = self.tmp / "house-style.md"
+        source.write_text("# House style\n\n- Name tests after the invariant.\n",
+                          encoding="utf-8")
+        before = self.bundle()
+        code, raw = self.run_cli("ecc", "import", str(source), "--role", "builder")
+        self.assertEqual(0, code, raw)
+        after = self.bundle()
+        self.assertIn("Name tests after the invariant.", after)
+        self.assertIn(before.strip(), after)       # curated, never clobbered
+        self.assertLessEqual(len(after), 1600)
+        self.assertEqual(str(self.root / "roles" / "builder.md"), json.loads(raw)["file"])
+
+    def test_import_accepts_a_role_alias(self):
+        source = self.tmp / "qa.md"
+        source.write_text("- Run the suite twice.\n", encoding="utf-8")
+        code, raw = self.run_cli("ecc", "import", str(source), "--role", "qa")
+        self.assertEqual(0, code, raw)
+        self.assertIn("Run the suite twice", self.bundle("tester"))
+
+    def test_import_of_an_unknown_role_writes_nothing(self):
+        source = self.tmp / "note.md"
+        source.write_text("- never applied\n", encoding="utf-8")
+        before = self.bundle()
+        code, _ = self.run_cli("ecc", "import", str(source), "--role", "nonsense")
+        self.assertNotEqual(0, code)
+        self.assertEqual(before, self.bundle())
+
+    def test_import_of_a_missing_file_writes_nothing(self):
+        before = self.bundle()
+        code, _ = self.run_cli("ecc", "import", str(self.tmp / "absent.md"),
+                               "--role", "builder")
+        self.assertNotEqual(0, code)
+        self.assertEqual(before, self.bundle())
+
+    def test_an_import_over_the_budget_is_refused_intact(self):
+        source = self.tmp / "huge.md"
+        source.write_text("x" * 1700, encoding="utf-8")
+        before = self.bundle()
+        code, _ = self.run_cli("ecc", "import", str(source), "--role", "builder")
+        self.assertNotEqual(0, code)
+        self.assertEqual(before, self.bundle())
+
+    def doctor_checks(self):
+        args = cli.build_parser().parse_args(["doctor"])
+        buffer = io.StringIO()
+        with redirect_stdout(buffer):
+            code = cli.cmd_doctor(args, cli.Out(as_json=True), {})
+        payload = json.loads(buffer.getvalue())
+        return code, {item["check"]: item for item in payload["checks"]}
+
+    def test_doctor_reports_valid_ecc_bundles_and_no_retired_models(self):
+        h.reset_vault()
+        code, checks = self.doctor_checks()
+        self.assertTrue(checks["ECC role bundles"]["ok"], checks["ECC role bundles"])
+        self.assertIn(f"{len(const.ROLES)} roles validated",
+                      checks["ECC role bundles"]["detail"])
+        self.assertTrue(checks["no stale hardcoded dead models"]["ok"],
+                        checks["no stale hardcoded dead models"])
+
+    def test_doctor_fails_on_an_invalid_ecc_tree(self):
+        h.reset_vault()
+        empty = self.tmp / "empty-ecc"
+        empty.mkdir()
+        with unittest.mock.patch.dict(os.environ, {"SECOND_BRAIN_ECC_DIR": str(empty)}):
+            code, checks = self.doctor_checks()
+        self.assertFalse(checks["ECC role bundles"]["ok"])
+        self.assertIn("manifest.json", checks["ECC role bundles"]["detail"])
+        self.assertEqual(1, code)
+
+    def test_setup_reports_the_ecc_state(self):
+        args = cli.build_parser().parse_args(["setup", "--dry-run", "--no-shim",
+                                              "--no-projects"])
+        buffer = io.StringIO()
+        with redirect_stdout(buffer):
+            cli.cmd_setup(args, cli.Out(as_json=True), {})
+        actions = json.loads(buffer.getvalue())["actions"]
+        self.assertTrue(any(a.startswith(f"ecc: {len(const.ROLES)} role bundle(s) valid")
                             for a in actions), actions)
 
 

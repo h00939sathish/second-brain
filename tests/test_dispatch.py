@@ -96,6 +96,28 @@ class Prompt(unittest.TestCase):
         self.assertIn("spec-create", text)
         self.assertIn("Do not edit", text.replace("\n", " "))
 
+    def test_prompt_carries_routing_and_an_ecc_pointer_not_the_bundle(self):
+        text = dispatch.build_prompt(self.task, workspace=self.slug, agent="opencode",
+                                     model="opencode/live-abc", effort="high")
+        self.assertIn("brain://session/ecc.md", text)
+        self.assertIn("brain ecc status", text)
+        self.assertIn("opencode/live-abc", text)
+        self.assertIn("effort high", text)
+        # A pointer, never the role's whole rule book: the child reads that one
+        # resource when it needs it, so every prompt does not carry it.
+        self.assertNotIn("Keep the diff surgical", text)
+
+    def test_prompt_derives_effort_and_names_the_harness_default(self):
+        text = dispatch.build_prompt(self.task, workspace=self.slug, agent="agy")
+        self.assertIn("effort medium", text)      # two files: a standard card
+        self.assertIn("harness default", text)    # agy's model slot stays unpinned
+
+    def test_frontmatter_effort_wins_over_the_shape_of_the_work(self):
+        task = dict(self.task)
+        task["fm"] = dict(task["fm"], effort="low")
+        text = dispatch.build_prompt(task, workspace=self.slug, agent="opencode")
+        self.assertIn("effort low", text)
+
 
 class DispatchFlow(unittest.TestCase):
     """A stand-in interpreter stands in for an agent CLI: it consumes the prompt
@@ -150,6 +172,16 @@ class DispatchFlow(unittest.TestCase):
         self.assertTrue(result["ok"], result)
         self.assertEqual(seen["agent"], "opencode")
         self.assertIn(self.card["id"], seen["prompt"])
+
+    def test_dispatch_hands_the_child_its_routing_and_the_ecc_pointer(self):
+        result = dispatch.dispatch(self.card["id"], workspace=self.slug, wait=True,
+                                   effort="high")
+        self.assertTrue(result["ok"], result)
+        run = dispatch.read_run_record(self.slug, self.card["id"])
+        self.assertEqual("high", run["effort"])
+        prompt_text = pathlib.Path(run["prompt"]).read_text(encoding="utf-8")
+        self.assertIn("brain://session/ecc.md", prompt_text)
+        self.assertIn("effort high", prompt_text)
 
     def test_missing_cli_reports_instead_of_raising(self):
         self.patcher.stop()

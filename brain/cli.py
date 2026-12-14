@@ -16,11 +16,11 @@ from pathlib import Path
 
 from . import paths
 from . import (agents, attest, board, breaker, broker, const, coordination, daemon, debate_loop,
-               deliberation, dispatch, events, evidence, frontmatter, grants, goals,
+               deliberation, dispatch, ecc, events, evidence, frontmatter, grants, goals,
                index, knowledge, l0, maintenance, messaging, sealed_secrets, seats, squad, store,
                telemetry, topology, tui, vcs, workspaces as ws_mod)
 from .errors import BrainError, CycleDetectedError, DeliberationGate, DependencyBlockedError, LeaseConflict, NotFound, ReviewGate, TopologyError, UnverifiedEvidenceError
-from .paths import lock, lock_status, stdout_utf8, time_ago
+from .paths import atomic_write, lock, lock_status, stdout_utf8, time_ago
 
 ROLE_HINT = {
     "planner": "draft invariants + split into cards (do not bulk-edit code)",
@@ -28,6 +28,10 @@ ROLE_HINT = {
     "reviewer": "audit the diff against the spec, run the suite, close the card",
     "orchestrator": "route cards to owners and keep the board honest",
 }
+
+# Model ids that were once pinned in const.AGENT_CLIS and are dead now. A seat that
+# still hardcodes one dispatches a run nobody can watch (t-20261214-f0dbbf).
+RETIRED_MODELS = ("opencode/glm-5.3-flash-free",)
 
 
 # ---- output helpers ------------------------------------------------------
@@ -1031,6 +1035,72 @@ def cmd_models(args, out, cfg):
     return out.payload(res, "\n".join(lines))
 
 
+def cmd_ecc(args, out, cfg):
+    """Local role-scoped ECC bundles: inspect them, or curate one file into one role.
+
+    `import` writes exactly one markdown file under the vendored `ecc/roles/` tree;
+    an upstream marketplace is never installed into any harness, and a file that
+    would blow the role's character budget is refused before anything is written.
+    """
+    if (getattr(args, "action", "") or "status") == "import":
+        return _ecc_import(args, out)
+    errors = ecc.validate_bundles()
+    rows = []
+    for role in const.ROLES:
+        bundle = ecc.role_bundle(role)
+        rows.append({"role": role, "file": bundle["file"],
+                     "chars": len(str(bundle["markdown"] or "")),
+                     "max_chars": bundle["max_chars"], "skills": bundle["skills"]})
+    payload = {"dir": str(ecc.ecc_dir()), "roles": rows, "errors": errors,
+               "ok": not errors}
+    lines = ["== ECC ROLE BUNDLES ==",
+             f"  {ecc.ecc_dir()}  (<= {ecc.DEFAULT_MAX_CHARS} chars per role)"]
+    for row in rows:
+        lines.append(f"  {row['role']:<13} {row['chars']:>4}/{row['max_chars']} chars  "
+                     f"{row['file']}")
+        lines.append(f"  {'':<13} skills: {', '.join(row['skills']) or '(none)'}")
+    lines.append("\n" + ("ok: every role bundle is valid" if not errors
+                         else "INVALID:\n  " + "\n  ".join(errors)))
+    out.payload(payload, "\n".join(lines))
+    return 0 if not errors else 1
+
+
+def _ecc_import(args, out):
+    role = ecc.canonical_role(getattr(args, "role", "") or "")
+    if not role:
+        print(f"ecc import: --role must be one of {', '.join(const.ROLES)} "
+              f"(aliases: {', '.join(sorted(ecc.ROLE_ALIASES))})", file=sys.stderr)
+        return 1
+    source = str(getattr(args, "source", "") or "").strip()
+    if not source:
+        print("ecc import: name the markdown file to import", file=sys.stderr)
+        return 1
+    try:
+        incoming = Path(source).read_text(encoding="utf-8").strip()
+    except OSError as exc:
+        print(f"ecc import: cannot read {source}: {exc}", file=sys.stderr)
+        return 1
+    if not incoming:
+        print(f"ecc import: {source} is empty", file=sys.stderr)
+        return 1
+    bundle = ecc.role_bundle(role)
+    current = str(bundle["markdown"] or "").strip()
+    merged = current if incoming in current else (
+        f"{current}\n\n{incoming}" if current else incoming)
+    written = merged + "\n"
+    limit = bundle["max_chars"]
+    if len(written) > limit:   # checked before any write: the old bundle stays intact
+        print(f"ecc import: {role} would be {len(written)} chars, over its {limit} "
+              f"limit — nothing written", file=sys.stderr)
+        return 1
+    target = ecc.ecc_dir() / "roles" / f"{role}.md"
+    atomic_write(target, written)
+    out.payload({"ok": True, "role": role, "file": str(target), "chars": len(written),
+                 "max_chars": limit},
+                f"ecc: imported {source} into {role} ({len(written)}/{limit} chars)")
+    return 0
+
+
 def cmd_tui(args, out, cfg):
     slug = _slug(args)
     once = getattr(args, "once", False)
@@ -1900,6 +1970,9 @@ def cmd_setup(args, out, cfg):
                                          pointer=True, skill=True)
     if not args.no_projects:
         agents.configure_projects(actions, dry_run=args.dry_run)
+    ecc_errors = ecc.validate_bundles()
+    actions.append(f"ecc: {len(const.ROLES)} role bundle(s) valid" if not ecc_errors
+                   else f"ecc: INVALID — {'; '.join(ecc_errors)}")
     return out.payload({"actions": actions},
                        "== SETUP ==\n" + "\n".join(f"  {a}" for a in actions)
                        + "\n\nany agent can now use:  brain bootstrap")
@@ -1981,6 +2054,14 @@ def cmd_doctor(args, out, cfg):
     check("agent skill installed", agents.skill_installed(),
           ", ".join(str(p) for p in agents.skill_targets() if p.exists())
           or "run `brain setup` so agents discover the brain on their own")
+    ecc_errors = ecc.validate_bundles()
+    check("ECC role bundles", not ecc_errors,
+          "; ".join(ecc_errors)
+          or f"{len(const.ROLES)} roles validated (<= {ecc.DEFAULT_MAX_CHARS} chars)")
+    stale = [f"{name}: {spec.get('model')}" for name, spec in const.AGENT_CLIS.items()
+             if str(spec.get("model") or "") in RETIRED_MODELS]
+    check("no stale hardcoded dead models", not stale,
+          ", ".join(stale) or "every seat leaves its model slot to dispatch")
     dstatus = daemon.daemon_status()
     check("daemon", dstatus["active"],
           dstatus.get("detail", "") + " (start it with `brain daemon` if you want the "
@@ -2619,6 +2700,15 @@ def build_parser() -> argparse.ArgumentParser:
     models_cmd.add_argument("--role", default="", help="agent role (planner, builder, reviewer)")
     models_cmd.add_argument("--files", default="", help="comma-separated list of files")
 
+    ecc_cmd = add("ecc", "inspect or import the local role-scoped ECC rule bundles")
+    ecc_cmd.add_argument("action", nargs="?", default="status",
+                         choices=["status", "import"],
+                         help="ecc action (default: status)")
+    ecc_cmd.add_argument("source", nargs="?", default="",
+                         help="markdown rule/skill file to import (import only)")
+    ecc_cmd.add_argument("--role", default="",
+                         help="canonical role or alias (lead, qa, operator)")
+
     inbox_cmd = add("inbox", "read directed messages sent to an agent")
     inbox_cmd.add_argument("--agent", default="", help="agent inbox to read (default: BRAIN_AGENT)")
     inbox_cmd.add_argument("--ack", default="", help="acknowledge message ID as read")
@@ -2667,7 +2757,7 @@ HANDLERS = {
     "dispatch": cmd_dispatch, "auto-cycle": cmd_auto_cycle, "runs": cmd_runs,
     "daemon": cmd_daemon, "serve": cmd_serve,
     "topology": cmd_topology, "seat": cmd_seat, "squad": cmd_squad, "role": cmd_role,
-    "models": cmd_models, "inbox": cmd_inbox,
+    "models": cmd_models, "ecc": cmd_ecc, "inbox": cmd_inbox,
     "transcript": cmd_transcript, "tui": cmd_tui,
 }
 
@@ -2690,7 +2780,7 @@ def main(argv=None) -> int:
         if args.cmd in ("daemon", "serve"):
             # Long-running processes manage their own locking.
             return handler(args, out, cfg)
-        if args.cmd in ("guard", "breaker", "brief", "whoami", "bootstrap", "status", "doctor", "lock", "serve", "events", "receipts", "telemetry", "topology", "seat", "squad", "role", "models", "tui", "attest", "witness", "transcript", "grants", "bypass-grant", "verify-boundary", "wait", "watch", "dispatch", "auto-cycle"):
+        if args.cmd in ("guard", "breaker", "brief", "whoami", "bootstrap", "status", "doctor", "lock", "serve", "events", "receipts", "telemetry", "topology", "seat", "squad", "role", "models", "ecc", "tui", "attest", "witness", "transcript", "grants", "bypass-grant", "verify-boundary", "wait", "watch", "dispatch", "auto-cycle"):
             # Read-only, self-contained, or self-locking: no lock across the whole
             # handler. dispatch self-locks around its board mutations only, so the
             # first-output watchdog never blocks the worker it just launched.
