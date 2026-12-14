@@ -343,7 +343,9 @@ def end(session_id: str, summary: str = "", target_agent: str = "", next_steps: 
                                notes=f"session {session_id} finished")
         except (BrainError, NotFound):
             pass
-    return {"id": session_id, "workspace": slug, "status": status}
+    return {"id": session_id, "workspace": slug, "status": status,
+            "agent": current_agent or str(session["fm"].get("agent") or ""),
+            "task_id": task_id}
 
 
 def list_sessions(agent: str = "", workspace: str = "", project: str = "",

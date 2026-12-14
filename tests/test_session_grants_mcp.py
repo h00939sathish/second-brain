@@ -23,7 +23,8 @@ from pathlib import Path
 from unittest import mock
 
 import tests.harness as h  # noqa: F401  (must import first: redirects the vault)
-from brain import attest, board, const, grants, http, service, store, workspaces as ws_mod
+from brain import (attest, board, const, coordination, grants, http, service, store,
+                   workspaces as ws_mod)
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -32,6 +33,15 @@ def _load_witness_module():
     """Load the standalone witness script without putting the vault on sys.path."""
     path = ROOT / "tools" / "brain-witness.py"
     spec = importlib.util.spec_from_file_location("brain_witness_standalone", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def _load_http_shim():
+    """Load the HTTP shim by path so the suite does not depend on mcp being a package."""
+    path = ROOT / "mcp" / "brain_mcp_http.py"
+    spec = importlib.util.spec_from_file_location("brain_mcp_http_phase3", path)
     module = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(module)
     return module
@@ -48,7 +58,8 @@ def _http_req(server, path, method="GET", payload=None, token=""):
     try:
         with urllib.request.urlopen(request) as resp:
             raw = resp.read().decode("utf-8")
-            if "json" in resp.headers.get("Content-Type", ""):
+            content_type = resp.headers.get("Content-Type", "").split(";", 1)[0].lower()
+            if content_type == "application/json" or content_type.endswith("+json"):
                 return resp.status, json.loads(raw) if raw else {}
             return resp.status, raw
     except urllib.error.HTTPError as exc:
@@ -388,6 +399,40 @@ class TestConcurrentSeatOverride(unittest.TestCase):
                 raise RuntimeError("handler blew up")
         self.assertEqual("codex", board.seat())
 
+    def test_concurrent_http_posts_use_per_token_seat_not_server_env(self):
+        h.reset_vault()
+        slug = h.fresh_workspace("seat-http")
+        os.environ["BRAIN_AGENT"] = "codex"
+        tokens = {}
+        for seat, role in (("opencode", "builder"), ("agy", "reviewer")):
+            ok, minted = grants.mint_session_grant(seat, role, slug,
+                                                   "t-20261214-seat01")
+            self.assertTrue(ok, minted)
+            tokens[seat] = minted["token"]
+        with vault_server() as server:
+            barrier = threading.Barrier(2)
+            results = {}
+
+            def post(seat):
+                barrier.wait(timeout=10)
+                results[seat] = _http_req(
+                    server, "/api/notes", method="POST",
+                    payload={"text": f"note from {seat}", "workspace": slug},
+                    token=tokens[seat])
+
+            threads = [threading.Thread(target=post, args=(seat,))
+                       for seat in tokens]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join(timeout=15)
+            self.assertEqual({"opencode", "agy"}, set(results))
+            self.assertEqual({200}, {status for status, _ in results.values()})
+            stored = coordination.read_notes(workspace=slug, limit=20)
+            self.assertEqual({"opencode", "agy"}, {note["agent"] for note in stored})
+            self.assertEqual("codex", os.environ["BRAIN_AGENT"])
+        self.assertEqual("codex", os.environ["BRAIN_AGENT"])
+
 
 class TestWitnessTrustBoundary(unittest.TestCase):
     TASK_ID = "t-20261214-aaaaaa"
@@ -589,6 +634,263 @@ class TestWitnessTrustBoundary(unittest.TestCase):
                 tampered = dict(signed)
                 tampered["elected_roles"] = {"opencode": "builder"}
                 self.assertFalse(witness._witness_decision_verified(tampered))
+
+
+class TestHttpSessionGatesAndResources(unittest.TestCase):
+    def setUp(self):
+        h.reset_vault()
+        self.alpha = h.fresh_workspace("ws-alpha")
+        alpha_path = ws_mod.entry(self.alpha).get("path", "")
+        ws_mod.register(self.alpha, path=alpha_path, make_default=True)
+        self.beta = h.fresh_workspace("ws-beta")
+        self.operator_token = http.ensure_token()
+        self.server_cm = vault_server()
+        self.server = self.server_cm.__enter__()
+        self.addCleanup(self.server_cm.__exit__, None, None, None)
+
+    def _grant(self, seat="opencode", role="builder", workspace=None,
+               task_id="t-20261214-gate01", session_id=""):
+        ok, value = grants.mint_session_grant(
+            seat, role, workspace or self.alpha, task_id,
+            session_id=session_id)
+        self.assertTrue(ok, value)
+        return value["token"], value["grant"]["grant_id"]
+
+    def _record(self, kind, record_id, fields, body="# test record"):
+        values = dict(fields)
+        values.setdefault("id", record_id)
+        return store.write_record(kind, values, body, workspace=fields["workspace"],
+                                  validate_schema=False, reindex=False)
+
+    def _task(self, record_id="t-20261214-gate01", status="backlog",
+              workspace=None, agent="opencode", spec_id=""):
+        slug = workspace or self.alpha
+        return self._record("tasks", record_id, {
+            "id": record_id, "workspace": slug, "agent": agent,
+            "status": status, "title": f"Task {record_id}", "spec_id": spec_id,
+            "created": "2026-12-14T10:00:00Z", "updated": "2026-12-14T10:00:00Z",
+        })
+
+    def _session(self, session_id="s-20261214-gate01", seat="opencode",
+                 workspace=None, task_id="t-20261214-gate01", worktree="tree-a",
+                 files=None):
+        slug = workspace or self.alpha
+        return self._record("sessions", session_id, {
+            "id": session_id, "workspace": slug, "agent": seat,
+            "task_id": task_id, "task": "Phase 3", "status": "active",
+            "worktree": worktree, "files": files or ["brain/http.py"],
+            "lease_expires": "2099-12-31T23:59:59Z", "started": "2026-12-14T10:00:00Z",
+        }, "## Progress\n- working\n\n## Outcomes\n(pending)")
+
+    def _req(self, path, method="GET", payload=None, token=""):
+        return _http_req(self.server, path, method=method, payload=payload, token=token)
+
+    def test_loopback_get_parity_and_policy_resource_authentication(self):
+        self.assertEqual(200, self._req("/api/health")[0])
+        self.assertEqual(200, self._req("/api/tasks?workspace=" + self.alpha)[0])
+        self.assertEqual(401, self._req("/api/session/policy")[0])
+        self.assertEqual(401, self._req("/api/resources/session%2Fwhoami.json")[0])
+        self.assertEqual(401, self._req("/api/session/policy", token="sbg_invalid.bad")[0])
+        status, policy = self._req("/api/session/policy", token=self.operator_token)
+        self.assertEqual(200, status)
+        self.assertEqual("operator", policy["kind"])
+        self.assertIsNone(policy["allowed_tools"])
+
+    def test_session_role_workspace_and_seat_gates(self):
+        token, _ = self._grant()
+        self._task()
+        self.assertEqual(403, self._req("/api/dispatch", "POST", {
+            "task_id": "t-20261214-gate01", "workspace": self.alpha}, token)[0])
+        self.assertEqual(403, self._req("/api/tasks?workspace=" + self.beta,
+                                        token=token)[0])
+        self.assertEqual(403, self._req("/api/tasks?all=1", token=token)[0])
+        self.assertEqual(200, self._req("/api/tasks", token=token)[0])
+        self.assertEqual(403, self._req("/api/notes", "POST", {
+            "text": "spoof", "agent": "agy", "workspace": self.alpha}, token)[0])
+
+    def test_reviewer_dispute_validates_workspace_and_bound_by(self):
+        from brain import knowledge
+        token, _ = self._grant("agy", "reviewer")
+        claim = knowledge.add("phase3 dispute test", workspace=self.alpha,
+                              source="tests/test_session_grants_mcp.py")
+        claim_id = claim.get("id") or claim.get("claim_id")
+        status, response = self._req(f"/api/claims/{claim_id}/dispute", "POST", {
+            "reason": "reviewed", "by": "codex", "workspace": self.alpha}, token)
+        self.assertEqual(403, status)
+        status, response = self._req(f"/api/claims/{claim_id}/dispute", "POST", {
+            "reason": "reviewed", "by": "agy", "workspace": self.beta}, token)
+        self.assertEqual(403, status)
+        status, response = self._req(f"/api/claims/{claim_id}/dispute", "POST", {
+            "reason": "reviewed", "by": "agy", "workspace": self.alpha}, token)
+        self.assertEqual(200, status, response)
+
+    def test_task_column_force_and_session_ownership_gates(self):
+        planner, _ = self._grant("codex", "planner")
+        builder, _ = self._grant("opencode", "builder")
+        reviewer, _ = self._grant("agy", "reviewer")
+        for task_id in ("t-20261214-plan01", "t-20261214-build1",
+                        "t-20261214-review1"):
+            self._task(task_id)
+        self.assertEqual(403, self._req("/api/tasks/t-20261214-plan01/move", "POST", {
+            "status": "done", "workspace": self.alpha}, planner)[0])
+        self.assertEqual(403, self._req("/api/tasks/t-20261214-build1/move", "POST", {
+            "status": "planning", "workspace": self.alpha}, builder)[0])
+        self.assertEqual(403, self._req("/api/tasks/t-20261214-review1/move", "POST", {
+            "status": "ready", "workspace": self.alpha}, reviewer)[0])
+        self.assertEqual(403, self._req("/api/tasks/t-20261214-review1/move", "POST", {
+            "status": "done", "force": True, "workspace": self.alpha}, reviewer)[0])
+        status, moved = self._req("/api/tasks/t-20261214-build1/move", "POST", {
+            "status": "running", "workspace": self.alpha}, builder)
+        self.assertEqual(200, status, moved)
+        self.assertEqual(403, self._req("/api/tasks/t-20261214-review1/move", "POST", {
+            "status": "running", "agent": "agy", "workspace": self.alpha}, builder)[0])
+        self._session("s-20261214-owned01", seat="agy")
+        self.assertEqual(403, self._req("/api/sessions/s-20261214-owned01/update", "POST", {
+            "progress": "spoof", "workspace": self.alpha}, builder)[0])
+
+    def test_session_end_revokes_its_token_and_operator_end_scopes_revocation(self):
+        old_agent = os.environ.get("BRAIN_AGENT")
+        self.addCleanup(lambda: os.environ.pop("BRAIN_AGENT", None)
+                        if old_agent is None else os.environ.__setitem__("BRAIN_AGENT", old_agent))
+        self._session("s-20261214-end0001", seat="opencode")
+        token, grant_id = self._grant("opencode", "builder", session_id="s-20261214-end0001")
+        status, _ = self._req("/api/sessions/s-20261214-end0001/end", "POST", {
+            "summary": "done", "workspace": self.alpha}, token)
+        self.assertEqual(200, status)
+        self.assertEqual(401, self._req("/api/session/policy", token=token)[0])
+
+        self._session("s-20261214-end0002", seat="opencode", task_id="t-20261214-op02")
+        self._task("t-20261214-op02")
+        op_token, op_grant = self._grant("opencode", "builder", task_id="t-20261214-op02",
+                                         session_id="s-20261214-end0002")
+        other_token, other_grant = self._grant("agy", "reviewer", task_id="t-20261214-oth02")
+        os.environ["BRAIN_AGENT"] = "opencode"
+        status, ended = self._req("/api/sessions/s-20261214-end0002/end", "POST", {
+            "summary": "operator closure", "workspace": self.alpha}, self.operator_token)
+        self.assertEqual(200, status, ended)
+        self.assertEqual("opencode", ended["agent"])
+        self.assertEqual("t-20261214-op02", ended["task_id"])
+        self.assertEqual(401, self._req("/api/session/policy", token=op_token)[0])
+        self.assertEqual(200, self._req("/api/session/policy", token=other_token)[0])
+        os.environ.pop("BRAIN_AGENT", None)
+
+    def test_session_delete_patch_denied_but_operator_allowed(self):
+        orchestrator, _ = self._grant("hermes", "orchestrator")
+        self._task("t-20261214-delete1")
+        self.assertEqual(403, self._req("/api/tasks/t-20261214-delete1?workspace=" + self.alpha,
+                                        "DELETE", token=orchestrator)[0])
+        self.assertEqual(403, self._req("/api/tasks/t-20261214-delete1", "PATCH",
+                                        token=orchestrator)[0])
+        status, _ = self._req("/api/tasks/t-20261214-delete1?workspace=" + self.alpha,
+                              "DELETE", token=self.operator_token)
+        self.assertEqual(200, status)
+        status, _ = self._req("/api/tasks/t-20261214-delete1", "PATCH",
+                              token=self.operator_token)
+        self.assertEqual(405, status)
+
+    def test_fixed_resources_and_worktree_propagation(self):
+        from brain import knowledge
+        self._task(spec_id="spec-phase3")
+        knowledge.add("fixed resource claim", workspace=self.alpha,
+                      source="tests/test_session_grants_mcp.py")
+        self._session(worktree="tree-alpha", files=["brain/http.py", "brain/coordination.py"])
+        token, _ = self._grant("opencode", "builder", session_id="s-20261214-gate01")
+        for uri, *_ in const.MCP_FIXED_RESOURCES:
+            rel = uri.removeprefix("brain://")
+            status, body = self._req("/api/resources/" + __import__("urllib.parse").parse.quote(rel, safe="/"),
+                                     token=token)
+            self.assertEqual(200, status, (uri, body))
+        status, whoami = self._req("/api/resources/session/whoami.json", token=token)
+        self.assertEqual(200, status)
+        self.assertEqual("tree-alpha", whoami["worktree"])
+        self.assertEqual(["brain/http.py", "brain/coordination.py"], whoami["leased_files"])
+        sessions = self._req("/api/sessions?workspace=" + self.alpha, token=token)[1]
+        self.assertEqual("tree-alpha", sessions[0]["worktree"])
+        seen = {}
+        with mock.patch.object(coordination, "check_files",
+                               side_effect=lambda files, **kwargs:
+                               (seen.update(kwargs) or [])):
+            check = self._req("/api/check-files?workspace=" + self.alpha
+                              + "&files=brain%2Fhttp.py&worktree=tree-beta", token=token)[1]
+        self.assertTrue(check["ok"])
+        self.assertEqual("tree-beta", seen["worktree"])
+        claims = self._req("/api/resources/workspace/claims.jsonl", token=token)[1]
+        self.assertTrue(claims.strip())
+        for line in claims.splitlines():
+            json.loads(line)
+        self.assertEqual(404, self._req("/api/resources/unknown", token=token)[0])
+        _, policy = self._req("/api/session/policy?client=mcpfs", token=token)
+        self.assertNotIn("brain_wait", policy["allowed_tools"])
+
+
+class TestMcpHttpShimMultiTokenIsolation(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.shim = _load_http_shim()
+
+    def setUp(self):
+        h.reset_vault()
+        self.alpha = h.fresh_workspace("shim-alpha")
+        self.beta = h.fresh_workspace("shim-beta")
+        self.operator_token = http.ensure_token()
+        self.server_cm = vault_server()
+        self.server = self.server_cm.__enter__()
+        self.addCleanup(self.server_cm.__exit__, None, None, None)
+        self.old_base = self.shim.BASE
+        self.shim.BASE = f"http://127.0.0.1:{self.server.server_address[1]}"
+        self.addCleanup(setattr, self.shim, "BASE", self.old_base)
+        self.tokens = {}
+        for seat, role in (("opencode", "builder"), ("agy", "reviewer")):
+            ok, value = grants.mint_session_grant(seat, role, self.alpha,
+                                                   "t-20261214-shim01")
+            self.assertTrue(ok, value)
+            self.tokens[role] = value["token"]
+
+    def test_token_switches_do_not_bleed_policy_and_resources_work(self):
+        env_name = "BRAIN_SESSION_TOKEN"
+        old = os.environ.pop(env_name, None)
+        self.addCleanup(lambda: os.environ.pop(env_name, None)
+                        if old is None else os.environ.__setitem__(env_name, old))
+
+        os.environ[env_name] = self.tokens["builder"]
+        builder_tools = self.shim.handle({"jsonrpc": "2.0", "id": 1,
+                                          "method": "tools/list"})["result"]["tools"]
+        builder_names = {tool["name"] for tool in builder_tools}
+        self.assertIn("brain_claim", builder_names)
+        self.assertNotIn("brain_review", builder_names)
+        with self.assertRaisesRegex(self.shim.GapError, "ROLE GATE"):
+            self.shim.call_tool("brain_review", {"claim_id": "c"})
+        with self.assertRaises(self.shim.GapError):
+            self.shim.call_tool("brain_brief", {"workspace": self.beta})
+
+        os.environ[env_name] = self.tokens["reviewer"]
+        reviewer_tools = self.shim.handle({"jsonrpc": "2.0", "id": 2,
+                                           "method": "tools/list"})["result"]["tools"]
+        reviewer_names = {tool["name"] for tool in reviewer_tools}
+        self.assertIn("brain_review", reviewer_names)
+        self.assertNotIn("brain_claim", reviewer_names)
+        with self.assertRaises(self.shim.GapError):
+            self.shim.call_tool("brain_dispute", {"claim_id": "c", "by": "codex"})
+
+        resources = self.shim.handle({"jsonrpc": "2.0", "id": 3,
+                                      "method": "resources/list"})["result"]["resources"]
+        self.assertEqual(8, len(resources))
+        self.assertTrue(all("ttlMs" in item["_meta"] for item in resources))
+        uri = "brain://session/whoami.json"
+        read = self.shim.handle({"jsonrpc": "2.0", "id": 4,
+                                 "method": "resources/read",
+                                 "params": {"uri": uri}})
+        self.assertEqual(uri, read["result"]["contents"][0]["uri"])
+        missing = self.shim.handle({"jsonrpc": "2.0", "id": 5,
+                                    "method": "resources/read",
+                                    "params": {"uri": "brain://unknown"}})
+        self.assertEqual(-32002, missing["error"]["code"])
+
+        os.environ.pop(env_name)
+        operator_tools = self.shim.handle({"jsonrpc": "2.0", "id": 6,
+                                           "method": "tools/list"})["result"]["tools"]
+        self.assertEqual({name for name, *_ in self.shim.TOOL_DEFS},
+                         {tool["name"] for tool in operator_tools})
 
 
 if __name__ == "__main__":

@@ -24,11 +24,11 @@ from http.cookies import SimpleCookie
 from http.server import SimpleHTTPRequestHandler
 from http.server import ThreadingHTTPServer as _BaseHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, urlparse
+from urllib.parse import parse_qs, unquote, urlparse
 
 from . import paths
 from . import (agents, board, const, coordination, daemon, deliberation, dispatch, events,
-               goals, knowledge, l0, maintenance, messaging, seats, squad, store,
+               goals, grants, knowledge, l0, maintenance, messaging, seats, squad, store,
                workspaces as ws_mod)
 from .errors import (BrainError, CycleDetectedError, DeliberationGate, LeaseConflict, NotFound,
                     ReviewGate)
@@ -236,17 +236,44 @@ class Handler(SimpleHTTPRequestHandler):
         origin = self.headers.get("Origin")
         if origin and not self._origin_allowed(origin):
             self._error(BrainError("origin is not allowed"), status=403)
-            return False
+            return None
         if origin and self._session_ok():
-            return True
-        supplied = self.headers.get("Authorization", "")
+            return {"kind": "operator", "auth": "cookie"}
+        principal, auth_err = self._resolve_bearer_principal()
+        if auth_err is not None:
+            self._error(BrainError(auth_err), status=401)
+            return None
+        if principal is not None:
+            return principal
         message = ("browser session or bearer token required" if origin
                    else "bearer token required")
+        self._error(BrainError(message), status=401)
+        return None
+
+    def _resolve_bearer_principal(self):
+        """Resolve an operator token or an attested role/workspace session token."""
+        supplied = str(self.headers.get("Authorization", "") or "").strip()
+        if not supplied:
+            return None, None
+        if not supplied.startswith("Bearer "):
+            return None, "invalid bearer token"
+        raw = supplied[len("Bearer "):].strip()
+        if raw.startswith(grants.SESSION_TOKEN_PREFIX):
+            valid, record = grants.verify_session_token(raw)
+            if not valid:
+                return None, str(record or "invalid session token")
+            return {
+                "kind": "session",
+                "grant_id": str(record.get("grant_id") or ""),
+                "seat": str(record.get("seat") or ""),
+                "role": str(record.get("role") or ""),
+                "workspace": str(record.get("workspace") or ""),
+                "task_id": str(record.get("task_id") or ""),
+            }, None
         from . import app
-        if not app.verify_token(supplied, ensure_token()):
-            self._error(BrainError(message), status=401)
-            return False
-        return True
+        if app.verify_token(supplied, ensure_token()):
+            return {"kind": "operator", "auth": "token"}, None
+        return None, "invalid bearer token"
 
     def _token_actor(self, body=None):
         """A body can name a target agent; the token's serving seat is the actor. Delegated to app.resolve_actor."""
@@ -312,11 +339,208 @@ class Handler(SimpleHTTPRequestHandler):
         return app.mutation_context(command=f"HTTP {method} {path}", workspace=workspace,
                                     timeout=HTTP_LOCK_TIMEOUT)
 
+    @staticmethod
+    def _session_get_tool(path):
+        return {
+            "/agent/bootstrap": "brain_bootstrap",
+            "/api/brief": "brain_brief",
+            "/api/workspaces": "brain_workspaces",
+            "/api/status": "brain_status",
+            "/api/runs": "brain_runs",
+            "/api/tasks": "brain_tasks",
+            "/api/specs": "brain_specs",
+            "/api/claims": "brain_recall",
+            "/api/recall": "brain_recall",
+            "/api/leases": "brain_sessions",
+            "/api/handoffs": "brain_sessions",
+            "/api/context": "brain_read",
+            "/api/notes": "brain_read",
+            "/api/squad": "brain_squad",
+            "/api/seats": "brain_role",
+            "/api/seat": "brain_role",
+            "/api/sessions": "brain_sessions",
+            "/api/check-files": "brain_check_files",
+            "/api/whoami": "brain_whoami",
+            "/api/doctor": "brain_doctor",
+            "/api/next": "brain_next",
+            "/api/route": "brain_route",
+            "/api/models": "brain_models",
+            "/api/verify": "brain_verify",
+            "/api/related": "brain_related",
+            "/api/mission-control/state": "brain_mission_control_state",
+            "/api/mission-control/projection": "brain_mission_control_state",
+            "/api/mission-control/capabilities": "brain_capabilities",
+        }.get(path)
+
+    @staticmethod
+    def _session_post_tool(path):
+        if path == "/api/tasks":
+            return "brain_task_create"
+        if path.startswith("/api/tasks/") and path.endswith("/move"):
+            return "brain_move"
+        if path == "/api/dispatch":
+            return "brain_dispatch"
+        if path == "/api/auto-cycle":
+            return "brain_auto_cycle"
+        if path == "/api/claims":
+            return "brain_claim"
+        if path == "/api/notes":
+            return "brain_post"
+        if path in ("/api/squad", "/api/squad/role", "/api/squad/claim"):
+            return "brain_squad"
+        if path == "/api/squad/auto":
+            return "brain_squad"
+        if path == "/api/sweep":
+            return "brain_sweep"
+        if path == "/api/sessions":
+            return "brain_start"
+        if path.startswith("/api/sessions/") and path.endswith("/update"):
+            return "brain_update"
+        if path.startswith("/api/sessions/") and path.endswith("/reserve"):
+            return "brain_reserve"
+        if path.startswith("/api/sessions/") and path.endswith("/end"):
+            return "brain_end"
+        if path.startswith("/api/claims/") and path.endswith("/elevate"):
+            return "brain_elevate"
+        if path.startswith("/api/claims/") and path.endswith("/review"):
+            return "brain_review"
+        if path.startswith("/api/claims/") and path.endswith("/dispute"):
+            return "brain_dispute"
+        if path.startswith("/api/claims/") and path.endswith("/supersede"):
+            return "brain_supersede"
+        if path == "/api/promote":
+            return "brain_promote"
+        if path == "/api/specs":
+            return "brain_spec_create"
+        if path == "/api/workspaces":
+            return "brain_workspaces"
+        return None
+
+    def _enforce_session_get(self, path, query, principal):
+        if path in ("/api/health", "/api/lock"):
+            return True
+        if path not in ("/api/session/policy",) and not path.startswith("/api/resources/"):
+            role = principal["role"]
+            tool = self._session_get_tool(path)
+            if tool not in const.ROLE_TOOL_ALLOWLIST.get(role, frozenset()):
+                self._error(BrainError(f"role {role} cannot read {path}"), status=403)
+                return False
+        if (_flag(query.get("all")) or _flag(query.get("all_workspaces"))):
+            self._error(BrainError("session grants cannot read all workspaces"), status=403)
+            return False
+        workspace = str(query.get("workspace") or "").strip()
+        bound_workspace = principal["workspace"]
+        if workspace and workspace != bound_workspace:
+            self._error(BrainError("session grant is bound to another workspace"), status=403)
+            return False
+        query["workspace"] = bound_workspace
+
+        bound_seat = board.resolve_agent(principal["seat"])
+        requested_agent = str(query.get("agent") or "").strip()
+        if requested_agent and board.resolve_agent(requested_agent) != bound_seat:
+            self._error(BrainError("session grant is bound to another seat"), status=403)
+            return False
+        if path in ("/agent/bootstrap", "/api/whoami", "/api/next", "/api/route"):
+            query["agent"] = bound_seat
+        return True
+
+    def _enforce_session_post(self, path, body, query, principal):
+        role = principal["role"]
+        tool = self._session_post_tool(path)
+        if tool not in const.ROLE_TOOL_ALLOWLIST.get(role, frozenset()):
+            self._error(BrainError(f"role {role} cannot write {path}"), status=403)
+            return False
+
+        if any(_flag(source.get(key)) for source in (body, query)
+               for key in ("all", "all_workspaces")):
+            self._error(BrainError("session grants cannot write all workspaces"), status=403)
+            return False
+        bound_workspace = principal["workspace"]
+        for source in (body, query):
+            requested = str(source.get("workspace") or "").strip()
+            if requested and requested != bound_workspace:
+                self._error(BrainError("session grant is bound to another workspace"), status=403)
+                return False
+            source["workspace"] = bound_workspace
+
+        bound_seat = board.resolve_agent(principal["seat"])
+        agent_routes = (path in ("/api/notes", "/api/sessions",
+                                 "/api/deliberation/post", "/api/squad/claim"))
+        field = "agent" if agent_routes else (
+            "by" if path.startswith("/api/claims/") and path.endswith("/dispute") else "")
+        if field:
+            requested = str(body.get(field) or "").strip()
+            if requested and board.resolve_agent(requested) != bound_seat:
+                self._error(BrainError(f"session grant is bound to seat {bound_seat}"), status=403)
+                return False
+            body[field] = bound_seat
+
+        if path.startswith("/api/tasks/") and path.endswith("/move"):
+            target_status = str(body.get("status") or "")
+            if role not in const.TASK_MOVE_ROLE_RULES.get(target_status, frozenset()):
+                self._error(BrainError(f"role {role} cannot move a task to {target_status}"), status=403)
+                return False
+            if _flag(body.get("force")) and role != "orchestrator":
+                self._error(BrainError("force task moves require orchestrator role"), status=403)
+                return False
+            target_agent = str(body.get("agent") or "").strip()
+            if (role not in ("orchestrator", "planner") and target_agent
+                    and board.resolve_agent(target_agent) != bound_seat):
+                self._error(BrainError("role cannot reassign a task to another seat"), status=403)
+                return False
+
+        if (path.startswith("/api/sessions/")
+                and path.endswith(("/update", "/reserve", "/end"))
+                and role != "orchestrator"):
+            session_id = path.split("/")[3]
+            found = store.find_record("sessions", session_id, [bound_workspace])
+            if not found or board.resolve_agent(found[1]["fm"].get("agent")) != bound_seat:
+                self._error(BrainError("session grant does not own this session"), status=403)
+                return False
+        return True
+
     # ---- GET ----
 
     def do_GET(self):
         path = urlparse(self.path).path
         query = self._query()
+        principal, auth_err = self._resolve_bearer_principal()
+        if auth_err is not None:
+            return self._error(BrainError(auth_err), status=401)
+        if path == "/api/session/policy":
+            if principal is None:
+                return self._error(BrainError("bearer token required"), status=401)
+            if principal["kind"] == "session":
+                allowed = set(const.ROLE_TOOL_ALLOWLIST.get(principal["role"], ()))
+                if query.get("client") == "mcpfs":
+                    allowed -= set(const.MCPFS_BLOCKED_TOOLS)
+                return self._send({**principal, "allowed_tools": sorted(allowed)})
+            return self._send({"kind": "operator", "grant_id": None, "seat": None,
+                               "role": None, "workspace": None, "task_id": None,
+                               "allowed_tools": None})
+        if path.startswith("/api/resources/"):
+            if principal is None:
+                return self._error(BrainError("bearer token required"), status=401)
+            if principal["kind"] == "session" and not self._enforce_session_get(
+                    path, query, principal):
+                return
+            try:
+                rel = unquote(path[len("/api/resources/"):])
+                payload = self._resource_payload(rel, principal, query)
+                resource = next((item for item in const.MCP_FIXED_RESOURCES
+                                 if item[0] == "brain://" + rel), None)
+                if resource is None:
+                    raise NotFound(f"resource {rel} not found")
+                return self._send(payload, content_type=resource[1] + "; charset=utf-8")
+            except NotFound as exc:
+                return self._error(exc, 404)
+            except BrainError as exc:
+                return self._error(exc, 400)
+            except Exception as exc:
+                return self._error(exc, 500)
+        if principal is not None and principal["kind"] == "session":
+            if not self._enforce_session_get(path, query, principal):
+                return
         try:
             if path == "/api/health":
                 return self._send({"ok": True, "vault": str(paths.vault_path()), "time": now()})
@@ -480,6 +704,8 @@ class Handler(SimpleHTTPRequestHandler):
             if path == "/api/logs/stream":
                 self._require_scope(query)
                 return self._logs_stream(query)
+        except NotFound as exc:
+            return self._error(exc, 404)
         except BrainError as exc:
             return self._error(exc, 409 if isinstance(exc, (LeaseConflict, ReviewGate, CycleDetectedError, DeliberationGate)) else 400)
         except Exception as exc:  # never take the dashboard down
@@ -812,6 +1038,106 @@ class Handler(SimpleHTTPRequestHandler):
         )
         return {"claims": shown, "withheld": withheld, "count": len(shown) + len(withheld)}
 
+    def _resource_payload(self, rel, principal, query):
+        """Render one of the fixed, read-only MCP resource URIs."""
+        if not any(uri == "brain://" + rel for uri, *_ in const.MCP_FIXED_RESOURCES):
+            raise NotFound(f"resource {rel} not found")
+        session_principal = principal.get("kind") == "session"
+        seat = (board.resolve_agent(principal.get("seat")) if session_principal
+                else board.resolve_agent(board.seat()) or "operator")
+        workspace = (str(principal.get("workspace") or "") if session_principal
+                     else str(query.get("workspace") or ws_mod.default_workspace()))
+        role = (str(principal.get("role") or "") if session_principal
+                else board.role_of(seat, workspace))
+        task_id = str(principal.get("task_id") or "") if session_principal else ""
+        allowed = sorted(const.ROLE_TOOL_ALLOWLIST.get(role, ())) if session_principal else None
+
+        active = [item for item in coordination.list_sessions(
+            agent=seat, workspace=workspace, active_only=True)
+            if not task_id or str(item["fm"].get("task_id") or "") == task_id]
+        current = active[0] if active else None
+        if current is not None and not task_id:
+            task_id = str(current["fm"].get("task_id") or "")
+        fm = current["fm"] if current else {}
+        raw_files = fm.get("files") or []
+        leased_files = (list(raw_files) if isinstance(raw_files, (list, tuple)) else
+                        [item.strip() for item in str(raw_files).split(",") if item.strip()])
+
+        task_found = board.get_task(task_id, workspace) if task_id else None
+        task_record = task_found[1] if task_found else None
+        if rel == "session/BRIEF.md":
+            duties = {
+                "orchestrator": "Coordinate work, dispatch agents, and maintain the board.",
+                "planner": "Plan tasks, assign work, and move cards through planning.",
+                "builder": "Implement the assigned task and record durable findings.",
+                "reviewer": "Review claims and completed work; close approved tasks.",
+                "tester": "Verify behavior and record test evidence.",
+            }
+            tools = ", ".join(allowed or ()) if allowed is not None else "operator access"
+            return ("# READ-ONLY SESSION BRIEF\n\n"
+                    "This resource is read-only. Use the approved tools for changes.\n\n"
+                    f"- Seat: `{seat or 'operator'}`\n- Role: `{role}`\n"
+                    f"- Workspace: `{workspace}`\n- Task: `{task_id or '(idle)'}`\n"
+                    f"- Duty: {duties.get(role, 'Operate within the granted workspace scope.')}\n"
+                    f"- Allowed tools: {tools}\n\n## Workspace brief\n\n"
+                    f"{l0.read(workspace)}")
+        if rel == "session/whoami.json":
+            return {
+                "kind": principal.get("kind"),
+                "grant_id": principal.get("grant_id"),
+                "seat": seat,
+                "role": role,
+                "workspace": workspace,
+                "task_id": task_id,
+                "session_id": current["id"] if current else None,
+                "worktree": str(fm.get("worktree") or ""),
+                "leased_files": leased_files,
+            }
+        if rel == "session/work/task.md":
+            if not task_record:
+                return "# No active task\n\nThis session has no linked task card.\n"
+            return task_record["body"].strip() + "\n"
+        if rel == "session/work/spec.md":
+            spec_id = str(task_record["fm"].get("spec_id") or "") if task_record else ""
+            found = board.get_spec(spec_id, workspace) if spec_id else None
+            if not found:
+                return "# No linked specification\n\nThe active task has no available upstream spec.\n"
+            return found[1]["body"].strip() + "\n"
+        if rel == "session/work/leases.txt":
+            return "\n".join(leased_files) + ("\n" if leased_files else "")
+        if rel == "session/work/scratchpad.md":
+            notes = coordination.read_notes(workspace=workspace, limit=20)
+            lines = ["# READ-ONLY WORKSPACE SCRATCHPAD", "",
+                     "Recent workspace notes (read-only):", ""]
+            if notes:
+                for note in notes:
+                    lines.extend([f"## {note.get('created', '')} · {note.get('agent', 'unknown')}",
+                                  "", str(note.get("body") or "").strip(), ""])
+            else:
+                lines.append("No recent notes.")
+            return "\n".join(lines).rstrip() + "\n"
+        if rel == "workspace/board.md":
+            tasks = board.list_tasks(workspace=workspace)
+            groups = {status: [] for status in const.TASK_STATUSES}
+            for item in tasks:
+                status = str(item["fm"].get("status") or "backlog")
+                groups.setdefault(status, []).append(item)
+            lines = [f"# Workspace board: {workspace}", ""]
+            for status in const.TASK_STATUSES:
+                lines.extend([f"## {status}", ""])
+                for item in groups.get(status, []):
+                    lines.append(f"- **{item['id']}** — {item['fm'].get('title', 'Untitled task')} "
+                                 f"(`{item['fm'].get('agent') or 'unassigned'}`)")
+                if not groups.get(status):
+                    lines.append("- (empty)")
+                lines.append("")
+            return "\n".join(lines).rstrip() + "\n"
+        if rel == "workspace/claims.jsonl":
+            claims = self._claims({"workspace": workspace}).get("claims", [])[:500]
+            return "\n".join(json.dumps(item, ensure_ascii=False) for item in claims) + (
+                "\n" if claims else "")
+        raise NotFound(f"resource {rel} not found")
+
     def _recall(self, query):
         semantic = _flag(query.get("semantic"))
         graph = _flag(query.get("graph"))
@@ -1114,12 +1440,14 @@ class Handler(SimpleHTTPRequestHandler):
                 "target_agent": fm.get("target_agent", ""),
                 "test_status": fm.get("test_status", ""),
                 "workspace": session["workspace"],
+                "worktree": str(fm.get("worktree") or ""),
             })
         return out
 
     def _check_files(self, query):
         files = query.get("files", "")
-        conflicts = coordination.check_files(files, workspace=query.get("workspace", ""))
+        conflicts = coordination.check_files(files, workspace=query.get("workspace", ""),
+                                             worktree=query.get("worktree", ""))
         return {"ok": not conflicts, "files": files,
                 "conflicts": [{"file": target, **info} for target, info in conflicts]}
 
@@ -1733,15 +2061,27 @@ class Handler(SimpleHTTPRequestHandler):
 
     def do_POST(self):
         path = urlparse(self.path).path
-        if not self._mutation_authorized():
+        principal = self._mutation_authorized()
+        if principal is None:
             return
         mutation_lock = None
+        seat_context = None
         try:
             body = self._body()
+            query = self._query()
+            if (principal["kind"] == "session"
+                    and not self._enforce_session_post(path, body, query, principal)):
+                return
             mutation_lock = self._mutation_lock("POST", path,
-                                                body.get("workspace", "") or self._workspace())
+                                                body.get("workspace", "") or self._workspace(query))
             mutation_lock.__enter__()
-            actor, actor_seat = self._token_actor(body)
+            if principal["kind"] == "session":
+                actor_seat = board.resolve_agent(principal["seat"])
+                actor = f"session:{actor_seat}"
+                seat_context = board.seat_override(principal["seat"])
+                seat_context.__enter__()
+            else:
+                actor, actor_seat = self._token_actor(body)
             if path == "/api/tasks":
                 result = board.create_task(
                     title=body.get("title", ""), workspace=body.get("workspace", ""),
@@ -1920,13 +2260,23 @@ class Handler(SimpleHTTPRequestHandler):
                     workspace=body.get("workspace", ""),
                     force=bool(body.get("force")))})
             if path.startswith("/api/sessions/") and path.endswith("/end"):
-                return self._send({"success": True, **coordination.end(
+                ended = coordination.end(
                     path.split("/")[3], summary=body.get("summary", ""),
                     target_agent=body.get("target_agent", ""),
                     next_steps=body.get("next_steps", ""),
                     modified_files=body.get("modified_files", ""),
                     test_status=body.get("test_status", ""),
-                    workspace=body.get("workspace", ""))})
+                    workspace=body.get("workspace", ""))
+                if principal["kind"] == "session":
+                    grants.revoke_session_grant(principal["grant_id"],
+                                                reason="session_ended")
+                else:
+                    grants.revoke_session_grants_for(
+                        seat=str(ended.get("agent") or ""),
+                        workspace=str(ended.get("workspace") or body.get("workspace") or ""),
+                        task_id=str(ended.get("task_id") or ""),
+                        reason="session_ended")
+                return self._send({"success": True, **ended})
             if path.startswith("/api/claims/") and path.endswith("/elevate"):
                 return self._send({"success": True, **knowledge.elevate(
                     path.split("/")[3], maturity=body.get("maturity", "canonical"),
@@ -1966,6 +2316,8 @@ class Handler(SimpleHTTPRequestHandler):
         except Exception as exc:
             return self._error(exc, 500)
         finally:
+            if seat_context is not None:
+                seat_context.__exit__(None, None, None)
             if mutation_lock is not None:
                 mutation_lock.__exit__(None, None, None)
         return self._send({"error": f"unknown endpoint {path}"}, status=404)
@@ -1980,6 +2332,8 @@ class Handler(SimpleHTTPRequestHandler):
             if str(session["fm"].get("task_id")) == task_id:
                 coordination.end(session["id"], summary="terminated by operator",
                                  workspace=slug)
+        grants.revoke_session_grants_for(workspace=slug, task_id=task_id,
+                                         reason="task_terminated")
         return board.move(task_id, "done", workspace=slug, agent="operator",
                           notes="terminated by operator", force=True, actor=actor)
 
@@ -2019,6 +2373,8 @@ class Handler(SimpleHTTPRequestHandler):
         for session in coordination.list_sessions(workspace=slug, active_only=True):
             if str(session["fm"].get("task_id")) == task_id:
                 coordination.end(session["id"], summary="paused by operator", workspace=slug)
+        grants.revoke_session_grants_for(workspace=slug, task_id=task_id,
+                                         reason="task_paused")
         return board.move(task_id, "blocked", workspace=slug, actor=actor, notes="paused by operator")
 
     def _task_revalidate(self, task_id, body, actor):
@@ -2059,8 +2415,11 @@ class Handler(SimpleHTTPRequestHandler):
 
     def do_DELETE(self):
         path = urlparse(self.path).path
-        if not self._mutation_authorized():
+        principal = self._mutation_authorized()
+        if principal is None:
             return
+        if principal["kind"] == "session":
+            return self._error(BrainError("DELETE is operator-only"), status=403)
         mutation_lock = None
         try:
             mutation_lock = self._mutation_lock("DELETE", path, self._workspace())
@@ -2093,8 +2452,11 @@ class Handler(SimpleHTTPRequestHandler):
         return self._send({"error": f"unknown endpoint {path}"}, status=404)
 
     def do_PATCH(self):
-        if not self._mutation_authorized():
+        principal = self._mutation_authorized()
+        if principal is None:
             return
+        if principal["kind"] == "session":
+            return self._error(BrainError("PATCH is operator-only"), status=403)
         mutation_lock = self._mutation_lock("PATCH", urlparse(self.path).path, self._workspace())
         try:
             mutation_lock.__enter__()

@@ -51,6 +51,26 @@ PORT = int(os.environ.get("SECOND_BRAIN_PORT", "8000"))
 BASE = f"http://127.0.0.1:{PORT}"
 SEAT = os.environ.get("BRAIN_AGENT", "codex")
 PROTOCOL_VERSION = "2024-11-05"
+SESSION_TOKEN_ENV = "BRAIN_SESSION_TOKEN"
+_SESSION_POLICY_CACHE = {}
+FIXED_RESOURCES = (
+    ("brain://session/BRIEF.md", "text/markdown", 5000,
+     "Role duties, L0 brief, and read-only rules"),
+    ("brain://session/whoami.json", "application/json", 0,
+     "Bound seat, role, workspace, and active session"),
+    ("brain://session/work/task.md", "text/markdown", 0,
+     "Active task card for this session"),
+    ("brain://session/work/spec.md", "text/markdown", 5000,
+     "Upstream spec linked to the active task"),
+    ("brain://session/work/leases.txt", "text/plain", 0,
+     "Currently leased files for this session"),
+    ("brain://session/work/scratchpad.md", "text/markdown", 0,
+     "Recent context notes for this workspace/task"),
+    ("brain://workspace/board.md", "text/markdown", 0,
+     "Workspace kanban snapshot"),
+    ("brain://workspace/claims.jsonl", "application/x-ndjson", 0,
+     "Active workspace + global claims"),
+)
 
 
 class GapError(Exception):
@@ -60,8 +80,31 @@ class GapError(Exception):
 # ---- REST plumbing --------------------------------------------------------
 
 def _token():
+    # A scoped token is selected per call so one shim process can serve many clients.
+    if SESSION_TOKEN_ENV in os.environ:
+        return os.environ.get(SESSION_TOKEN_ENV, "").strip()
     # read at call time, never printed, never cached
     return (_vault() / ".trust" / "http-token").read_text(encoding="utf-8").strip()
+
+
+def reset_session_cache():
+    _SESSION_POLICY_CACHE.clear()
+
+
+def _session_policy():
+    token = _token()
+    key = (token, BASE)
+    if key not in _SESSION_POLICY_CACHE:
+        if token.startswith("sbg_"):
+            policy = _get("/api/session/policy", {"client": "mcpfs"})
+            if not isinstance(policy, dict) or policy.get("kind") != "session":
+                raise RuntimeError("invalid session policy response")
+            if not isinstance(policy.get("allowed_tools"), list):
+                raise RuntimeError("session policy is missing allowed_tools")
+            _SESSION_POLICY_CACHE[key] = policy
+        else:
+            _SESSION_POLICY_CACHE[key] = {"kind": "operator", "allowed_tools": None}
+    return _SESSION_POLICY_CACHE[key]
 
 
 def _rest(method, path, params=None, body=None, raw=False):
@@ -77,7 +120,7 @@ def _rest(method, path, params=None, body=None, raw=False):
     req = urllib.request.Request(url, data=data, headers=headers, method=method)
     for attempt in range(5):
         try:
-            with urllib.request.urlopen(req, timeout=60) as resp:
+            with urllib.request.urlopen(req, timeout=5) as resp:
                 payload = resp.read().decode("utf-8")
             break
         except urllib.error.HTTPError as exc:
@@ -126,14 +169,50 @@ def default_workspace():
 
 def _scope(a):
     """Scoped GET endpoints demand workspace=<slug> or all=1 (server-enforced)."""
-    if a.get("all_workspaces"):
+    if a.get("all_workspaces") or a.get("all"):
+        if _session_policy().get("kind") == "session":
+            _workspace_arg(a)
         return {"all": True}
-    return {"workspace": a.get("workspace") or default_workspace()}
+    return {"workspace": _workspace_arg(a, allow_empty_operator=False)}
+
+
+def _canonical_seat(value):
+    value = str(value or "").strip().lower()
+    aliases = {"claude-code": "claude", "qoder-cli": "qoder", "qodercli": "qoder",
+               "antigravity": "agy", "antigravity-cli": "agy",
+               "antigravity-ide": "agy", "open-code": "opencode"}
+    return aliases.get(value, value)
+
+
+def _actor_arg(a, field="agent"):
+    policy = _session_policy()
+    requested = str(a.get(field) or "").strip()
+    if policy.get("kind") == "session":
+        seat = str(policy.get("seat") or "")
+        if requested and _canonical_seat(requested) != _canonical_seat(seat):
+            raise GapError(f"ROLE GATE: session seat {seat} cannot act as {requested}")
+        return seat
+    return requested or SEAT
+
+
+def _workspace_arg(a, allow_empty_operator=True):
+    policy = _session_policy()
+    requested = str(a.get("workspace") or "").strip()
+    if policy.get("kind") == "session":
+        if a.get("all_workspaces") or a.get("all"):
+            raise GapError("ROLE GATE: session grants cannot access all workspaces")
+        workspace = str(policy.get("workspace") or "")
+        if requested and requested != workspace:
+            raise GapError("ROLE GATE: session grant is bound to another workspace")
+        return workspace
+    if requested:
+        return requested
+    return "" if allow_empty_operator else default_workspace()
 
 
 def _agent_arg(a):
     # the calling seat, unless the caller explicitly named one
-    return a.get("agent") or SEAT
+    return _actor_arg(a)
 
 
 def _refuse(param, endpoint):
@@ -145,8 +224,8 @@ def _refuse(param, endpoint):
 # ---- tool handlers (mapped surface) ----------------------------------------
 
 def h_bootstrap(a):
-    return _jout(_get("/agent/bootstrap", {"agent": a.get("agent", ""),
-                                           "workspace": a.get("workspace", "")},
+    return _jout(_get("/agent/bootstrap", {"agent": _actor_arg(a),
+                                           "workspace": _workspace_arg(a)},
                       raw=True))
 
 
@@ -173,14 +252,15 @@ def h_post(a):
                                       "project": a.get("project", ""),
                                       "tags": a.get("tags", ""),
                                       "topic": a.get("topic", ""),
-                                      "agent": _agent_arg(a),
-                                      "workspace": a.get("workspace", "")}))
+                                      "agent": _actor_arg(a),
+                                      "workspace": _workspace_arg(a)}))
 
 
 def h_read(a):
     params = _scope(a)
     params.update({"q": a.get("query", ""), "project": a.get("project", ""),
-                   "agent": a.get("agent", ""), "topic": a.get("topic", ""),
+                   "agent": _actor_arg(a) if a.get("agent") else "",
+                   "topic": a.get("topic", ""),
                    "limit": a.get("limit", 0)})
     return _jout(_get("/api/notes", params))
 
@@ -204,33 +284,41 @@ def h_claim(a):
                                        "tags": a.get("tags", ""),
                                        "confidence": a.get("confidence", 0.9),
                                        "scope": a.get("scope", ""),
-                                       "workspace": a.get("workspace", "")}))
+                                       "workspace": _workspace_arg(a)}))
 
 
 def h_task_create(a):
+    policy = _session_policy()
+    target_agent = (a.get("agent", "") if policy.get("kind") == "session"
+                    else _agent_arg(a))
     return _jout(_post("/api/tasks", {"title": a.get("title", ""),
                                       "project": a.get("project", ""),
                                       "spec_id": a.get("spec_id", ""),
-                                      "agent": _agent_arg(a),
+                                      "agent": target_agent,
                                       "phase": a.get("phase", ""),
                                       "files": a.get("files", ""),
-                                      "workspace": a.get("workspace", "")}))
+                                      "workspace": _workspace_arg(a)}))
 
 
 def h_move(a):
+    policy = _session_policy()
+    target_agent = (a.get("agent", "")
+                    if policy.get("kind") == "session"
+                    and policy.get("role") in ("planner", "orchestrator")
+                    else _agent_arg(a))
     return _jout(_post(f"/api/tasks/{a.get('task_id', '')}/move",
                        {"status": a.get("status", ""),
-                        "agent": _agent_arg(a),
+                        "agent": target_agent,
                         "notes": a.get("notes", ""),
                         "tests": a.get("tests", ""),
-                        "workspace": a.get("workspace", "")}))
+                        "workspace": _workspace_arg(a)}))
 
 
 def h_tasks(a):
     data = _get("/api/tasks", _scope(a) | {"project": a.get("project", ""),
                                            "status": a.get("status", "")})
     if a.get("agent"):
-        needle = a["agent"].lower()
+        needle = _actor_arg(a).lower()
         data = [t for t in data if needle in (
             str(t.get("agent", "")).lower(),
             str((t.get("assignee") or {}).get("name", "")).lower(),
@@ -245,27 +333,30 @@ def h_specs(a):
 def h_dispatch(a):
     if a.get("wait"):
         _refuse("wait", "/api/dispatch")
+    policy = _session_policy()
+    target_agent = (a.get("agent", "") if policy.get("kind") == "session"
+                    else _agent_arg(a))
     return _jout(_post("/api/dispatch", {"task_id": a.get("task_id", ""),
-                                         "agent": _agent_arg(a),
+                                         "agent": target_agent,
                                          "tab": a.get("open_tab", False),
-                                         "workspace": a.get("workspace", "")}))
+                                         "workspace": _workspace_arg(a)}))
 
 
 def h_auto_cycle(a):
     return _jout(_post("/api/auto-cycle", {"project": a.get("project", ""),
-                                           "workspace": a.get("workspace", ""),
+                                           "workspace": _workspace_arg(a),
                                            "tab": a.get("open_tab", False)}))
 
 
 def h_runs(a):
-    data = _get("/api/runs", {"workspace": a.get("workspace", "")})
+    data = _get("/api/runs", {"workspace": _workspace_arg(a)})
     limit = a.get("limit", 0)
     return _jout(data[:limit] if limit else data)
 
 
 def h_squad(a):
     action = a.get("action") or "show"
-    ws = a.get("workspace") or default_workspace()
+    ws = _workspace_arg(a, allow_empty_operator=False)
     if a.get("name"):
         _refuse("name", "/api/squad*")
     if a.get("reason") and action == "claim":
@@ -274,11 +365,11 @@ def h_squad(a):
         return _jout(_get("/api/squad", {"workspace": ws}))
     if action == "set":
         return _jout(_post("/api/squad/role", {"role": a.get("role", ""),
-                                               "agent": a.get("agent", ""),
+                                               "agent": _actor_arg(a),
                                                "workspace": ws}))
     if action == "claim":
         return _jout(_post("/api/squad/claim", {"role": a.get("role", ""),
-                                                "agent": a.get("agent", ""),
+                                                "agent": _actor_arg(a),
                                                 "workspace": ws}))
     if action == "auto":
         return _jout(_post("/api/squad/auto", {"workspace": ws,
@@ -289,14 +380,14 @@ def h_squad(a):
 
 def h_role(a):
     action = a.get("action") or "show"
-    ws = a.get("workspace") or default_workspace()
+    ws = _workspace_arg(a, allow_empty_operator=False)
     if a.get("reason"):
         _refuse("reason", "/api/squad/role + /api/squad/auto")
     if action == "show":
         return _jout(_get("/api/seats", {"workspace": ws}))
     if action == "claim":
         return _jout(_post("/api/squad/role", {"role": a.get("role", ""),
-                                               "agent": a.get("agent", ""),
+                                               "agent": _actor_arg(a),
                                                "workspace": ws}))
     if action == "auto":
         return _jout(_post("/api/squad/auto", {"workspace": ws,
@@ -306,25 +397,26 @@ def h_role(a):
 
 def h_status(a):
     if a.get("workspace"):
+        _workspace_arg(a)
         _refuse("workspace", "/api/status (vault-wide only)")
     return _jout(_get("/api/status"))
 
 
 def h_sweep(a):
-    return _jout(_post("/api/sweep", {"workspace": a.get("workspace", ""),
+    return _jout(_post("/api/sweep", {"workspace": _workspace_arg(a),
                                       "commit": a.get("commit", False)}))
 
 
 def h_brief(a):
-    return _jout(_get("/api/brief", {"workspace": a.get("workspace", "")},
+    return _jout(_get("/api/brief", {"workspace": _workspace_arg(a)},
                       raw=True))
 
 
 # ---- round-2 handlers (the former mapping gaps) ----------------------------
 
 def h_whoami(a):
-    return _jout(_get("/api/whoami", {"agent": a.get("agent", ""),
-                                      "workspace": a.get("workspace", "")}))
+    return _jout(_get("/api/whoami", {"agent": _actor_arg(a),
+                                      "workspace": _workspace_arg(a)}))
 
 
 def h_doctor(a):
@@ -333,24 +425,24 @@ def h_doctor(a):
 
 def h_start(a):
     return _jout(_post("/api/sessions", {
-        "agent": _agent_arg(a), "project": a.get("project", ""),
+        "agent": _actor_arg(a), "project": a.get("project", ""),
         "task": a.get("task", ""), "task_id": a.get("task_id", ""),
         "files": a.get("files", ""), "branch": a.get("branch", ""),
         "worktree": a.get("worktree", ""), "lease_mins": a.get("lease_mins", 0),
-        "force": bool(a.get("force")), "workspace": a.get("workspace", "")}))
+        "force": bool(a.get("force")), "workspace": _workspace_arg(a)}))
 
 
 def h_update(a):
     return _jout(_post(f"/api/sessions/{a.get('session_id', '')}/update", {
         "progress": a.get("progress", ""), "files": a.get("files", ""),
         "extend_lease_mins": a.get("extend_lease_mins", 0),
-        "workspace": a.get("workspace", "")}))
+        "workspace": _workspace_arg(a)}))
 
 
 def h_reserve(a):
     return _jout(_post(f"/api/sessions/{a.get('session_id', '')}/reserve", {
         "files": a.get("files", ""), "lease_mins": a.get("lease_mins", 0),
-        "force": bool(a.get("force")), "workspace": a.get("workspace", "")}))
+        "force": bool(a.get("force")), "workspace": _workspace_arg(a)}))
 
 
 def h_end(a):
@@ -359,20 +451,22 @@ def h_end(a):
         "next_steps": a.get("next_steps", ""),
         "modified_files": a.get("modified_files", ""),
         "test_status": a.get("test_status", ""),
-        "workspace": a.get("workspace", "")}))
+        "workspace": _workspace_arg(a)}))
 
 
 def h_sessions(a):
     params = _scope(a)
-    params.update({"agent": a.get("agent", ""), "project": a.get("project", ""),
+    params.update({"agent": _actor_arg(a) if a.get("agent") else "",
+                   "project": a.get("project", ""),
                    "active": a.get("active_only", False)})
     return _jout(_get("/api/sessions", params))
 
 
 def h_check_files(a):
     params = {"files": a.get("files", "")}
-    if a.get("workspace"):
-        params["workspace"] = a["workspace"]
+    workspace = _workspace_arg(a)
+    if workspace:
+        params["workspace"] = workspace
     return _jout(_get("/api/check-files", params))
 
 
@@ -381,7 +475,8 @@ def h_wait(a):
     the timeout expires. No server SSE; a timeout is reported, never faked."""
     timeout = int(a.get("timeout") or 60)
     params = _scope(a)
-    params.update({"topic": a.get("topic", ""), "agent": a.get("agent", ""),
+    params.update({"topic": a.get("topic", ""),
+                   "agent": _actor_arg(a) if a.get("agent") else "",
                    "limit": 50})
     after = str(a.get("after", "") or "")
     deadline = time.time() + timeout
@@ -403,28 +498,30 @@ def h_wait(a):
 def h_elevate(a):
     return _jout(_post(f"/api/claims/{a.get('claim_id', '')}/elevate", {
         "maturity": a.get("maturity", "canonical"), "note": a.get("note", ""),
-        "workspace": a.get("workspace", "")}))
+        "workspace": _workspace_arg(a)}))
 
 
 def h_review(a):
     return _jout(_post(f"/api/claims/{a.get('claim_id', '')}/review", {
-        "note": a.get("note", ""), "workspace": a.get("workspace", "")}))
+        "note": a.get("note", ""), "workspace": _workspace_arg(a)}))
 
 
 def h_dispute(a):
     return _jout(_post(f"/api/claims/{a.get('claim_id', '')}/dispute", {
-        "reason": a.get("reason", ""), "by": a.get("by", "")}))
+        "reason": a.get("reason", ""), "by": _actor_arg(a, "by"),
+        "workspace": _workspace_arg(a)}))
 
 
 def h_supersede(a):
     return _jout(_post(f"/api/claims/{a.get('claim_id', '')}/supersede", {
-        "new_claim_id": a.get("new_claim_id", "")}))
+        "new_claim_id": a.get("new_claim_id", ""),
+        "workspace": _workspace_arg(a)}))
 
 
 def h_promote(a):
     return _jout(_post("/api/promote", {
         "context_id": a.get("context_id", ""), "confidence": a.get("confidence", 0.9),
-        "tags": a.get("tags", ""), "workspace": a.get("workspace", "")}))
+        "tags": a.get("tags", ""), "workspace": _workspace_arg(a)}))
 
 
 def h_related(a):
@@ -433,25 +530,26 @@ def h_related(a):
 
 def h_verify(a):
     params = {"id": a.get("claim_id", "")}
-    if a.get("workspace"):
-        params["workspace"] = a["workspace"]
+    workspace = _workspace_arg(a)
+    if workspace:
+        params["workspace"] = workspace
     return _jout(_get("/api/verify", params))
 
 
 def h_next(a):
     return _jout(_get("/api/next", _scope(a) | {
-        "agent": a.get("agent", ""), "project": a.get("project", "")}))
+        "agent": _actor_arg(a), "project": a.get("project", "")}))
 
 
 def h_route(a):
     return _jout(_get("/api/route", _scope(a) | {
-        "agent": a.get("agent", ""), "prompt": a.get("prompt", ""),
+        "agent": _actor_arg(a), "prompt": a.get("prompt", ""),
         "project": a.get("project", "")}))
 
 
 def h_models(a):
     return _jout(_get("/api/models", {"action": a.get("action", ""),
-                                      "agent": a.get("agent", ""),
+                                      "agent": _actor_arg(a) if a.get("agent") else "",
                                       "prompt": a.get("prompt", ""),
                                       "role": a.get("role", ""),
                                       "files": a.get("files", "")}))
@@ -462,15 +560,15 @@ def h_spec_create(a):
                                       "spec": a.get("spec", ""),
                                       "project": a.get("project", ""),
                                       "phases": a.get("phases", ""),
-                                      "workspace": a.get("workspace", "")}))
+                                      "workspace": _workspace_arg(a)}))
 
 
 def h_mission_control_state(a):
-    return _jout(_get("/api/mission-control/state", {"workspace": a.get("workspace", "")}))
+    return _jout(_get("/api/mission-control/state", {"workspace": _workspace_arg(a)}))
 
 
 def h_capabilities(a):
-    return _jout(_get("/api/mission-control/capabilities", {"workspace": a.get("workspace", "")}))
+    return _jout(_get("/api/mission-control/capabilities", {"workspace": _workspace_arg(a)}))
 
 
 HANDLERS = {
@@ -639,10 +737,42 @@ TOOLS = [{
 } for name, desc, schema in TOOL_DEFS]
 
 
+def visible_tools():
+    policy = _session_policy()
+    allowed = policy.get("allowed_tools")
+    if policy.get("kind") != "session":
+        return list(TOOLS)
+    visible = set(allowed)
+    return [tool for tool in TOOLS if tool["name"] in visible]
+
+
+def _resource_list():
+    return [{"uri": uri, "name": uri.rsplit("/", 1)[-1],
+             "mimeType": mime, "description": description,
+             "_meta": {"ttlMs": ttl_ms}}
+            for uri, mime, ttl_ms, description in FIXED_RESOURCES]
+
+
+def _resource_read(uri):
+    resource = next((item for item in FIXED_RESOURCES if item[0] == uri), None)
+    if resource is None:
+        raise KeyError(f"unknown resource URI: {uri}")
+    rel = uri[len("brain://"):]
+    path = "/api/resources/" + urllib.parse.quote(rel, safe="/")
+    payload = _get(path)
+    text = payload if isinstance(payload, str) else json.dumps(
+        payload, ensure_ascii=False, indent=2)
+    return {"contents": [{"uri": uri, "mimeType": resource[1], "text": text}]}
+
+
 def call_tool(name, args):
     handler = HANDLERS.get(name)
     if handler is None:
         raise GapError(f"unknown tool: {name}")
+    policy = _session_policy()
+    allowed = policy.get("allowed_tools")
+    if policy.get("kind") == "session" and name not in allowed:
+        raise GapError(f"ROLE GATE: role {policy.get('role')} cannot call {name}")
     return handler(args or {})
 
 
@@ -655,12 +785,30 @@ def handle(msg):
         asked = (msg.get("params") or {}).get("protocolVersion") or PROTOCOL_VERSION
         return {"jsonrpc": "2.0", "id": mid, "result": {
             "protocolVersion": asked,
-            "capabilities": {"tools": {"listChanged": False}},
+            "capabilities": {"tools": {"listChanged": False},
+                             "resources": {"subscribe": False,
+                                           "listChanged": False}},
             "serverInfo": {"name": "second-brain-http", "version": "1.0"}}}
     if method == "ping":
         return {"jsonrpc": "2.0", "id": mid, "result": {}}
     if method == "tools/list":
-        return {"jsonrpc": "2.0", "id": mid, "result": {"tools": TOOLS}}
+        try:
+            tools = visible_tools()
+            return {"jsonrpc": "2.0", "id": mid, "result": {"tools": tools}}
+        except Exception as exc:
+            return {"jsonrpc": "2.0", "id": mid,
+                    "error": {"code": -32002, "message": str(exc)}}
+    if method == "resources/list":
+        return {"jsonrpc": "2.0", "id": mid,
+                "result": {"resources": _resource_list()}}
+    if method == "resources/read":
+        params = msg.get("params") or {}
+        try:
+            result = _resource_read(str(params.get("uri") or ""))
+            return {"jsonrpc": "2.0", "id": mid, "result": result}
+        except Exception as exc:
+            return {"jsonrpc": "2.0", "id": mid,
+                    "error": {"code": -32002, "message": str(exc)}}
     if method == "tools/call":
         params = msg.get("params") or {}
         try:
