@@ -30,16 +30,20 @@ def _split(files) -> list:
     return [str(f).strip() for f in raw if str(f).strip()]
 
 
-def _conflicts(files, slugs, exclude_session: str = "") -> list:
+def _conflicts(files, slugs, exclude_session: str = "", worktree=None) -> list:
     """Which of `files` fall inside another live session's lease.
 
     `store.check_files` compares lease strings verbatim, so a session that leased `src/`
     left every file underneath it looking free, and a lease taken on `src/a` was answered
     by a request for `src/anything`. Matching goes through `board.lease_covers` — the same
-    rule the evidence gate uses — so one path rule governs both.
+    rule the evidence gate uses — so one path rule governs both. `worktree` is the tree
+    the caller writes in: None means "here", "" means "unknown" (never filtered).
     """
-    return board.lease_conflicts(_split(files), store.build_locks(slugs),
-                                 exclude_session=exclude_session)
+    if worktree is None:
+        worktree = board.current_worktree()
+    return board.lease_conflicts(_split(files),
+                                 store.build_locks(slugs, worktree=worktree),
+                                 exclude_session=exclude_session, worktree=worktree)
 
 
 def _may_touch(session, slug: str, action: str = "") -> None:
@@ -80,21 +84,24 @@ def start(agent: str, workspace: str = "", project: str = "", task: str = "",
                                task_id=task_id, claimed=agent)
 
     targets = _split(files)
+    lease_mins = int(lease_mins or (cfg or {}).get("session", {}).get(
+        "default_lease_mins", const.DEFAULT_LEASE_MINS))
+    lease_expires = stamp(minutes=lease_mins) if targets else ""
+    if branch == "" or worktree == "":
+        from . import vcs
+        if branch == "":
+            branch = vcs.current_branch()
+        # Which checkout this work is in. A parallel `git worktree` (one per T3 Code
+        # thread) holds its own copy of every path, so the lease names its tree.
+        worktree = worktree or vcs.toplevel()
     if targets and not force:
-        conflicts = _conflicts(targets, [slug])
+        conflicts = _conflicts(targets, [slug], worktree=worktree)
         if conflicts:
             holder = conflicts[0][1]["agent"]
             events.emit("LEASE_DENIED", stage="AUTHORIZE", actor=f"agent:{agent}",
                         workspace=slug, task_id=task_id,
                         payload={"requested_files": targets, "conflicts": [path for path, _ in conflicts], "holder": holder})
             raise LeaseConflict([path for path, _ in conflicts], holder)
-
-    lease_mins = int(lease_mins or (cfg or {}).get("session", {}).get(
-        "default_lease_mins", const.DEFAULT_LEASE_MINS))
-    lease_expires = stamp(minutes=lease_mins) if targets else ""
-    if branch == "":
-        from . import vcs
-        branch = vcs.current_branch()
 
     session_id = store.new_id("sessions")
     started = now()
@@ -160,7 +167,8 @@ def update(session_id: str, progress: str = "", files="", extend_lease: int = 0,
 
     targets = _split(files)
     if targets:
-        conflicts = _conflicts(targets, [slug], exclude_session=session_id)
+        conflicts = _conflicts(targets, [slug], exclude_session=session_id,
+                               worktree=session["fm"].get("worktree", ""))
         if conflicts:
             raise LeaseConflict([path for path, _ in conflicts], conflicts[0][1]["agent"])
         session["fm"]["files"] = targets
@@ -200,7 +208,8 @@ def reserve(session_id: str, files, lease_mins: int = 0, workspace: str = "",
     if not targets:
         raise BrainError("nothing to reserve")
     if not force:
-        conflicts = _conflicts(targets, [slug], exclude_session=session_id)
+        conflicts = _conflicts(targets, [slug], exclude_session=session_id,
+                               worktree=session["fm"].get("worktree", ""))
         if conflicts:
             holder = conflicts[0][1]["agent"]
             events.emit("LEASE_DENIED", stage="AUTHORIZE",
@@ -352,9 +361,10 @@ def list_sessions(agent: str = "", workspace: str = "", project: str = "",
     return sorted(sessions, key=lambda s: str(s["fm"].get("started") or ""), reverse=True)
 
 
-def check_files(files, workspace: str = "", exclude_session: str = "") -> list:
+def check_files(files, workspace: str = "", exclude_session: str = "",
+                worktree=None) -> list:
     slug = workspace or ws_mod.default_workspace()
-    return _conflicts(files, ws_mod.read_scope(slug), exclude_session)
+    return _conflicts(files, ws_mod.read_scope(slug), exclude_session, worktree=worktree)
 
 
 OPERATOR = board.OPERATOR

@@ -8,6 +8,7 @@ Rules the previous implementation broke:
   * committing is policy (`vcs.auto_commit`), not an unconditional side effect
 """
 
+import os
 import subprocess
 from pathlib import Path
 from . import paths
@@ -28,6 +29,23 @@ def _git(args, cwd=None):
 def is_repo(path=None) -> bool:
     target = Path(path or paths.vault_path())
     return (target / ".git").exists()
+
+
+_TOPLEVEL = {}
+
+
+def toplevel(cwd=None) -> str:
+    """Absolute working-tree root of the repo containing `cwd`, or "" outside git.
+
+    A `git worktree` checkout has its own root and its own `src/a.py`, so a lease has to
+    name the tree it was taken in or two parallel checkouts block each other.
+    """
+    key = str(cwd or os.getcwd())
+    if key not in _TOPLEVEL:
+        result = _git(["rev-parse", "--show-toplevel"], cwd=key)
+        _TOPLEVEL[key] = (result.stdout.strip().replace("\\", "/").rstrip("/")
+                          if result.returncode == 0 else "")
+    return _TOPLEVEL[key]
 
 
 def status(paths=None) -> str:

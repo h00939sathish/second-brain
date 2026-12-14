@@ -298,16 +298,21 @@ def split_files(value) -> list:
     return [str(item).strip() for item in raw if str(item).strip()]
 
 
-def build_locks(workspaces=None):
+def build_locks(workspaces=None, worktree=None):
     """file -> {session_id, agent, project, workspace, expires, remaining_mins}.
 
     A lease counts only while the session is active *and* the lease timestamp is in
-    the future, so a crashed agent cannot hold a file forever.
+    the future, so a crashed agent cannot hold a file forever. `worktree` keeps only the
+    leases taken in that tree: this map is keyed by path, so two checkouts of one repo
+    leasing `src/a.py` would otherwise overwrite each other and one of them would vanish.
     """
+    from .board import same_working_tree  # board imports this module; defer the cycle
     locks = {}
     for session in active_sessions(workspaces):
         targets = split_files(session["fm"].get("files"))
         if not targets:
+            continue
+        if not same_working_tree(session["fm"].get("worktree", ""), worktree or ""):
             continue
         expires_at = parse_ts(session["fm"].get("lease_expires"))
         if expires_at is None:
@@ -321,6 +326,7 @@ def build_locks(workspaces=None):
                 "agent": session["fm"].get("agent", "?"),
                 "project": session["fm"].get("project", ""),
                 "workspace": session["workspace"],
+                "worktree": session["fm"].get("worktree", ""),
                 "expires": session["fm"].get("lease_expires", ""),
                 "remaining_mins": int(remaining // 60),
             }

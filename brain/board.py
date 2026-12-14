@@ -344,16 +344,40 @@ def lease_covers(leased, path) -> bool:
     return bool(needle) and (target == needle or target.startswith(needle + "/"))
 
 
-def lease_conflicts(requested, locks, exclude_session: str = "") -> list:
+def same_working_tree(a: str, b: str) -> bool:
+    """Is a lease taken in working tree `a` relevant to a writer in tree `b`?
+
+    A lease is a claim about bytes on disk. Two worktrees of one repo — which is how each
+    T3 Code thread isolates itself — hold a `src/a.py` each, so a lease in one must not
+    block the other. An unknown root keeps the old, conservative answer. Roots are compared
+    as absolute paths, never through `normalise_path`: that one collapses the vault root to
+    "", which would read as "unknown" and restore the false conflict this exists to stop.
+    """
+    if not a or not b:
+        return True
+    return os.path.normcase(os.path.normpath(str(a))) == os.path.normcase(os.path.normpath(str(b)))
+
+
+def current_worktree() -> str:
+    from . import vcs
+    return vcs.toplevel()
+
+
+def lease_conflicts(requested, locks, exclude_session: str = "", worktree=None) -> list:
     """Which of `requested` fall inside somebody else's live lease.
 
     `locks` is `store.build_locks` output, so an expired or abandoned lease stops counting
-    here exactly where it does everywhere else.
+    here exactly where it does everywhere else. `worktree` is the requester's working-tree
+    root; None means "wherever I am now", "" means "unknown, do not filter".
     """
+    if worktree is None:
+        worktree = current_worktree()
     hits = []
     for want in _as_list(requested):
         for leased, info in (locks or {}).items():
             if exclude_session and info.get("session_id") == exclude_session:
+                continue
+            if not same_working_tree(info.get("worktree", ""), worktree):
                 continue
             if lease_covers(leased, want):
                 hits.append((want, info))
@@ -368,10 +392,13 @@ def live_leases_on(slug: str, task_id: str, files=(), asker: str = "") -> list:
     nobody is inside is a chore, and taking one over while somebody is writing it is a
     theft.
     """
-    locks = store.build_locks([slug])
+    locks = store.build_locks([slug], worktree=current_worktree())
     card_files = _as_list(files)
+    here = current_worktree()
     offenders = []
     for session in store.active_sessions([slug]):
+        if not same_working_tree(session["fm"].get("worktree", ""), here):
+            continue
         held = [path for path, info in locks.items() if info.get("session_id") == session["id"]]
         if not held:
             continue

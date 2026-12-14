@@ -131,6 +131,70 @@ class TestInv001LeaseOwnership(unittest.TestCase):
         self.assertFalse(board.lease_covers("src/a", "src/anything.py"),
                          "a prefix without the separator is not a directory")
 
+
+class TestInv001WorkingTrees(unittest.TestCase):
+    """INV-001.10: a lease names the working tree it was taken in.
+
+    Two `git worktree` checkouts of one repo hold a `src/auth.py` each. A lease protecting
+    one of them must not block the other, and a lease inside one tree must still contend
+    with every writer in that same tree.
+    """
+
+    WT_A = "C:/repo/.t3/wt-a"
+    WT_B = "C:/repo/.t3/wt-b"
+
+    def setUp(self):
+        h.reset_vault()
+        self.slug = h.fresh_workspace("inv001")
+
+    def test_parallel_worktrees_lease_the_same_path(self):
+        coordination.start(agent="opencode", workspace=self.slug, files="src/auth.py",
+                           worktree=self.WT_A)
+        second = coordination.start(agent="claude", workspace=self.slug,
+                                    files="src/auth.py", worktree=self.WT_B)
+        self.assertTrue(second["id"], "the same path in another tree is not the same file")
+
+    def test_one_working_tree_still_contends_with_itself(self):
+        coordination.start(agent="opencode", workspace=self.slug, files="src/auth.py",
+                           worktree="C:/repo")
+        with self.assertRaises(LeaseConflict):
+            coordination.start(agent="claude", workspace=self.slug, files="src/auth.py",
+                               worktree="C:/repo")
+
+    def test_the_guard_answers_for_the_callers_tree_only(self):
+        coordination.start(agent="opencode", workspace=self.slug, files="src/auth.py",
+                           worktree=self.WT_A)
+        self.assertTrue(coordination.check_files(["src/auth.py"], workspace=self.slug,
+                                                 worktree=self.WT_A))
+        self.assertEqual(coordination.check_files(["src/auth.py"], workspace=self.slug,
+                                                  worktree=self.WT_B), [])
+
+    def test_two_trees_leasing_one_path_do_not_mask_each_other(self):
+        """The lock map is keyed by path: without the tree it holds one of them only."""
+        coordination.start(agent="opencode", workspace=self.slug, files="src/auth.py",
+                           worktree=self.WT_A)
+        coordination.start(agent="claude", workspace=self.slug, files="src/auth.py",
+                           worktree=self.WT_B)
+        self.assertTrue(coordination.check_files(["src/auth.py"], workspace=self.slug,
+                                                 worktree=self.WT_A))
+        self.assertTrue(coordination.check_files(["src/auth.py"], workspace=self.slug,
+                                                 worktree=self.WT_B))
+
+    def test_a_lease_with_no_recorded_tree_keeps_blocking(self):
+        """Legacy sessions cannot say which tree they meant, so they stay conservative."""
+        locks = {"src/auth.py": {"session_id": "s1", "agent": "opencode", "worktree": ""}}
+        self.assertTrue(board.lease_conflicts(["src/auth.py"], locks, worktree=self.WT_A))
+
+    def test_the_main_checkout_and_a_worktree_do_not_contend(self):
+        """The vault root itself is a working tree, and its normalised form is "" — that
+        empty string must not be read as "unknown tree" and block a sibling worktree."""
+        main = str(h.VAULT)
+        self.assertTrue(board.same_working_tree(main, main.replace("\\", "/")))
+        self.assertFalse(board.same_working_tree(main, self.WT_A))
+        locks = {"src/auth.py": {"session_id": "s1", "agent": "opencode", "worktree": main}}
+        self.assertEqual(board.lease_conflicts(["src/auth.py"], locks, worktree=self.WT_A), [])
+        self.assertTrue(board.lease_conflicts(["src/auth.py"], locks, worktree=main))
+
         coordination.start(agent="opencode", workspace=self.slug, files="src")
         conflicts = coordination.check_files("src/auth.py", workspace=self.slug)
         self.assertEqual([path for path, _ in conflicts], ["src/auth.py"],
