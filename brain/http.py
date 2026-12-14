@@ -12,6 +12,7 @@ Differences from the previous server worth calling out:
 * every list endpoint accepts `?workspace=`; `/api/workspaces` describes the scopes.
 """
 
+import io
 import hmac
 import json
 import mimetypes
@@ -19,12 +20,14 @@ import os
 import secrets
 import sys
 import time
+from contextlib import nullcontext
 from datetime import datetime, timezone
+from email.message import Message
 from http.cookies import SimpleCookie
 from http.server import SimpleHTTPRequestHandler
 from http.server import ThreadingHTTPServer as _BaseHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, unquote, urlparse
+from urllib.parse import parse_qs, unquote, urlencode, urlparse
 
 from . import paths
 from . import (agents, board, const, coordination, daemon, deliberation, dispatch, events,
@@ -193,6 +196,122 @@ class Handler(SimpleHTTPRequestHandler):
         host_port = host_parsed.port or 80
         return (parsed.hostname.lower() == host_parsed.hostname.lower()
                 and origin_port == host_port)
+
+    def _mcp_host_allowed(self) -> bool:
+        """Accept local MCP hosts and explicit operator configured host aliases."""
+        host = str(self.headers.get("Host") or "").strip().lower()
+        if not host:
+            return False
+        try:
+            parsed = urlparse("//" + host)
+            hostname = (parsed.hostname or "").lower()
+            port = parsed.port
+        except ValueError:
+            return False
+        if (not hostname or parsed.username is not None or parsed.password is not None
+                or parsed.path or parsed.query or parsed.fragment):
+            return False
+        if hostname in ("127.0.0.1", "localhost", "::1"):
+            return True
+        configured = os.environ.get("BRAIN_HTTP_ALLOWED_HOSTS", "")
+        for item in configured.split(","):
+            allowed = item.strip().lower()
+            if not allowed:
+                continue
+            if host == allowed:
+                return True
+            try:
+                allowed_parsed = urlparse("//" + allowed)
+                allowed_host = (allowed_parsed.hostname or "").lower()
+                allowed_port = allowed_parsed.port
+            except ValueError:
+                continue
+            if (allowed_host and not allowed_parsed.username and not allowed_parsed.password
+                    and not allowed_parsed.path and not allowed_parsed.query
+                    and not allowed_parsed.fragment and hostname == allowed_host
+                    and (allowed_port is None or allowed_port == port)):
+                return True
+        return False
+
+    def _mcp_bearer_authorized(self):
+        """Authenticate /mcp without the dashboard cookie fallback."""
+        origin = self.headers.get("Origin")
+        if origin and not self._origin_allowed(origin):
+            self._error(BrainError("origin is not allowed"), status=403)
+            return None
+        if not self._mcp_host_allowed():
+            self._error(BrainError("Host is not allowed for MCP"), status=403)
+            return None
+        principal, auth_err = self._resolve_bearer_principal()
+        if auth_err is not None or principal is None:
+            self._error(BrainError(auth_err or "bearer token required"), status=401)
+            return None
+        return principal
+
+    def _mcp_response(self, status, payload=None, headers=None):
+        body = (b"" if payload is None else
+                json.dumps(payload, ensure_ascii=False, separators=(",", ":")).encode("utf-8"))
+        self.send_response(status)
+        if payload is not None:
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+        for name, value in (headers or {}).items():
+            self.send_header(name, str(value))
+        self.send_header("Content-Length", str(len(body)))
+        self.end_headers()
+        if body:
+            self.wfile.write(body)
+
+    def _mcp_invoke_api(self, method, path, query, body):
+        """Run an existing API route in-process and capture its normal payload.
+
+        The adapter reuses do_GET/do_POST and their policy gates while replacing
+        only request framing, response output, and the nested lock. A mutation's
+        one authoritative lock is acquired by the MCP dispatcher with its tool
+        name before this method is entered.
+        """
+        saved = {name: getattr(self, name) for name in
+                 ("path", "command", "headers", "rfile", "_send", "_busy",
+                  "_mutation_lock")}
+        params = {key: value for key, value in (query or {}).items()
+                  if value not in ("", None, False)}
+        target = path
+        if params:
+            target += "?" + urlencode(params, doseq=True)
+        wire_body = json.dumps(body or {}, ensure_ascii=False).encode("utf-8")
+        headers = Message()
+        for name in ("Authorization", "Host", "Origin"):
+            value = saved["headers"].get(name)
+            if value:
+                headers[name] = value
+        headers["Content-Length"] = str(len(wire_body))
+        result = {"status": 500, "payload": {"error": "in-process route returned no response"}}
+
+        def capture(payload, status=200, content_type="application/json; charset=utf-8"):
+            if self.command in ("POST", "DELETE", "PATCH", "PUT"):
+                self.__class__._mc_cache = {}
+            result["status"] = status
+            result["payload"] = payload
+
+        def capture_busy(exc):
+            result["status"] = 503
+            result["payload"] = {"error": str(exc), "type": type(exc).__name__}
+
+        try:
+            self.path = target
+            self.command = method
+            self.headers = headers
+            self.rfile = io.BytesIO(wire_body)
+            self._send = capture
+            self._busy = capture_busy
+            self._mutation_lock = lambda *args, **kwargs: nullcontext()
+            if method == "GET":
+                self.do_GET()
+            else:
+                self.do_POST()
+            return result["status"], result["payload"]
+        finally:
+            for name, value in saved.items():
+                setattr(self, name, value)
 
     def _session_ok(self) -> bool:
         cookie = SimpleCookie(self.headers.get("Cookie", ""))
@@ -504,6 +623,12 @@ class Handler(SimpleHTTPRequestHandler):
     def do_GET(self):
         path = urlparse(self.path).path
         query = self._query()
+        if path == "/mcp":
+            if self._mcp_bearer_authorized() is None:
+                return
+            return self._mcp_response(
+                405, {"error": "Method Not Allowed"},
+                {"Allow": "POST, DELETE, OPTIONS"})
         principal, auth_err = self._resolve_bearer_principal()
         if auth_err is not None:
             return self._error(BrainError(auth_err), status=401)
@@ -2061,6 +2186,37 @@ class Handler(SimpleHTTPRequestHandler):
 
     def do_POST(self):
         path = urlparse(self.path).path
+        if path == "/mcp":
+            principal = self._mcp_bearer_authorized()
+            if principal is None:
+                return
+            try:
+                message = self._body()
+            except BrainError as exc:
+                return self._error(exc, status=400)
+            if not isinstance(message, dict):
+                return self._mcp_response(400, {"error": "JSON-RPC request must be an object"})
+            query = self._query()
+            client_header = str(self.headers.get("X-MCP-Client") or "").strip().lower()
+            mcpfs_client = (str(query.get("client", "")).lower() == "mcpfs"
+                            or client_header == "mcpfs")
+            from . import mcp_streamable
+            try:
+                status, payload = mcp_streamable.handle_rpc(
+                    self, message, principal, query, mcpfs_client=mcpfs_client)
+            except Exception as exc:
+                if "id" not in message:
+                    status, payload = 202, None
+                else:
+                    status, payload = 200, {
+                        "jsonrpc": "2.0", "id": message.get("id"),
+                        "result": {"content": [{"type": "text",
+                                                  "text": f"{type(exc).__name__}: {exc}"}],
+                                   "isError": True},
+                    }
+            headers = ({"Mcp-Session-Id": principal["grant_id"]}
+                       if principal.get("kind") == "session" else {})
+            return self._mcp_response(status, payload, headers)
         principal = self._mutation_authorized()
         if principal is None:
             return
@@ -2415,6 +2571,14 @@ class Handler(SimpleHTTPRequestHandler):
 
     def do_DELETE(self):
         path = urlparse(self.path).path
+        if path == "/mcp":
+            principal = self._mcp_bearer_authorized()
+            if principal is None:
+                return
+            if principal.get("kind") == "session":
+                grants.revoke_session_grant(principal["grant_id"],
+                                            reason="mcp_session_closed")
+            return self._mcp_response(204)
         principal = self._mutation_authorized()
         if principal is None:
             return
