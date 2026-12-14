@@ -13,7 +13,7 @@ import unittest
 from unittest import mock
 
 import tests.harness as h
-from brain import agents, board, const, coordination, daemon, dispatch, evidence, store
+from brain import agents, board, const, coordination, daemon, dispatch, evidence, http, store
 from brain.paths import lock, lock_status
 
 
@@ -268,6 +268,92 @@ class AutoSessionHandover(unittest.TestCase):
         ).read_text(encoding="utf-8"))
         self.assertIn(result["session_id"], prompt_text)
         self.assertNotIn("brain start", prompt_text)
+
+
+class AgyMcpStaging(unittest.TestCase):
+    """spec-20261214-2d4a86 phase 3: agy reads no env vars, so dispatch writes it
+    an ephemeral `.agents/mcp_config.json` with the literal bearer token —
+    sealed, git-excluded, and deleted when the run ends. A leftover file is a
+    leaked credential, so every exit path is covered here."""
+
+    def setUp(self):
+        h.reset_vault()
+        self.slug = h.fresh_workspace("agymcp")
+        self.card = board.create_task(title="Do work", workspace=self.slug, agent="agy",
+                                      files="a.py")
+        self.cwd = pathlib.Path(dispatch.resolve_cwd(self.slug))
+        (self.cwd / ".git" / "info").mkdir(parents=True, exist_ok=True)
+        self.cfg = self.cwd / ".agents" / "mcp_config.json"
+        self.sealed = []
+        real_seal = dispatch.paths.seal_private
+
+        def spy_seal(path):
+            self.sealed.append(str(path))
+            real_seal(path)
+
+        patcher = mock.patch.object(dispatch.paths, "seal_private", side_effect=spy_seal)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+
+    def _stub(self, copy_to=None):
+        """Stand-in for the agy CLI: it copies the staged config out before
+        dispatch deletes it, then consumes the prompt."""
+        if copy_to is None:
+            return [sys.executable, "-c", "import sys; sys.stdin.read()"]
+        return [sys.executable, "-c",
+                f"import shutil, sys; shutil.copy({dispatch.AGY_MCP_REL!r}, "
+                f"{str(copy_to)!r}); sys.stdin.read()"]
+
+    def _dispatch(self, argv, **kwargs):
+        with mock.patch.object(dispatch, "cli_argv", return_value=argv):
+            return dispatch.dispatch(self.card["id"], workspace=self.slug, **kwargs)
+
+    def _exclude_lines(self):
+        exclude = self.cwd / ".git" / "info" / "exclude"
+        return exclude.read_text(encoding="utf-8").splitlines()
+
+    def test_wait_run_stages_a_sealed_excluded_config_then_deletes_it(self):
+        copy = pathlib.Path(tempfile.mkdtemp(prefix="agy-mcp-")) / "mcp_config.json"
+        self.addCleanup(shutil.rmtree, copy.parent, True)
+        result = self._dispatch(self._stub(copy), wait=True)
+        self.assertTrue(result["ok"], result)
+
+        entry = json.loads(copy.read_text(encoding="utf-8"))["mcpServers"]["second-brain"]
+        self.assertEqual(entry["serverUrl"], f"http://127.0.0.1:{http.PORT}/mcp")
+        self.assertRegex(entry["headers"]["Authorization"], r"^Bearer sbg_\S+$")
+        self.assertIs(entry["eager"], True)
+        self.assertEqual(entry["timeoutSeconds"], 30)
+
+        self.assertEqual(self.sealed, [str(self.cfg)], "the token file was not sealed")
+        self.assertFalse(self.cfg.exists(), "the staged token survived a wait run")
+        self.assertIn(".agents/mcp_config.json", self._exclude_lines())
+
+        # Idempotent staging: a second dispatch must not duplicate the exclude line.
+        self._dispatch(self._stub(), wait=True)
+        self.assertEqual(self._exclude_lines().count(".agents/mcp_config.json"), 1)
+        self.assertFalse(self.cfg.exists())
+
+    def test_launch_failure_removes_the_staged_config(self):
+        missing = self.cwd / "no-such-agy-cli"
+        result = self._dispatch([str(missing)], wait=True)
+        self.assertFalse(result["ok"], result)
+        self.assertIn("failed to start", result["detail"])
+        self.assertEqual(self.sealed, [str(self.cfg)], "the config was never staged")
+        self.assertFalse(self.cfg.exists(), "a failed launch left the token on disk")
+
+    def test_async_run_records_the_config_and_the_daemon_reaps_it(self):
+        result = self._dispatch([sys.executable, "-c", "import sys; sys.stdin.read()"])
+        self.assertTrue(result["ok"], result)
+        run = dispatch.read_run_record(self.slug, self.card["id"])
+        self.assertEqual(run["agy_mcp_config"], str(self.cfg))
+        self.assertTrue(self.cfg.exists())
+
+        deadline = time.monotonic() + 30
+        while daemon.pid_alive(run["pid"]) and time.monotonic() < deadline:
+            time.sleep(0.05)
+        self.assertFalse(daemon.pid_alive(run["pid"]), "the stub child never exited")
+        daemon.reap_dead_run_grants(self.slug)
+        self.assertFalse(self.cfg.exists(), "the daemon left the staged token behind")
 
 
 class VaultLockScope(unittest.TestCase):

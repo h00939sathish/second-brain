@@ -19,6 +19,7 @@ import subprocess
 import sys
 import time
 from contextlib import ExitStack, contextmanager, nullcontext
+from pathlib import Path
 
 from . import paths
 from . import attest, board, const, coordination, grants, store, workspaces as ws_mod
@@ -171,6 +172,81 @@ def resolve_cwd(workspace: str) -> str:
     if path and os.path.isdir(path):
         return path
     return str(paths.vault_path())
+
+
+AGY_MCP_REL = ".agents/mcp_config.json"
+
+
+def _ensure_git_info_exclude(cwd_path: Path, rel_entry: str) -> None:
+    """List rel_entry in `.git/info/exclude`, once, so the staged secret never
+    shows up as an untracked file in the child's own repo (local-only, never
+    committed — unlike .gitignore)."""
+    exclude = Path(cwd_path) / ".git" / "info" / "exclude"
+    try:
+        text = exclude.read_text(encoding="utf-8") if exclude.exists() else ""
+    except OSError:
+        return
+    if rel_entry in [line.strip() for line in text.splitlines()]:
+        return
+    if text and not text.endswith("\n"):
+        text += "\n"
+    try:
+        atomic_write(exclude, text + rel_entry + "\n")
+    except OSError:
+        pass
+
+
+def _stage_agy_mcp_config(cwd_path: Path, token: str, mcp_url: str = "") -> str:
+    """Write Antigravity's `.agents/mcp_config.json` carrying a literal token.
+
+    agy expands no env vars, so the one credential it needs must be on disk for
+    the run; it is sealed and deleted by `cleanup_agy_mcp_config` when the run
+    ends. Sibling `mcpServers` keys survive a re-stage. Returns "" on failure.
+    """
+    if mcp_url:
+        url = mcp_url
+    else:
+        from . import http as http_mod   # lazy: http imports this module
+        url = (os.environ.get("BRAIN_MCP_URL")
+               or f"http://127.0.0.1:{http_mod.PORT}/mcp")
+    cwd_path = Path(cwd_path)
+    cfg = cwd_path / AGY_MCP_REL
+    data = read_json(cfg, {})
+    if not isinstance(data, dict):
+        data = {}
+    servers = data.get("mcpServers")
+    if not isinstance(servers, dict):
+        servers = data["mcpServers"] = {}
+    servers["second-brain"] = {
+        "serverUrl": url,
+        "headers": {"Authorization": f"Bearer {token}"},
+        "eager": True,
+        "timeoutSeconds": 30,
+    }
+    try:
+        atomic_write(cfg, json.dumps(data, indent=2) + "\n")
+        paths.seal_private(cfg)
+    except OSError:
+        cleanup_agy_mcp_config(str(cfg))
+        return ""
+    if (cwd_path / ".git").is_dir():
+        _ensure_git_info_exclude(cwd_path, AGY_MCP_REL)
+    return str(cfg)
+
+
+def cleanup_agy_mcp_config(path_str: str) -> None:
+    """Delete a staged agy config (missing is fine); never raises."""
+    if not path_str:
+        return
+    path = Path(path_str)
+    try:
+        path.unlink(missing_ok=True)
+    except OSError:
+        return
+    try:
+        path.parent.rmdir()   # only when empty: never drop a repo's own .agents files
+    except OSError:
+        pass
 
 
 def engine_cmd(workspace: str = "") -> str:
@@ -560,6 +636,13 @@ def dispatch(task_id: str, agent: str = "", workspace: str = "", tab: bool = Fal
                 "session_id": session_id, "session_grant_id": session_grant_id,
                 "mode": "tab", "detail": launch}
 
+    # Tab mode deliberately stages nothing: its child outlives this call, so no
+    # code here could delete the token afterwards and it would leak on disk.
+    agy_mcp_config = ""
+    token = env.get(const.SESSION_TOKEN_ENV, "")
+    if canonical == "agy" and token:
+        agy_mcp_config = _stage_agy_mcp_config(Path(resolve_cwd(slug)), token)
+
     try:
         with open(prompt_file, "rb") as stdin, open(log_file, "ab") as stdout:
             stdout.write(f"\n===== {started} {canonical} on {task_id} =====\n".encode())
@@ -603,6 +686,7 @@ def dispatch(task_id: str, agent: str = "", workspace: str = "", tab: bool = Fal
                 else:
                     proc.poll()
     except (OSError, subprocess.SubprocessError) as exc:
+        cleanup_agy_mcp_config(agy_mcp_config)
         if session_grant_id:
             grants.revoke_session_grant(session_grant_id, reason="launch_failed")
         if broker_worker_id and active_broker is not None:
@@ -614,8 +698,12 @@ def dispatch(task_id: str, agent: str = "", workspace: str = "", tab: bool = Fal
         active_broker.revoke(broker_worker_id)
 
     grant_revoked = False
-    if session_grant_id and (wait or result.get("stalled")
-                             or result["returncode"] is not None):
+    # One run, one lifetime for the staged agy config: this call's child has
+    # exited, stalled, or was never async at all.
+    run_over = bool(wait or result.get("stalled") or result["returncode"] is not None)
+    if run_over:
+        cleanup_agy_mcp_config(agy_mcp_config)
+    if session_grant_id and run_over:
         ok_rev, _ = grants.revoke_session_grant(
             session_grant_id,
             reason="dispatch_stalled" if result.get("stalled") else "dispatch_finished")
@@ -630,6 +718,8 @@ def dispatch(task_id: str, agent: str = "", workspace: str = "", tab: bool = Fal
             "pid": result["pid"], "returncode": result["returncode"],
             "model": task_model,
             "log": str(log_file), "prompt": str(prompt_file),
+            # Still in flight: the daemon reaps the file once the pid dies.
+            "agy_mcp_config": "" if run_over else agy_mcp_config,
             "cwd": resolve_cwd(slug), "finished": now() if result["returncode"] is not None else "",
         })
     if result.get("stalled"):
