@@ -12,6 +12,7 @@ import json
 import re
 import shutil
 import subprocess
+import time
 from typing import Dict, List, Optional
 
 from . import board, const
@@ -35,6 +36,7 @@ FALLBACK_MODELS = {
     ],
     "opencode": [
         {"id": "opencode/big-pickle", "name": "Big Pickle (High Reasoning)", "tier": "reasoning"},
+        {"id": "opencode/deepseek-v4.1-flash-free", "name": "DeepSeek v4.1 Flash (Free)", "tier": "balanced"},
         {"id": "opencode/nemotron-3.5-lightning-free", "name": "Nemotron 3.5 Lightning (Free)", "tier": "balanced"},
         {"id": "opencode/mimo-v2.6-flash-free", "name": "Mimo v2.6 Flash (Free)", "tier": "fast"},
         {"id": "opencode/ling-3.0-flash-fin-free", "name": "Ling 3.0 Flash (Free)", "tier": "fast"},
@@ -74,16 +76,34 @@ FALLBACK_MODELS = {
     ],
 }
 
-# In-memory cache for live query results
-_MODEL_CACHE: Dict[str, List[dict]] = {}
+# Live probe results are cached for this long. A dispatch loop must never pay a
+# CLI probe twice: the first call blocks up to the per-CLI timeout, the rest are
+# dict lookups. `_MODEL_CACHE.clear()` drops everything (tests invalidate with it).
+MODEL_CACHE_TTL_SECONDS = 300.0
+
+# canonical -> {"models": [...], "live": bool, "at": time.monotonic()}
+_MODEL_CACHE: Dict[str, dict] = {}
 
 
 def query_live_models(agent: str) -> List[dict]:
-    """Query an agent CLI live for its available models."""
-    canonical = board.resolve_agent(agent)
-    if canonical in _MODEL_CACHE:
-        return _MODEL_CACHE[canonical]
+    """Query an agent CLI live for its available models (static hint if offline).
 
+    Cached for MODEL_CACHE_TTL_SECONDS; the returned rows are a copy, so a caller
+    that mutates the list cannot poison the cache.
+    """
+    canonical = board.resolve_agent(agent)
+    cached = _MODEL_CACHE.get(canonical)
+    if cached and time.monotonic() - cached["at"] < MODEL_CACHE_TTL_SECONDS:
+        return list(cached["models"])
+
+    models, live = _probe_models(canonical)
+    _MODEL_CACHE[canonical] = {"models": models, "live": live, "at": time.monotonic()}
+    return list(models)
+
+
+def _probe_models(canonical: str):
+    """Probe one seat's CLI. Returns (models, live); `live` is False when the rows
+    are the frozen hint rather than what this machine actually reports."""
     models: List[dict] = []
 
     if canonical == "agy" and shutil.which("agy"):
@@ -125,10 +145,20 @@ def query_live_models(agent: str) -> List[dict]:
             pass
 
     if not models:
-        models = list(FALLBACK_MODELS.get(canonical, []))
+        return list(FALLBACK_MODELS.get(canonical, [])), False
+    return models, True
 
-    _MODEL_CACHE[canonical] = models
-    return models
+
+def live_models(agent: str) -> List[dict]:
+    """Only the rows the seat's own CLI reported; empty when all we have is the hint.
+
+    Model pinning hangs off this: an id nobody verified is worse than the seat's
+    own default, so a fallback-only answer must not become a `--model` flag.
+    """
+    canonical = board.resolve_agent(agent)
+    query_live_models(canonical)
+    entry = _MODEL_CACHE.get(canonical) or {}
+    return list(entry.get("models") or []) if entry.get("live") else []
 
 
 def list_all_models(agent: str = "") -> dict:
@@ -205,6 +235,101 @@ def format_model_flag(agent: str, model_id: str) -> list[str]:
     elif canonical in ("agy", "claude"):
         return ["--model", model_id]
     return ["--model", model_id]
+
+
+def format_effort_flag(agent: str, effort: str) -> list[str]:
+    """The CLI arguments that carry a reasoning effort, if this harness has any.
+
+    Codex is the only seat here with the knob: `-c model_reasoning_effort="high"`
+    rides along after `exec -` without disturbing the prompt-on-stdin shape.
+    """
+    canonical = board.resolve_agent(agent)
+    level = str(effort or "").strip().lower()
+    if canonical == "codex" and level in const.REASONING_EFFORTS:
+        return ["-c", f'model_reasoning_effort="{level}"']
+    return []
+
+
+# ---- dynamic per-dispatch profile (spec-20261214-68fa3f phase 1) ----------
+_DOC_EXTENSIONS = (".md", ".txt", ".json", ".toml", ".yaml", ".yml")
+_DOC_PREFIXES = ("tests/", "docs/")
+_COMPLEX_WORDS = ("security", "auth", "trust", "concurrency", "architecture", "invariant")
+_EFFORT_TIERS = {"low": "fast", "medium": "balanced", "high": "reasoning", "xhigh": "reasoning"}
+
+
+def _files_of(task_fm: dict | None) -> List[str]:
+    """Card `files` as a list, whichever way the frontmatter wrote it."""
+    raw = (task_fm or {}).get("files")
+    if isinstance(raw, (list, tuple)):
+        return [str(f).strip() for f in raw if str(f).strip()]
+    return [f.strip() for f in str(raw or "").split(",") if f.strip()]
+
+
+def classify_task_effort(task_fm: dict | None, role: str = "builder") -> str:
+    """Reasoning effort for one card.
+
+    Explicit frontmatter wins; otherwise the shape of the work decides: trust or
+    multi-file work gets high (xhigh for the orchestrator, who has to hold the
+    whole disagreement), a single doc/test/config gets low, everything else medium.
+    """
+    fm = task_fm or {}
+    explicit = str(fm.get("effort") or "").strip().lower()
+    if explicit in const.REASONING_EFFORTS:
+        return explicit
+
+    files = [f.replace("\\", "/").lstrip("./") for f in _files_of(fm)]
+    sensitive = any(path == sp or path.endswith("/" + sp)
+                    for path in files for sp in const.SECURITY_SENSITIVE_PATHS)
+    labeled = " ".join(str(fm.get(k) or "") for k in ("phase", "tags")).lower()
+    tagged = any(word in labeled for word in _COMPLEX_WORDS)
+    if sensitive or len(files) >= 4 or tagged:
+        return "xhigh" if role == "orchestrator" else "high"
+    if len(files) == 1:
+        only = files[0]
+        if only.startswith(_DOC_PREFIXES) or only.endswith(_DOC_EXTENSIONS):
+            return "low"
+    return "medium"
+
+
+def _pick_model(pool: List[dict], effort: str) -> str:
+    """The best row of `pool` for this effort, degrading instead of returning ""."""
+    for tier in (_EFFORT_TIERS.get(effort, "balanced"), "balanced", "reasoning", "fast"):
+        for row in pool:
+            if row.get("tier") == tier and row.get("id"):
+                return str(row["id"])
+    return str(pool[0].get("id") or "") if pool else ""
+
+
+def resolve_dispatch_profile(agent: str, role: str = "builder", task_fm: dict | None = None,
+                             explicit_model: str = "", explicit_effort: str = "") -> dict:
+    """Model, reasoning effort, and where each came from, for one dispatch.
+
+    Precedence: explicit flag -> card frontmatter -> live catalogue -> the
+    harness's own default (`model=""`, no flag at all). Only a seat whose CLI
+    exposes a model list gets a pinned model, so an unverified fallback id never
+    becomes a `--model` nobody can undo.
+    """
+    canonical = board.resolve_agent(agent) or "opencode"
+    role = role or "builder"
+    effort = str(explicit_effort or "").strip().lower()
+    if effort not in const.REASONING_EFFORTS:
+        effort = classify_task_effort(task_fm, role=role)
+
+    for source, model in (("explicit", str(explicit_model or "").strip()),
+                          ("task", str((task_fm or {}).get("model") or "").strip())):
+        if model:
+            return {"agent": canonical, "model": model, "effort": effort, "source": source}
+
+    live = live_models(canonical)
+    if live:
+        chosen, source = _pick_model(live, effort), "live"
+    elif canonical == "opencode":
+        # opencode has no usable default of its own: dispatch must name a model
+        # or the run lands on whatever the CLI picks that week.
+        chosen, source = _pick_model(FALLBACK_MODELS["opencode"], effort), "fallback"
+    else:
+        chosen, source = "", "harness-default"
+    return {"agent": canonical, "model": chosen, "effort": effort, "source": source}
 
 
 # ============================================================================

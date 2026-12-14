@@ -28,12 +28,21 @@ def _tmp():
 class OpencodeArgv(unittest.TestCase):
     """Section 1 + section 5: the route works here and carries exactly one -m."""
 
+    SEED = [{"id": "opencode/deepseek-v4.1-flash-free", "name": "DeepSeek v4.1", "tier": "fast"},
+            {"id": "opencode/nemotron-3.5-lightning-free", "name": "Nemotron 3.5", "tier": "balanced"},
+            {"id": "opencode/big-pickle", "name": "Big Pickle", "tier": "reasoning"}]
+
     def setUp(self):
         # Deterministic binary (the real CLI may be absent on a test host).
         self.patchers = [mock.patch.object(agents, "find_cli", return_value=str(sys.executable))]
         for p in self.patchers:
             p.start()
             self.addCleanup(p.stop)
+        # Deterministic catalogue: the model is resolved per dispatch now, so pin
+        # the live answer instead of depending on this host's `opencode models`.
+        models._MODEL_CACHE["opencode"] = {
+            "models": list(self.SEED), "live": True, "at": time.monotonic()}
+        self.addCleanup(models._MODEL_CACHE.clear)
 
     def test_table_flags_fix_the_route(self):
         argv = dispatch.cli_argv("opencode")
@@ -43,16 +52,19 @@ class OpencodeArgv(unittest.TestCase):
         self.assertIn("run", argv)
         self.assertEqual("run", positional[1])
 
-    def test_default_model_exactly_one_flag(self):
+    def test_default_model_is_resolved_not_frozen(self):
+        """spec-20261214-68fa3f: the table carries no id; dispatch resolves one."""
+        self.assertEqual("", const.AGENT_CLIS["opencode"]["model"])
         argv = dispatch.cli_argv("opencode")
         self.assertEqual(argv.count("-m"), 1, f"two model flags in argv: {argv}")
-        self.assertIn(const.AGENT_CLIS["opencode"]["model"], argv)
+        self.assertIn("opencode/nemotron-3.5-lightning-free", argv)   # medium -> balanced
+        self.assertNotIn("glm-5.3-flash-free", argv)
 
     def test_explicit_model_replaces_the_default(self):
         argv = dispatch.cli_argv("opencode", model="opencode/big-pickle")
         self.assertEqual(argv.count("-m"), 1, f"two model flags in argv: {argv}")
         self.assertIn("opencode/big-pickle", argv)
-        self.assertNotIn(const.AGENT_CLIS["opencode"]["model"], argv)
+        self.assertNotIn("opencode/nemotron-3.5-lightning-free", argv)
 
     def test_other_seats_got_no_default_model(self):
         for seat in ("codex", "claude", "agy"):
@@ -279,6 +291,11 @@ class AdapterVerificationP22(unittest.TestCase):
         for p in self.patchers:
             p.start()
             self.addCleanup(p.stop)
+        # Offline, deterministic catalogue: dispatch resolves the model per run.
+        models._MODEL_CACHE["opencode"] = {
+            "models": [{"id": "opencode/big-pickle", "name": "Big Pickle", "tier": "balanced"}],
+            "live": True, "at": time.monotonic()}
+        self.addCleanup(models._MODEL_CACHE.clear)
 
     def test_agy_adapter_cli_argv_and_prompt_flag(self):
         argv = dispatch.cli_argv("agy", prompt="review task 123")

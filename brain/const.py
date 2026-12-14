@@ -152,9 +152,11 @@ AGENT_CLIS = {
         # --standalone --auto gives this host a working headless route; the bare
         # `run` form hung silently here (35 min, zero bytes out, no session).
         "args": ("run", "--standalone", "--auto"),
-        # Per-seat default model, appended by dispatch only when no --model was
-        # given, so the argv never carries two model flags (t-20261106-cb2403 §5).
-        "model": "opencode/glm-5.3-flash-free",
+        # No default model on purpose: a frozen id goes stale silently (the old
+        # `opencode/glm-5.3-flash-free` was dead), so dispatch resolves it from
+        # the seat's live catalogue via models.resolve_dispatch_profile. Kept as
+        # the slot's shape, appended only when nothing else supplied one.
+        "model": "",
         "stdin": True,
         "label": "opencode",
     },
@@ -235,6 +237,21 @@ COMPLEX_KEYWORDS = (
     "concurrency", "migration", "breaking change",
 )
 ROUTING_THRESHOLD = 3
+
+# ---- per-dispatch reasoning effort (spec-20261214-68fa3f) ----
+# Ordered cheapest -> most expensive. Which one a dispatch gets is decided from
+# the card (models.classify_task_effort), never from a frozen default.
+REASONING_EFFORTS = ("low", "medium", "high", "xhigh")
+
+# A card touching one of these is trust- or money-shaped: the extra reasoning
+# budget is cheaper than a missed authorization check.
+SECURITY_SENSITIVE_PATHS = (
+    "brain/service.py",
+    "brain/grants.py",
+    "tools/brain-witness.py",
+    "brain/http.py",
+    "brain/attest.py",
+)
 
 # ---- agent display metadata (shared by the dashboard) ----
 AGENT_META = {

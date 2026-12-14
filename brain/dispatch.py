@@ -53,10 +53,13 @@ def get_active_broker():
     return _ACTIVE_BROKER
 
 
-def cli_argv(agent: str, prompt_file=None, prompt: str = None, model: str = ""):
+def cli_argv(agent: str, prompt_file=None, prompt: str = None, model: str = "",
+             effort: str = "", role: str = "", task_fm: dict | None = None):
     """argv for one headless run of `agent`, or None when the CLI is missing.
 
     The prompt goes in on stdin, so no shell, no quoting and no `.cmd` shim issue.
+    `model`/`effort`/`role`/`task_fm` feed models.resolve_dispatch_profile, whose
+    answer appends at most one model flag and one effort flag.
     """
     canonical = board.resolve_agent(agent)
     spec = const_cli(canonical)
@@ -69,13 +72,32 @@ def cli_argv(agent: str, prompt_file=None, prompt: str = None, model: str = ""):
     prompt_arg = spec.get("prompt_arg")
     if prompt_arg and prompt is not None:
         argv.extend((prompt_arg, prompt))
-    # Explicit --model replaces the table's per-seat default; without one the
-    # default is appended, so the argv always carries exactly one -m at most.
-    chosen = model or spec.get("model") or ""
+    from . import models
+    profile = models.resolve_dispatch_profile(
+        canonical, role=role, task_fm=task_fm,
+        explicit_model=model, explicit_effort=effort)
+    # An explicit --model replaces the table's (now empty) per-seat default; the
+    # fallback keeps the old contract if a table ever carries one again, so the
+    # argv always carries exactly one model flag at most.
+    chosen = profile["model"] or spec.get("model") or ""
     if chosen:
-        from . import models
         argv.extend(models.format_model_flag(canonical, chosen))
+    argv.extend(models.format_effort_flag(canonical, profile["effort"]))
     return argv
+
+
+def _routed_cli_argv(canonical: str, prompt, profile: dict, role: str, task_fm):
+    """cli_argv carrying the resolved profile.
+
+    Tests (and older callers) swap cli_argv for a stub shaped
+    `(agent, prompt=None, model="")`; inspect the real signature so such a stub
+    is called in the shape it declares rather than dying on an extra kwarg.
+    """
+    import inspect
+    kwargs = {"prompt": prompt, "model": profile["model"]}
+    if "effort" in inspect.signature(cli_argv).parameters:
+        kwargs.update(effort=profile["effort"], role=role, task_fm=task_fm)
+    return cli_argv(canonical, **kwargs)
 
 
 def const_cli(agent: str):
@@ -437,7 +459,7 @@ def _dispatch_role(canonical: str, elected: str = "", workspace: str = "") -> st
 
 def dispatch(task_id: str, agent: str = "", workspace: str = "", tab: bool = False,
              timeout: int = 0, wait: bool = False, extra_prompt: str = "", model: str = "",
-             first_output_seconds: float = None, self_lock: bool = False):
+             effort: str = "", first_output_seconds: float = None, self_lock: bool = False):
     """Start one agent on one card. Returns a result dict (never raises for a missing CLI).
 
     self_lock: take the vault locks around the board mutations. Off by default
@@ -511,10 +533,16 @@ def dispatch(task_id: str, agent: str = "", workspace: str = "", tab: bool = Fal
             f"dispatch denied by topology: {reason} — name the seat you are routing "
             f"from (BRAIN_AGENT=<seat>) or carry a grant (`brain bypass-grant`)")
 
-    task_model = model or str(task["fm"].get("model") or "")
+    dispatch_role = _dispatch_role(canonical, elected=elected, workspace=slug)
+    # One dynamic profile per dispatch: card frontmatter -> live catalogue ->
+    # harness default, with reasoning effort derived from the shape of the work.
+    from . import models
+    profile = models.resolve_dispatch_profile(
+        canonical, role=dispatch_role, task_fm=task["fm"],
+        explicit_model=model, explicit_effort=effort)
     # Presence probe: the prompt content never decides whether the CLI exists,
     # and the auto-session below must not open when nothing will run in it.
-    if cli_argv(canonical, prompt="", model=task_model) is None:
+    if _routed_cli_argv(canonical, "", profile, dispatch_role, task["fm"]) is None:
         return {
             "ok": False, "agent": canonical, "task_id": task_id, "workspace": slug,
             "detail": f"{canonical} CLI not found on PATH (install it, or use "
@@ -570,7 +598,7 @@ def dispatch(task_id: str, agent: str = "", workspace: str = "", tab: bool = Fal
     if extra_prompt:
         prompt = prompt + "\n\n" + extra_prompt
 
-    argv = cli_argv(canonical, prompt=prompt, model=task_model)
+    argv = _routed_cli_argv(canonical, prompt, profile, dispatch_role, task["fm"])
 
     prompt_file = directory / f"{task_id}.prompt.txt"
     log_file = directory / f"{task_id}.log"
@@ -581,7 +609,6 @@ def dispatch(task_id: str, agent: str = "", workspace: str = "", tab: bool = Fal
     # inherits the caller's BRAIN_AGENT and its own `brain start` is refused
     # ("identity is a seat, not a flag to pick").
     env["BRAIN_AGENT"] = canonical
-    dispatch_role = _dispatch_role(canonical, elected=elected, workspace=slug)
     session_grant_id = ""
     ok_grant, grant_res = grants.mint_session_grant(
         seat=canonical, role=dispatch_role, workspace=slug, task_id=task_id)
@@ -629,7 +656,7 @@ def dispatch(task_id: str, agent: str = "", workspace: str = "", tab: bool = Fal
                 "session_id": session_id, "mode": "tab", "started": started,
                 "role": dispatch_role, "session_grant_id": session_grant_id,
                 "grant_revoked": False,
-                "model": task_model,
+                "model": profile["model"], "effort": profile["effort"],
                 "log": str(log_file), "prompt": str(prompt_file), "detail": launch,
             })
         return {"ok": True, "agent": canonical, "task_id": task_id, "workspace": slug,
@@ -716,7 +743,7 @@ def dispatch(task_id: str, agent: str = "", workspace: str = "", tab: bool = Fal
             "role": dispatch_role, "session_grant_id": session_grant_id,
             "grant_revoked": grant_revoked,
             "pid": result["pid"], "returncode": result["returncode"],
-            "model": task_model,
+            "model": profile["model"], "effort": profile["effort"],
             "log": str(log_file), "prompt": str(prompt_file),
             # Still in flight: the daemon reaps the file once the pid dies.
             "agy_mcp_config": "" if run_over else agy_mcp_config,
