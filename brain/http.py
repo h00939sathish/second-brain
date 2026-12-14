@@ -287,7 +287,7 @@ class Handler(SimpleHTTPRequestHandler):
         result = {"status": 500, "payload": {"error": "in-process route returned no response"}}
 
         def capture(payload, status=200, content_type="application/json; charset=utf-8"):
-            if self.command in ("POST", "DELETE", "PATCH", "PUT"):
+            if getattr(self, "command", "") in ("POST", "DELETE", "PATCH", "PUT"):
                 self.__class__._mc_cache = {}
             result["status"] = status
             result["payload"] = payload
@@ -358,15 +358,16 @@ class Handler(SimpleHTTPRequestHandler):
             return None
         if origin and self._session_ok():
             return {"kind": "operator", "auth": "cookie"}
-        principal, auth_err = self._resolve_bearer_principal()
+        principal, auth_err = Handler._resolve_bearer_principal(self)
+        fallback = ("browser session or bearer token required" if origin
+                    else "bearer token required")
         if auth_err is not None:
-            self._error(BrainError(auth_err), status=401)
+            message = auth_err if auth_err != "invalid bearer token" else fallback
+            self._error(BrainError(message), status=401)
             return None
         if principal is not None:
             return principal
-        message = ("browser session or bearer token required" if origin
-                   else "bearer token required")
-        self._error(BrainError(message), status=401)
+        self._error(BrainError(fallback), status=401)
         return None
 
     def _resolve_bearer_principal(self):
@@ -400,7 +401,7 @@ class Handler(SimpleHTTPRequestHandler):
         return app.resolve_actor(body=body)
 
     def _send(self, payload, status=200, content_type="application/json; charset=utf-8"):
-        if self.command in ("POST", "DELETE", "PATCH", "PUT"):
+        if getattr(self, "command", "") in ("POST", "DELETE", "PATCH", "PUT"):
             self.__class__._mc_cache = {}
         if isinstance(payload, (dict, list)):
             body = json.dumps(payload, indent=2).encode("utf-8")
