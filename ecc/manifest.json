@@ -1,0 +1,30 @@
+{
+  "max_chars": 1600,
+  "roles": {
+    "orchestrator": {
+      "file": "ecc/roles/orchestrator.md",
+      "skills": ["second-brain", "dispatching-parallel-agents", "executing-plans"],
+      "max_chars": 1600
+    },
+    "planner": {
+      "file": "ecc/roles/planner.md",
+      "skills": ["second-brain", "writing-plans", "brainstorm"],
+      "max_chars": 1600
+    },
+    "builder": {
+      "file": "ecc/roles/builder.md",
+      "skills": ["second-brain", "test-driven-development", "systematic-debugging", "python-error-handling"],
+      "max_chars": 1600
+    },
+    "reviewer": {
+      "file": "ecc/roles/reviewer.md",
+      "skills": ["second-brain", "code-review", "security-review", "verification-before-completion"],
+      "max_chars": 1600
+    },
+    "tester": {
+      "file": "ecc/roles/tester.md",
+      "skills": ["second-brain", "python-testing-patterns", "verification-before-completion", "webapp-testing"],
+      "max_chars": 1600
+    }
+  }
+}

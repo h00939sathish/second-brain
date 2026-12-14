@@ -38,6 +38,7 @@ _DEFAULT_VAULT = Path(__file__).resolve().parent.parent
 if str(_DEFAULT_VAULT) not in sys.path:
     sys.path.insert(0, str(_DEFAULT_VAULT))
 
+from brain.const import MCP_FIXED_RESOURCES as FIXED_RESOURCES  # noqa: E402
 from brain.mcp_schema import BOOL, INT, NUM, STR, TOOL_DEFS, TOOLS, _s  # noqa: E402
 
 
@@ -57,24 +58,6 @@ SEAT = os.environ.get("BRAIN_AGENT", "codex")
 PROTOCOL_VERSION = "2024-11-05"
 SESSION_TOKEN_ENV = "BRAIN_SESSION_TOKEN"
 _SESSION_POLICY_CACHE = {}
-FIXED_RESOURCES = (
-    ("brain://session/BRIEF.md", "text/markdown", 5000,
-     "Role duties, L0 brief, and read-only rules"),
-    ("brain://session/whoami.json", "application/json", 0,
-     "Bound seat, role, workspace, and active session"),
-    ("brain://session/work/task.md", "text/markdown", 0,
-     "Active task card for this session"),
-    ("brain://session/work/spec.md", "text/markdown", 5000,
-     "Upstream spec linked to the active task"),
-    ("brain://session/work/leases.txt", "text/plain", 0,
-     "Currently leased files for this session"),
-    ("brain://session/work/scratchpad.md", "text/markdown", 0,
-     "Recent context notes for this workspace/task"),
-    ("brain://workspace/board.md", "text/markdown", 0,
-     "Workspace kanban snapshot"),
-    ("brain://workspace/claims.jsonl", "application/x-ndjson", 0,
-     "Active workspace + global claims"),
-)
 
 
 class GapError(Exception):

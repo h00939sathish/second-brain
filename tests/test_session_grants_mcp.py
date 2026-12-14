@@ -114,11 +114,11 @@ class TestSessionPolicyTables(unittest.TestCase):
     def test_mcpfs_blocklist_is_the_long_poll(self):
         self.assertEqual(frozenset({"brain_wait"}), const.MCPFS_BLOCKED_TOOLS)
 
-    def test_eight_fixed_resources_are_uri_mime_ttl_description(self):
+    def test_nine_fixed_resources_are_uri_mime_ttl_description(self):
         resources = const.MCP_FIXED_RESOURCES
         self.assertIsInstance(resources, tuple)
-        self.assertEqual(8, len(resources))
-        self.assertEqual(8, len({uri for uri, *_ in resources}))
+        self.assertEqual(9, len(resources))
+        self.assertEqual(9, len({uri for uri, *_ in resources}))
         for uri, mime, ttl, description in resources:
             self.assertTrue(uri.startswith("brain://session/")
                             or uri.startswith("brain://workspace/"), uri)
@@ -132,7 +132,8 @@ class TestSessionPolicyTables(unittest.TestCase):
                           "brain://session/work/leases.txt",
                           "brain://session/work/scratchpad.md",
                           "brain://workspace/board.md",
-                          "brain://workspace/claims.jsonl"},
+                          "brain://workspace/claims.jsonl",
+                          "brain://session/ecc.md"},
                          {uri for uri, *_ in resources})
 
 
@@ -875,7 +876,7 @@ class TestMcpHttpShimMultiTokenIsolation(unittest.TestCase):
 
         resources = self.shim.handle({"jsonrpc": "2.0", "id": 3,
                                       "method": "resources/list"})["result"]["resources"]
-        self.assertEqual(8, len(resources))
+        self.assertEqual(9, len(resources))
         self.assertTrue(all("ttlMs" in item["_meta"] for item in resources))
         uri = "brain://session/whoami.json"
         read = self.shim.handle({"jsonrpc": "2.0", "id": 4,

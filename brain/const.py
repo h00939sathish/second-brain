@@ -449,6 +449,8 @@ MCP_FIXED_RESOURCES = (
      "Workspace kanban snapshot"),
     ("brain://workspace/claims.jsonl", "application/x-ndjson", 0,
      "Active workspace + global claims"),
+    ("brain://session/ecc.md", "text/markdown", 10000,
+     "Role-scoped ECC rules and allowed skills"),
 )
 
 

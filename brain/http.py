@@ -32,9 +32,9 @@ from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlencode, urlparse
 
 from . import paths
-from . import (agents, board, const, coordination, daemon, deliberation, dispatch, events,
-               goals, grants, knowledge, l0, maintenance, messaging, seats, squad, store,
-               workspaces as ws_mod)
+from . import (agents, board, const, coordination, daemon, deliberation, dispatch, ecc,
+               events, goals, grants, knowledge, l0, maintenance, messaging, seats,
+               squad, store, workspaces as ws_mod)
 from .errors import (BrainError, CycleDetectedError, DeliberationGate, LeaseConflict, NotFound,
                     ReviewGate)
 from .paths import lock, lock_status, now, parse_ts, seal_private, stamp, stdout_utf8
@@ -728,7 +728,7 @@ class Handler(SimpleHTTPRequestHandler):
             f"Workspace: {_lab(workspace, 68)} | Task: {_lab(task_id or 'idle', 48)}",
             f"Duty: {_lab(duties.get(role, 'Work within the granted workspace scope.'), 90)}",
             f"Leases ({len(leased_files)}): {_lab(leases, 190)}",
-            "READ-ONLY: Use approved tools for changes.",
+            "READ-ONLY: Use approved tools. Rules: brain://session/ecc.md",
         ]
         brief = "\n".join(lines)
         if len(brief) > 550:
@@ -1417,7 +1417,7 @@ class Handler(SimpleHTTPRequestHandler):
             "session/BRIEF.md", "session/whoami.json", "session/work/task.md",
             "session/work/spec.md", "session/work/leases.txt",
             "session/work/scratchpad.md", "workspace/board.md",
-            "workspace/claims.jsonl",
+            "workspace/claims.jsonl", "session/ecc.md",
         }
         cache_key = (
             "mcp_res", str(paths.vault_path().resolve()), rel, workspace, seat, role,
@@ -1452,8 +1452,11 @@ class Handler(SimpleHTTPRequestHandler):
                     f"- Seat: `{seat or 'operator'}`\n- Role: `{role}`\n"
                     f"- Workspace: `{workspace}`\n- Task: `{task_id or '(idle)'}`\n"
                     f"- Duty: {duties.get(role, 'Operate within the granted workspace scope.')}\n"
-                    f"- Allowed tools: {tools}\n\n## Workspace brief\n\n"
+                    f"- Allowed tools: {tools}\n"
+                    f"- ECC: brain://session/ecc.md\n\n## Workspace brief\n\n"
                     f"{l0.read(workspace)}"))
+        if rel == "session/ecc.md":
+            return cache_result(ecc.role_markdown(role))
         if rel == "session/whoami.json":
             return cache_result({
                 "kind": principal.get("kind"),

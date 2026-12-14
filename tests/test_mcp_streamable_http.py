@@ -174,7 +174,7 @@ class TestMcpStreamableHttp(unittest.TestCase):
         resources = self._result(self._rpc({"jsonrpc": "2.0", "id": 1,
                                             "method": "resources/list"},
                                            self.builder_token))["resources"]
-        self.assertEqual(8, len(resources))
+        self.assertEqual(9, len(resources))
         self.assertTrue(all("ttlMs" in resource["_meta"] for resource in resources))
         uri = "brain://workspace/claims.jsonl"
         result = self._result(self._rpc({"jsonrpc": "2.0", "id": 2,
