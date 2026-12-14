@@ -13,6 +13,7 @@ import hmac
 import json
 import os
 import subprocess
+import threading
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
@@ -229,6 +230,8 @@ def _plus(stamp: str, seconds: int) -> str:
 SESSION_KIND = "session-grant"
 SESSION_TOKEN_PREFIX = "sbg_"
 SESSION_MAX_LIVE_PER_SEAT = 2
+_SESSION_VERIFY_CACHE = {}
+_SESSION_VERIFY_LOCK = threading.Lock()
 
 
 def _valid_session_grant_id(grant_id: str) -> bool:
@@ -284,6 +287,58 @@ def find_session_grant(grant_id: str) -> tuple:
     return None, None
 
 
+def _evict_session_verify_cache(path: Path) -> None:
+    try:
+        key = str(Path(path).resolve())
+    except OSError:
+        key = str(path)
+    with _SESSION_VERIFY_LOCK:
+        _SESSION_VERIFY_CACHE.pop(key, None)
+
+
+def _verified_session_grant(grant_id: str) -> tuple:
+    """Return an attested grant, using stat identity to avoid repeat JSON/OpenSSL work."""
+    if not _valid_session_grant_id(grant_id):
+        return None, f"no session grant {grant_id[:12]}… on record"
+    path = grants_dir() / f"{grant_id}.json"
+    key = str(path.resolve())
+    try:
+        stat = path.stat()
+    except OSError:
+        _evict_session_verify_cache(path)
+        stat = None
+    identity = (stat.st_mtime_ns, stat.st_size) if stat is not None else None
+    if identity is not None:
+        with _SESSION_VERIFY_LOCK:
+            cached = _SESSION_VERIFY_CACHE.get(key)
+            if cached and cached[:2] == identity:
+                return cached[2], ""
+            _SESSION_VERIFY_CACHE.pop(key, None)
+
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        _evict_session_verify_cache(path)
+        return None, f"no session grant {grant_id[:12]}… on record"
+    if (not isinstance(data, dict)
+            or str(data.get("kind") or "") != SESSION_KIND
+            or str(data.get("grant_id") or "") != grant_id):
+        return None, f"no session grant {grant_id[:12]}… on record"
+    state = attest.verify(data)
+    if state != attest.VERIFIED:
+        return None, f"session grant signature is {state}"
+    try:
+        stat_after = path.stat()
+    except OSError:
+        _evict_session_verify_cache(path)
+        return None, f"no session grant {grant_id[:12]}… on record"
+    identity_after = (stat_after.st_mtime_ns, stat_after.st_size)
+    if identity is not None and identity_after == identity:
+        with _SESSION_VERIFY_LOCK:
+            _SESSION_VERIFY_CACHE[key] = (identity_after[0], identity_after[1], data)
+    return data, ""
+
+
 def verify_session_token(raw_token: str = "", workspace: str = "") -> tuple:
     """(True, record) for a valid session token; (False, why) otherwise.
 
@@ -293,13 +348,10 @@ def verify_session_token(raw_token: str = "", workspace: str = "") -> tuple:
     grant_id, secret = parse_session_token(raw_token)
     if not grant_id:
         return False, f"no session grant token in ${const.SESSION_TOKEN_ENV}"
-    grant, _ = find_session_grant(grant_id)
+    grant, grant_error = _verified_session_grant(grant_id)
     if not grant:
-        return False, f"no session grant {grant_id[:12]}… on record"
-    state = attest.verify(grant)
-    if state != attest.VERIFIED:
-        return False, f"session grant signature is {state}"
-    if not hmac.compare_digest(str(grant.get("token_hash") or ""), _token_hash(secret)):
+        return False, grant_error
+    if not hmac.compare_digest(_token_hash(secret), str(grant.get("token_hash") or "")):
         return False, "session token does not match the grant on record"
     if _expired(grant):
         return False, f"session grant expired at {grant.get('expires')}"
@@ -466,6 +518,7 @@ def mint_session_grant(seat: str, role: str, workspace: str = "", task_id: str =
 
 def _retire_session_file(path: Path, grant_id: str = "") -> tuple:
     """Move a session grant out of the live set; fall back to the witness."""
+    _evict_session_verify_cache(path)
     try:
         used = _used_dir()
         used.mkdir(parents=True, exist_ok=True)
@@ -493,6 +546,7 @@ def revoke_session_grant(grant_id: str, reason: str = "session_ended",
     grant_id = str(grant_id or "").strip()
     if not _valid_session_grant_id(grant_id):
         return False, f"session grant id {grant_id!r} is not a bare name"
+    _evict_session_verify_cache(grants_dir() / f"{grant_id}.json")
     rec, path = find_session_grant(grant_id)
     if not rec:
         return True, f"already revoked: {grant_id}"

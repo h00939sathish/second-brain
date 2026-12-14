@@ -13,14 +13,16 @@ Differences from the previous server worth calling out:
 """
 
 import io
+import copy
 import hmac
 import json
 import mimetypes
 import os
 import secrets
 import sys
+import threading
 import time
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from datetime import datetime, timezone
 from email.message import Message
 from http.cookies import SimpleCookie
@@ -35,7 +37,7 @@ from . import (agents, board, const, coordination, daemon, deliberation, dispatc
                workspaces as ws_mod)
 from .errors import (BrainError, CycleDetectedError, DeliberationGate, LeaseConflict, NotFound,
                     ReviewGate)
-from .paths import lock, lock_status, now, parse_ts, seal_private, stdout_utf8
+from .paths import lock, lock_status, now, parse_ts, seal_private, stamp, stdout_utf8
 
 PORT = int(os.environ.get("PORT", "8000"))
 HOST = os.environ.get("BRAIN_HOST", "127.0.0.1")
@@ -48,6 +50,40 @@ DEFAULT_ALLOWED_ORIGINS = ("http://localhost:3000", "http://127.0.0.1:3000")
 HTTP_LOCK_TIMEOUT = float(os.environ.get("BRAIN_HTTP_LOCK_TIMEOUT", "0.25"))
 SESSION_COOKIE = "brain_session"
 SESSION_MAX_AGE = 43200  # served dashboard lives for this long after page load
+_SECRET_CACHE = {}
+_SECRET_CACHE_LOCK = threading.Lock()
+_SESSION_RECORD_CACHE = {}
+_SESSION_RECORD_CACHE_LOCK = threading.Lock()
+_INDEX_INIT_PATHS = set()
+_INDEX_INIT_LOCK = threading.RLock()
+
+
+@contextmanager
+def _cached_index_initialization():
+    """Avoid repeating SQLite schema setup during a hot MCP mutation burst."""
+    from . import index
+
+    with _INDEX_INIT_LOCK:
+        original_init = index.init
+
+        def init_once_per_database():
+            with _INDEX_INIT_LOCK:
+                path = paths.db_path()
+                key = str(path.resolve())
+                try:
+                    stat = path.stat()
+                except OSError:
+                    stat = None
+                if key in _INDEX_INIT_PATHS and stat is not None and stat.st_size:
+                    return
+                original_init()
+                _INDEX_INIT_PATHS.add(key)
+
+        index.init = init_once_per_database
+        try:
+            yield
+        finally:
+            index.init = original_init
 
 
 def _persisted_secret(name: str) -> str:
@@ -62,36 +98,55 @@ def _persisted_secret(name: str) -> str:
     protected is worse than no file.
     """
     path = paths.vault_path() / ".trust" / name
-    while True:
-        try:
-            value = path.read_text(encoding="utf-8").strip()
-        except OSError:
-            value = ""
-        if value:
-            seal_private(path)
-            return value
-        path.parent.mkdir(parents=True, exist_ok=True)
-        value = secrets.token_urlsafe(32)
-        try:
-            fd = os.open(str(path), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
-        except FileExistsError:
-            if path.read_text(encoding="utf-8").strip():
-                continue  # the concurrent creator landed its value; re-read
+    key = str(path.resolve())
+    with _SECRET_CACHE_LOCK:
+        while True:
             try:
-                path.unlink()  # a create that was interrupted before the secret landed
+                stat = path.stat()
             except OSError:
-                pass  # its owner still holds the handle; its write wins shortly
-            continue
-        # Seal while the file has no secret yet — the no-secret window inherits
-        # the vault's DACL and says nothing a copy could use — then write into
-        # the sealed DACL.
-        try:
-            seal_private(path)
-        finally:
-            os.close(fd)
-        with open(path, "w", encoding="utf-8") as fh:
-            fh.write(value + "\n")
-        return value
+                stat = None
+            cached = _SECRET_CACHE.get(key)
+            if stat is not None and cached \
+                    and cached[:2] == (stat.st_mtime_ns, stat.st_size) and cached[2]:
+                return cached[2]
+            _SECRET_CACHE.pop(key, None)
+
+            try:
+                value = path.read_text(encoding="utf-8").strip()
+            except OSError:
+                value = ""
+            if value:
+                seal_private(path)
+                stat = path.stat()
+                _SECRET_CACHE[key] = (stat.st_mtime_ns, stat.st_size, value)
+                return value
+            path.parent.mkdir(parents=True, exist_ok=True)
+            value = secrets.token_urlsafe(32)
+            try:
+                fd = os.open(str(path), os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+            except FileExistsError:
+                try:
+                    if path.read_text(encoding="utf-8").strip():
+                        continue  # the concurrent creator landed its value; re-read
+                except OSError:
+                    pass
+                try:
+                    path.unlink()  # a create interrupted before the secret landed
+                except OSError:
+                    pass  # its owner still holds the handle; its write wins shortly
+                continue
+            # Seal while the file has no secret yet — the no-secret window inherits
+            # the vault's DACL and says nothing a copy could use — then write into
+            # the sealed DACL.
+            try:
+                seal_private(path)
+            finally:
+                os.close(fd)
+            with open(path, "w", encoding="utf-8") as fh:
+                fh.write(value + "\n")
+            stat = path.stat()
+            _SECRET_CACHE[key] = (stat.st_mtime_ns, stat.st_size, value)
+            return value
 
 
 def token_path():
@@ -269,6 +324,8 @@ class Handler(SimpleHTTPRequestHandler):
         one authoritative lock is acquired by the MCP dispatcher with its tool
         name before this method is entered.
         """
+        if method in ("POST", "DELETE", "PATCH", "PUT"):
+            self.__class__._mc_cache = {}
         saved = {name: getattr(self, name) for name in
                  ("path", "command", "headers", "rfile", "_send", "_busy",
                   "_mutation_lock")}
@@ -304,10 +361,14 @@ class Handler(SimpleHTTPRequestHandler):
             self._send = capture
             self._busy = capture_busy
             self._mutation_lock = lambda *args, **kwargs: nullcontext()
-            if method == "GET":
-                self.do_GET()
-            else:
-                self.do_POST()
+            init_cache = (_cached_index_initialization()
+                          if method in ("POST", "DELETE", "PATCH", "PUT")
+                          else nullcontext())
+            with init_cache:
+                if method == "GET":
+                    self.do_GET()
+                else:
+                    self.do_POST()
             return result["status"], result["payload"]
         finally:
             for name, value in saved.items():
@@ -342,6 +403,7 @@ class Handler(SimpleHTTPRequestHandler):
         if origin and not self._origin_allowed(origin):
             return self._error(BrainError("origin is not allowed"), status=403)
         self.send_response(204)
+        self.send_header("Content-Length", "0")
         self.end_headers()
 
     def _mutation_authorized(self):
@@ -372,6 +434,11 @@ class Handler(SimpleHTTPRequestHandler):
 
     def _resolve_bearer_principal(self):
         """Resolve an operator token or an attested role/workspace session token."""
+        request_principal = getattr(self, "_request_principal", None)
+        if request_principal is not None:
+            # The MCP request authenticated once before dispatch. Reuse that identity
+            # only while its mapped REST call runs inside the same HTTP request.
+            return request_principal, None
         supplied = str(self.headers.get("Authorization", "") or "").strip()
         if not supplied:
             return None, None
@@ -464,6 +531,7 @@ class Handler(SimpleHTTPRequestHandler):
         return {
             "/agent/bootstrap": "brain_bootstrap",
             "/api/brief": "brain_brief",
+            "/api/session/brief": "brain_brief",
             "/api/workspaces": "brain_workspaces",
             "/api/status": "brain_status",
             "/api/runs": "brain_runs",
@@ -535,6 +603,141 @@ class Handler(SimpleHTTPRequestHandler):
         if path == "/api/workspaces":
             return "brain_workspaces"
         return None
+
+    @staticmethod
+    def _session_record(session_id, workspace):
+        """Load a session record with a stat-checked in-process hot cache."""
+        path = store.record_path("sessions", session_id, workspace)
+        key = str(path.resolve())
+        try:
+            stat_before = path.stat()
+        except OSError:
+            with _SESSION_RECORD_CACHE_LOCK:
+                _SESSION_RECORD_CACHE.pop(key, None)
+            found = store.find_record("sessions", session_id, [workspace])
+            return found[1] if found else None
+        identity = (stat_before.st_mtime_ns, stat_before.st_size)
+        with _SESSION_RECORD_CACHE_LOCK:
+            cached = _SESSION_RECORD_CACHE.get(key)
+            if cached and cached[:2] == identity:
+                return copy.deepcopy(cached[2])
+            _SESSION_RECORD_CACHE.pop(key, None)
+        found = store.find_record("sessions", session_id, [workspace])
+        if not found:
+            return None
+        try:
+            stat_after = path.stat()
+        except OSError:
+            return found[1]
+        identity_after = (stat_after.st_mtime_ns, stat_after.st_size)
+        if identity_after == identity:
+            with _SESSION_RECORD_CACHE_LOCK:
+                _SESSION_RECORD_CACHE[key] = (
+                    identity_after[0], identity_after[1], copy.deepcopy(found[1]))
+        return found[1]
+
+    def _update_session_cached(self, session_id, body, workspace):
+        """Apply the normal session update with its disk read served by the stat cache."""
+        workspace = workspace or ws_mod.default_workspace()
+        session = self._session_record(session_id, workspace)
+        if not session:
+            raise NotFound(f"session {session_id} not found")
+        if session["fm"].get("status") != coordination.ACTIVE:
+            raise BrainError(
+                f"session {session_id} is {session['fm'].get('status')}, not active")
+        coordination._may_touch(session, workspace, "update")
+        targets = coordination._split(body.get("files", ""))
+        if targets:
+            conflicts = coordination._conflicts(
+                targets, [workspace], exclude_session=session_id,
+                worktree=session["fm"].get("worktree", ""))
+            if conflicts:
+                raise LeaseConflict([path for path, _ in conflicts], conflicts[0][1]["agent"])
+            session["fm"]["files"] = targets
+        extend_lease = _int(body.get("extend_lease_mins"))
+        if extend_lease:
+            if not session["fm"].get("files"):
+                raise BrainError(
+                    f"session {session_id} holds no files, so there is nothing to extend "
+                    "(pass --files to lease some first)")
+            session["fm"]["lease_expires"] = stamp(minutes=extend_lease)
+        stamp_now = now()
+        session["fm"]["updated"] = stamp_now
+        line = f"- [{stamp_now[11:16]}] "
+        line += str(body.get("progress") or "updated")
+        if targets:
+            line += f" (leased: {', '.join(targets)})"
+        session["body"] = coordination._insert_before_outcomes(session["body"], line)
+        path = store.update_record("sessions", session, workspace=workspace)
+        try:
+            stat = path.stat()
+        except OSError:
+            key = str(path.resolve())
+            with _SESSION_RECORD_CACHE_LOCK:
+                _SESSION_RECORD_CACHE.pop(key, None)
+        else:
+            key = str(path.resolve())
+            with _SESSION_RECORD_CACHE_LOCK:
+                _SESSION_RECORD_CACHE[key] = (
+                    stat.st_mtime_ns, stat.st_size, copy.deepcopy(session))
+        return {"id": session_id, "workspace": workspace}
+
+    def _session_brief(self, principal, query):
+        """Render the small hook envelope without loading the full L0 brief."""
+        session_principal = principal.get("kind") == "session"
+        workspace = (str(principal.get("workspace") or "") if session_principal else
+                     str(query.get("workspace") or ws_mod.default_workspace()))
+        seat = (board.resolve_agent(principal.get("seat")) if session_principal else
+                board.resolve_agent(board.seat()) or "operator")
+        role = (str(principal.get("role") or "") if session_principal else
+                board.role_of(seat, workspace))
+        task_id = str(principal.get("task_id") or "") if session_principal else ""
+        active = coordination.list_sessions(agent=seat, workspace=workspace, active_only=True)
+        current = next((item for item in active
+                        if not task_id or str(item["fm"].get("task_id") or "") == task_id),
+                       None)
+        if current and not task_id:
+            task_id = str(current["fm"].get("task_id") or "")
+        fm = current["fm"] if current else {}
+        current_updated = str(fm.get("updated") or "")
+        cache_key = (
+            "session_brief", str(paths.vault_path().resolve()), role, seat,
+            workspace, task_id, current["id"] if current else "", current_updated,
+        )
+        cached = getattr(self.__class__, "_mc_cache", {}).get(cache_key)
+        if cached is not None:
+            return cached
+
+        duties = {
+            "orchestrator": "Coordinate work and dispatch agents.",
+            "planner": "Plan tasks and move cards through planning.",
+            "builder": "Implement the assigned task and record findings.",
+            "reviewer": "Review work and close approved tasks.",
+            "tester": "Verify behavior and record test evidence.",
+        }
+        raw_files = fm.get("files") or []
+        leased_files = (list(raw_files) if isinstance(raw_files, (list, tuple)) else
+                        [item.strip() for item in str(raw_files).split(",") if item.strip()])
+        names = [_lab(name, 66) for name in leased_files[:3]]
+        if len(leased_files) > 3:
+            names.append(f"+{len(leased_files) - 3} more")
+        leases = ", ".join(names) if names else "none"
+        lines = [
+            "Second Brain session brief",
+            f"Role: {_lab(role or 'operator', 32)} | Seat: {_lab(seat or 'operator', 42)}",
+            f"Workspace: {_lab(workspace, 68)} | Task: {_lab(task_id or 'idle', 48)}",
+            f"Duty: {_lab(duties.get(role, 'Work within the granted workspace scope.'), 90)}",
+            f"Leases ({len(leased_files)}): {_lab(leases, 190)}",
+            "READ-ONLY: Use approved tools for changes.",
+        ]
+        brief = "\n".join(lines)
+        if len(brief) > 550:
+            lines[4] = f"Leases ({len(leased_files)}): see granted session resources"
+            brief = "\n".join(lines)
+        if not hasattr(self.__class__, "_mc_cache"):
+            self.__class__._mc_cache = {}
+        self.__class__._mc_cache[cache_key] = brief
+        return brief
 
     def _enforce_session_get(self, path, query, principal):
         if path in ("/api/health", "/api/lock"):
@@ -613,8 +816,8 @@ class Handler(SimpleHTTPRequestHandler):
                 and path.endswith(("/update", "/reserve", "/end"))
                 and role != "orchestrator"):
             session_id = path.split("/")[3]
-            found = store.find_record("sessions", session_id, [bound_workspace])
-            if not found or board.resolve_agent(found[1]["fm"].get("agent")) != bound_seat:
+            found = self._session_record(session_id, bound_workspace)
+            if not found or board.resolve_agent(found["fm"].get("agent")) != bound_seat:
                 self._error(BrainError("session grant does not own this session"), status=403)
                 return False
         return True
@@ -633,6 +836,23 @@ class Handler(SimpleHTTPRequestHandler):
         principal, auth_err = self._resolve_bearer_principal()
         if auth_err is not None:
             return self._error(BrainError(auth_err), status=401)
+        if path == "/api/session/brief":
+            if principal is None:
+                return self._error(BrainError("bearer token required"), status=401)
+            if principal["kind"] == "session" and not self._enforce_session_get(
+                    path, query, principal):
+                return
+            brief_format = str(query.get("format") or "plain").strip().lower()
+            if brief_format not in ("claude", "codex", "antigravity", "plain"):
+                return self._error(BrainError(
+                    "unknown brief format; choose claude, codex, antigravity, or plain"),
+                    status=400)
+            brief = self._session_brief(principal, query)
+            if brief_format in ("claude", "codex"):
+                return self._send({"hookSpecificOutput": {"additionalContext": brief}})
+            if brief_format == "antigravity":
+                return self._send({"systemMessage": brief})
+            return self._send(brief, content_type="text/plain; charset=utf-8")
         if path == "/api/session/policy":
             if principal is None:
                 return self._error(BrainError("bearer token required"), status=401)
@@ -1191,6 +1411,33 @@ class Handler(SimpleHTTPRequestHandler):
 
         task_found = board.get_task(task_id, workspace) if task_id else None
         task_record = task_found[1] if task_found else None
+        spec_id = str(task_record["fm"].get("spec_id") or "") if task_record else ""
+        spec_found = board.get_spec(spec_id, workspace) if spec_id else None
+        cacheable = rel in {
+            "session/BRIEF.md", "session/whoami.json", "session/work/task.md",
+            "session/work/spec.md", "session/work/leases.txt",
+            "session/work/scratchpad.md", "workspace/board.md",
+            "workspace/claims.jsonl",
+        }
+        cache_key = (
+            "mcp_res", str(paths.vault_path().resolve()), rel, workspace, seat, role,
+            task_id, current["id"] if current else "",
+            (str(fm.get("updated") or ""),
+             str(task_record["fm"].get("updated") or "") if task_record else "",
+             str(spec_found[1]["fm"].get("updated") or "") if spec_found else ""),
+        )
+        if cacheable:
+            cached = getattr(self.__class__, "_mc_cache", {}).get(cache_key)
+            if cached is not None:
+                return cached
+
+        def cache_result(payload):
+            if cacheable:
+                if not hasattr(self.__class__, "_mc_cache"):
+                    self.__class__._mc_cache = {}
+                self.__class__._mc_cache[cache_key] = payload
+            return payload
+
         if rel == "session/BRIEF.md":
             duties = {
                 "orchestrator": "Coordinate work, dispatch agents, and maintain the board.",
@@ -1200,15 +1447,15 @@ class Handler(SimpleHTTPRequestHandler):
                 "tester": "Verify behavior and record test evidence.",
             }
             tools = ", ".join(allowed or ()) if allowed is not None else "operator access"
-            return ("# READ-ONLY SESSION BRIEF\n\n"
+            return cache_result(("# READ-ONLY SESSION BRIEF\n\n"
                     "This resource is read-only. Use the approved tools for changes.\n\n"
                     f"- Seat: `{seat or 'operator'}`\n- Role: `{role}`\n"
                     f"- Workspace: `{workspace}`\n- Task: `{task_id or '(idle)'}`\n"
                     f"- Duty: {duties.get(role, 'Operate within the granted workspace scope.')}\n"
                     f"- Allowed tools: {tools}\n\n## Workspace brief\n\n"
-                    f"{l0.read(workspace)}")
+                    f"{l0.read(workspace)}"))
         if rel == "session/whoami.json":
-            return {
+            return cache_result({
                 "kind": principal.get("kind"),
                 "grant_id": principal.get("grant_id"),
                 "seat": seat,
@@ -1218,19 +1465,17 @@ class Handler(SimpleHTTPRequestHandler):
                 "session_id": current["id"] if current else None,
                 "worktree": str(fm.get("worktree") or ""),
                 "leased_files": leased_files,
-            }
+            })
         if rel == "session/work/task.md":
             if not task_record:
-                return "# No active task\n\nThis session has no linked task card.\n"
-            return task_record["body"].strip() + "\n"
+                return cache_result("# No active task\n\nThis session has no linked task card.\n")
+            return cache_result(task_record["body"].strip() + "\n")
         if rel == "session/work/spec.md":
-            spec_id = str(task_record["fm"].get("spec_id") or "") if task_record else ""
-            found = board.get_spec(spec_id, workspace) if spec_id else None
-            if not found:
-                return "# No linked specification\n\nThe active task has no available upstream spec.\n"
-            return found[1]["body"].strip() + "\n"
+            if not spec_found:
+                return cache_result("# No linked specification\n\nThe active task has no available upstream spec.\n")
+            return cache_result(spec_found[1]["body"].strip() + "\n")
         if rel == "session/work/leases.txt":
-            return "\n".join(leased_files) + ("\n" if leased_files else "")
+            return cache_result("\n".join(leased_files) + ("\n" if leased_files else ""))
         if rel == "session/work/scratchpad.md":
             notes = coordination.read_notes(workspace=workspace, limit=20)
             lines = ["# READ-ONLY WORKSPACE SCRATCHPAD", "",
@@ -1241,7 +1486,7 @@ class Handler(SimpleHTTPRequestHandler):
                                   "", str(note.get("body") or "").strip(), ""])
             else:
                 lines.append("No recent notes.")
-            return "\n".join(lines).rstrip() + "\n"
+            return cache_result("\n".join(lines).rstrip() + "\n")
         if rel == "workspace/board.md":
             tasks = board.list_tasks(workspace=workspace)
             groups = {status: [] for status in const.TASK_STATUSES}
@@ -1257,11 +1502,12 @@ class Handler(SimpleHTTPRequestHandler):
                 if not groups.get(status):
                     lines.append("- (empty)")
                 lines.append("")
-            return "\n".join(lines).rstrip() + "\n"
+            return cache_result("\n".join(lines).rstrip() + "\n")
         if rel == "workspace/claims.jsonl":
             claims = self._claims({"workspace": workspace}).get("claims", [])[:500]
-            return "\n".join(json.dumps(item, ensure_ascii=False) for item in claims) + (
+            return cache_result("\n".join(json.dumps(item, ensure_ascii=False) for item in claims) + (
                 "\n" if claims else "")
+            )
         raise NotFound(f"resource {rel} not found")
 
     def _recall(self, query):
@@ -2187,6 +2433,8 @@ class Handler(SimpleHTTPRequestHandler):
 
     def do_POST(self):
         path = urlparse(self.path).path
+        if path != "/mcp":
+            self.__class__._mc_cache = {}
         if path == "/mcp":
             principal = self._mcp_bearer_authorized()
             if principal is None:
@@ -2202,19 +2450,27 @@ class Handler(SimpleHTTPRequestHandler):
             mcpfs_client = (str(query.get("client", "")).lower() == "mcpfs"
                             or client_header == "mcpfs")
             from . import mcp_streamable
+            prior_principal = getattr(self, "_request_principal", None)
+            self._request_principal = principal
             try:
-                status, payload = mcp_streamable.handle_rpc(
-                    self, message, principal, query, mcpfs_client=mcpfs_client)
-            except Exception as exc:
-                if "id" not in message:
-                    status, payload = 202, None
+                try:
+                    status, payload = mcp_streamable.handle_rpc(
+                        self, message, principal, query, mcpfs_client=mcpfs_client)
+                except Exception as exc:
+                    if "id" not in message:
+                        status, payload = 202, None
+                    else:
+                        status, payload = 200, {
+                            "jsonrpc": "2.0", "id": message.get("id"),
+                            "result": {"content": [{"type": "text",
+                                                      "text": f"{type(exc).__name__}: {exc}"}],
+                                       "isError": True},
+                        }
+            finally:
+                if prior_principal is None:
+                    del self._request_principal
                 else:
-                    status, payload = 200, {
-                        "jsonrpc": "2.0", "id": message.get("id"),
-                        "result": {"content": [{"type": "text",
-                                                  "text": f"{type(exc).__name__}: {exc}"}],
-                                   "isError": True},
-                    }
+                    self._request_principal = prior_principal
             headers = ({"Mcp-Session-Id": principal["grant_id"]}
                        if principal.get("kind") == "session" else {})
             return self._mcp_response(status, payload, headers)
@@ -2405,11 +2661,8 @@ class Handler(SimpleHTTPRequestHandler):
                     lease_mins=_int(body.get("lease_mins")),
                     force=bool(body.get("force")))})
             if path.startswith("/api/sessions/") and path.endswith("/update"):
-                return self._send({"success": True, **coordination.update(
-                    path.split("/")[3], progress=body.get("progress", ""),
-                    files=body.get("files", ""),
-                    extend_lease=_int(body.get("extend_lease_mins")),
-                    workspace=body.get("workspace", ""))})
+                return self._send({"success": True, **self._update_session_cached(
+                    path.split("/")[3], body, body.get("workspace", ""))})
             if path.startswith("/api/sessions/") and path.endswith("/reserve"):
                 return self._send({"success": True, **coordination.reserve(
                     path.split("/")[3], body.get("files", ""),
@@ -2571,6 +2824,7 @@ class Handler(SimpleHTTPRequestHandler):
         return board.move(task_id, "ready", workspace=slug, actor=actor, notes=f"rejected: {reason}")
 
     def do_DELETE(self):
+        self.__class__._mc_cache = {}
         path = urlparse(self.path).path
         if path == "/mcp":
             principal = self._mcp_bearer_authorized()
@@ -2617,6 +2871,7 @@ class Handler(SimpleHTTPRequestHandler):
         return self._send({"error": f"unknown endpoint {path}"}, status=404)
 
     def do_PATCH(self):
+        self.__class__._mc_cache = {}
         principal = self._mutation_authorized()
         if principal is None:
             return
@@ -2630,6 +2885,10 @@ class Handler(SimpleHTTPRequestHandler):
             return self._busy(exc)
         finally:
             mutation_lock.__exit__(None, None, None)
+
+    def do_PUT(self):
+        self.__class__._mc_cache = {}
+        return self._send({"error": "PUT is not supported"}, status=405)
 
     # ---- static ----
 
