@@ -8,6 +8,8 @@ A grant is minted by the privileged witness behind a password
 on first use so it cannot be replayed.
 """
 
+import hashlib
+import hmac
 import json
 import os
 import subprocess
@@ -215,6 +217,373 @@ def _stamp() -> str:
 def _plus(stamp: str, seconds: int) -> str:
     when = datetime.strptime(stamp, "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=timezone.utc)
     return (when + timedelta(seconds=int(seconds))).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+# ---- session grants: role- and work-scoped authority for a dispatched agent ----
+#
+# A bypass grant is a human deciding to step outside the boundary. A session grant is
+# the server deciding what a *dispatched worker* may touch inside it: one seat, one
+# role, one workspace, one card, one expiry. The token is `sbg_<grant_id>.<secret>`;
+# only SHA-256(secret) is on disk, so reading grants/ does not hand out authority.
+
+SESSION_KIND = "session-grant"
+SESSION_TOKEN_PREFIX = "sbg_"
+SESSION_MAX_LIVE_PER_SEAT = 2
+
+
+def _valid_session_grant_id(grant_id: str) -> bool:
+    value = str(grant_id or "")
+    return (len(value) == len("session_") + 16
+            and value.startswith("session_")
+            and all(ch in "0123456789abcdef" for ch in value[len("session_"):]))
+
+
+def _token_hash(secret: str) -> str:
+    return hashlib.sha256(str(secret or "").encode("utf-8")).hexdigest()
+
+
+def _session_records() -> list:
+    out = []
+    for path in sorted(grants_dir().glob("session_*.json")):
+        if not _valid_session_grant_id(path.stem):
+            continue
+        try:
+            data = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        if (isinstance(data, dict)
+                and str(data.get("kind") or "") == SESSION_KIND
+                and str(data.get("grant_id") or "") == path.stem):
+            out.append((data, path))
+    return out
+
+
+def parse_session_token(raw: str = "") -> tuple:
+    """Split `sbg_<grant_id>.<secret>`; ('', '') when the token is malformed."""
+    token = (raw or os.environ.get(const.SESSION_TOKEN_ENV) or "").strip()
+    if not token.startswith(SESSION_TOKEN_PREFIX):
+        return "", ""
+    grant_id, sep, secret = token[len(SESSION_TOKEN_PREFIX):].partition(".")
+    if not sep or not _valid_session_grant_id(grant_id) or not secret:
+        return "", ""
+    return grant_id, secret
+
+
+def find_session_grant(grant_id: str) -> tuple:
+    """(record, path) for a live session grant, matched on its immutable grant_id."""
+    if not _valid_session_grant_id(grant_id):
+        return None, None
+    path = grants_dir() / f"{grant_id}.json"
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None, None
+    if isinstance(data, dict) and str(data.get("kind") or "") == SESSION_KIND \
+            and str(data.get("grant_id") or "") == grant_id:
+        return data, path
+    return None, None
+
+
+def verify_session_token(raw_token: str = "", workspace: str = "") -> tuple:
+    """(True, record) for a valid session token; (False, why) otherwise.
+
+    Checks the record's signature, the token hash and the expiry. `workspace`, when
+    given, must match the grant's binding — a token cannot be replayed elsewhere.
+    """
+    grant_id, secret = parse_session_token(raw_token)
+    if not grant_id:
+        return False, f"no session grant token in ${const.SESSION_TOKEN_ENV}"
+    grant, _ = find_session_grant(grant_id)
+    if not grant:
+        return False, f"no session grant {grant_id[:12]}… on record"
+    state = attest.verify(grant)
+    if state != attest.VERIFIED:
+        return False, f"session grant signature is {state}"
+    if not hmac.compare_digest(str(grant.get("token_hash") or ""), _token_hash(secret)):
+        return False, "session token does not match the grant on record"
+    if _expired(grant):
+        return False, f"session grant expired at {grant.get('expires')}"
+    bound = str(grant.get("workspace") or "")
+    if workspace and bound != workspace:
+        return False, (f"session grant is bound to workspace {bound!r}, "
+                       f"not {workspace!r}")
+    return True, grant
+
+
+def validate_session_grant_mint(seat: str, role: str, workspace: str,
+                                token_hash: str, ttl_seconds: int = 0) -> tuple[bool, str]:
+    """Pure gate: everything a mint needs to be true. Also run by the witness.
+
+    The witness only ever sees `token_hash`, so this is the one place that decides
+    whether the digest is shaped like the secret it will later be compared against.
+    """
+    if not (seat and workspace):
+        return False, "seat and workspace are required"
+    if role not in const.ROLES:
+        return False, f"unknown role {role!r}"
+    digest = str(token_hash or "")
+    if len(digest) != 64 or any(c not in "0123456789abcdef" for c in digest):
+        return False, "token_hash must be a 64-character lowercase sha256 hex digest"
+    if not isinstance(ttl_seconds, int) or isinstance(ttl_seconds, bool) or ttl_seconds <= 0:
+        return False, "ttl_seconds must be a positive integer"
+    if ttl_seconds > const.SESSION_GRANT_MAX_TTL_SECONDS:
+        return False, (f"ttl {ttl_seconds}s exceeds the session grant maximum "
+                       f"{const.SESSION_GRANT_MAX_TTL_SECONDS}s")
+    return True, ""
+
+
+def _session_witness_args(action: str, request: dict) -> list:
+    args = [action, "--vault", str(paths.vault_path())]
+    for key in ("grant_id", "seat", "role", "workspace", "task_id", "ttl_seconds",
+                "pid", "session_id", "token_hash", "reason"):
+        value = request.get(key)
+        if value in ("", 0, None, False):
+            continue
+        args += ["--" + key.replace("_", "-"), str(value)]
+    return args
+
+
+def _witness_session(action: str, request: dict) -> tuple:
+    """Ask the privileged witness to mint or revoke a session grant.
+
+    The witness answers with `{"status": "ok", "grant": {...}}` for a mint (the
+    `grant` payload is the signed record; the secret never crosses this boundary)
+    and `{"status": "ok"}` for a revoke. nt talks over the service pipe; POSIX
+    shells out to the sudo'd binary.
+    """
+    if os.name == "nt":
+        from . import witness
+        try:
+            resp = witness.transact({**request, "action": action})
+        except Exception as exc:
+            return False, f"witness unreachable: {exc}"
+    else:
+        argv = const.witness_invocation(_session_witness_args(action, request))
+        if not argv:
+            return False, "no privileged witness is installed to change session grants"
+        try:
+            res = subprocess.run(argv, capture_output=True, text=True, timeout=30)
+        except (OSError, subprocess.SubprocessError) as exc:
+            return False, f"cannot reach the witness: {exc}"
+        if res.returncode != 0:
+            return False, ("the witness refused: "
+                           + (res.stderr or res.stdout or
+                              f"exit {res.returncode}").strip())
+        try:
+            resp = json.loads(res.stdout or "{}")
+        except json.JSONDecodeError:
+            return False, "the witness returned no readable response"
+    if resp.get("status") != "ok":
+        return False, str(resp.get("error") or "witness refused the session grant")
+    if action == "mint-session-grant":
+        payload = resp.get("grant")
+        if not isinstance(payload, dict):
+            return False, "the witness returned no session grant record"
+        return True, {"grant": payload}
+    return True, resp.get("result") or {}
+
+
+def mint_session_grant(seat: str, role: str, workspace: str = "", task_id: str = "",
+                       ttl_seconds: int = 14400, pid: int = 0,
+                       session_id: str = "") -> tuple:
+    """Mint one role/workspace/task-scoped session token. Returns (ok, payload).
+
+    The secret is generated here and never leaves this process: the witness signs a
+    record carrying only its SHA-256, so a compromised witness log hands out nothing.
+    """
+    from . import workspaces as ws_mod
+
+    seat = str(seat or "").strip().lower()
+    seat = const.AGENT_ALIASES.get(seat, seat)
+    role = str(role or "").strip()
+    task_id = str(task_id or "").strip()
+    slug = str(workspace or "").strip() or ws_mod.default_workspace()
+    existing = sum(1 for rec, _ in _session_records()
+                   if not _expired(rec)
+                   and str(rec.get("workspace") or "") == slug
+                   and str(rec.get("task_id") or "") == task_id
+                   and str(rec.get("seat") or "") == seat)
+    if existing >= SESSION_MAX_LIVE_PER_SEAT:
+        return False, (f"{existing} live session grants already exist for "
+                       f"({slug}, {task_id}, {seat}); the maximum is "
+                       f"{SESSION_MAX_LIVE_PER_SEAT}")
+
+    secret = os.urandom(32).hex()
+    token_hash = _token_hash(secret)
+    ok, why = validate_session_grant_mint(seat, role, slug, token_hash, ttl_seconds)
+    if not ok:
+        return False, why
+    if attest.installed() and not attest.signer_identity_ok():
+        ok, payload = _witness_session("mint-session-grant", {
+            "token_hash": token_hash, "seat": seat,
+            "role": role, "workspace": slug, "task_id": task_id,
+            "ttl_seconds": int(ttl_seconds), "pid": int(pid or 0),
+            "session_id": str(session_id or "")})
+        if not ok:
+            return False, payload
+        signed = payload.get("grant")
+        if not hmac.compare_digest(str(signed.get("token_hash") or ""), token_hash):
+            return False, "the witness signed a different token hash than requested"
+        grant_id = str(signed.get("grant_id") or "")
+        if not _valid_session_grant_id(grant_id):
+            return False, "the witness returned an invalid session grant id"
+        raw_token = f"{SESSION_TOKEN_PREFIX}{grant_id}.{secret}"
+        return True, {"token": raw_token, "grant": signed}
+
+    grant_id = f"session_{os.urandom(8).hex()}"
+    stamp = _stamp()
+    record = {
+        "kind": SESSION_KIND,
+        "grant_id": grant_id,
+        "token_hash": token_hash,
+        "seat": seat,
+        "role": role,
+        "workspace": slug,
+        "task_id": task_id,
+        "pid": int(pid or 0),
+        "session_id": str(session_id or ""),
+        "issued": stamp,
+        "expires": _plus(stamp, ttl_seconds),
+        "minted_by": attest.mode(),
+    }
+    try:
+        signed = attest.sign(record)
+    except Exception as exc:
+        return False, f"signing failed: {exc}"
+    grants_dir().mkdir(parents=True, exist_ok=True)
+    grant_id = str(signed.get("grant_id") or "")
+    if not _valid_session_grant_id(grant_id):
+        return False, "local signer returned an invalid session grant id"
+    raw_token = f"{SESSION_TOKEN_PREFIX}{grant_id}.{secret}"
+    (grants_dir() / f"{grant_id}.json").write_text(
+        json.dumps(signed, indent=2), encoding="utf-8")
+    _emit("SESSION_GRANT_MINTED", seat, f"session-grant:{role}", slug,
+          f"{grant_id}: {seat} as {role} on {task_id}",
+          {"grant_id": grant_id, "task_id": task_id, "role": role,
+           "expires": record["expires"]})
+    return True, {"token": raw_token, "grant": signed}
+
+
+def _retire_session_file(path: Path, grant_id: str = "") -> tuple:
+    """Move a session grant out of the live set; fall back to the witness."""
+    try:
+        used = _used_dir()
+        used.mkdir(parents=True, exist_ok=True)
+        path.replace(used / path.name)
+        return True, ""
+    except OSError:
+        pass
+
+    gid = grant_id or path.stem
+    if not _valid_session_grant_id(gid):
+        return False, f"session grant id {gid!r} is not a bare name"
+    ok, payload = _witness_session("revoke-session-grant", {"grant_id": gid})
+    return ok, ("" if ok else payload)
+
+
+def revoke_session_grant(grant_id: str, reason: str = "session_ended",
+                         seat: str = "", task_id: str = "",
+                         workspace: str = "") -> tuple:
+    """Revoke one session grant by id. One-directional and idempotent.
+
+    A grant that is no longer live is already in the state the caller asked for, so
+    the second call succeeds without touching anything. Selectors that are given must
+    match the binding — a revoker cannot guess its way into another seat's grant.
+    """
+    grant_id = str(grant_id or "").strip()
+    if not _valid_session_grant_id(grant_id):
+        return False, f"session grant id {grant_id!r} is not a bare name"
+    rec, path = find_session_grant(grant_id)
+    if not rec:
+        return True, f"already revoked: {grant_id}"
+    for field, wanted in (("seat", seat), ("task_id", task_id),
+                          ("workspace", workspace)):
+        if wanted and str(rec.get(field) or "") != str(wanted):
+            return False, (f"session grant {grant_id} is bound to {field} "
+                           f"{rec.get(field)!r}, not {wanted!r}")
+    ok, err = _retire_session_file(path, grant_id)
+    if ok:
+        _emit("SESSION_GRANT_REVOKED", str(rec.get("seat") or ""), "revoke",
+              str(rec.get("workspace") or ""), f"{grant_id} revoked: {reason}",
+              {"grant_id": grant_id, "task_id": rec.get("task_id"),
+               "reason": reason})
+    return ok, err
+
+
+def revoke_session_grants_for(seat: str = "", workspace: str = "", task_id: str = "",
+                              pid: int = 0, reason: str = "session_ended") -> list:
+    """Revoke every live grant matching the given selectors; return their ids.
+
+    Anti-wipe: blank selectors must never mean "the whole workspace". With no
+    seat, task or pid there is nothing this call was asked to target.
+    """
+    seat = str(seat or "").strip()
+    task_id = str(task_id or "").strip()
+    pid = int(pid or 0)
+    if not seat and not task_id and not pid:
+        return []
+    revoked = []
+    for rec, path in _session_records():
+        if seat and str(rec.get("seat") or "") != seat:
+            continue
+        if task_id and str(rec.get("task_id") or "") != task_id:
+            continue
+        if pid and int(rec.get("pid") or 0) != pid:
+            continue
+        if workspace and str(rec.get("workspace") or "") != workspace:
+            continue
+        grant_id = str(rec.get("grant_id") or "")
+        ok, _ = _retire_session_file(path, grant_id)
+        if not ok:
+            continue
+        revoked.append(grant_id)
+        _emit("SESSION_GRANT_REVOKED", str(rec.get("seat") or ""), "reap",
+              str(rec.get("workspace") or ""), f"{grant_id} reaped: {reason}",
+              {"grant_id": grant_id, "task_id": rec.get("task_id"), "pid": pid,
+               "reason": reason})
+    return revoked
+
+
+def sweep_expired_session_grants(workspace: str = "", is_pid_alive=None) -> list:
+    """Retire expired (or dead-process) session grants; return the ids swept.
+
+    `is_pid_alive` lets the caller supply the platform's liveness check (never
+    assumed here) so a dispatch that died without running its reaper still loses
+    its authority.
+    """
+    swept = []
+    for rec, path in _session_records():
+        if workspace and str(rec.get("workspace") or "") != workspace:
+            continue
+        pid = int(rec.get("pid") or 0)
+        dead = bool(pid and is_pid_alive and not is_pid_alive(pid))
+        if not _expired(rec) and not dead:
+            continue
+        grant_id = str(rec.get("grant_id") or "")
+        ok, _ = _retire_session_file(path, grant_id)
+        if ok:
+            swept.append(grant_id)
+    return swept
+
+
+def list_session_grants(workspace: str = "", task_id: str = "", seat: str = "") -> list:
+    """Live session grants, without secrets, with how far they can be trusted."""
+    out = []
+    for rec, _ in _session_records():
+        if workspace and str(rec.get("workspace") or "") != workspace:
+            continue
+        if task_id and str(rec.get("task_id") or "") != task_id:
+            continue
+        if seat and str(rec.get("seat") or "") != seat:
+            continue
+        out.append({
+            "grant_id": rec.get("grant_id"), "seat": rec.get("seat"),
+            "role": rec.get("role"), "workspace": rec.get("workspace"),
+            "task_id": rec.get("task_id"), "pid": rec.get("pid"),
+            "session_id": rec.get("session_id"), "expires": rec.get("expires"),
+            "attestation": attest.verify(rec), "expired": _expired(rec),
+        })
+    return out
 
 
 def _mandate_records(include_used: bool = False) -> list:

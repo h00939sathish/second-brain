@@ -15,9 +15,10 @@
 #   * /usr/local/bin/brain-witness, root-owned, which runs an allow-listed test command
 #     as the agent's own uid, observes the real exit code, captures the transcript
 #     itself, and seals the result into a directory the agent cannot write in
-#   * sudo NOPASSWD for `brain-witness exec` (make real evidence) and `spend-grant`
-#     (close a door a human opened) ONLY. `pin-topology` and `grant-bypass` deliberately
-#     still demand the password, so policy changes and break-glass stay human decisions.
+#   * sudo NOPASSWD for `brain-witness exec`, `spend-grant`, `mint-session-grant` and
+#     `revoke-session-grant`. The witness checks on-disk proof before an unprivileged
+#     mint and permits revocation only for session-grant ids. `pin-topology` and
+#     `grant-bypass` still demand the password, so policy and break-glass stay human-led.
 #
 # Read it before you run it. Nothing here is destructive to existing work, and the
 # script refuses to overwrite an existing private key.
@@ -125,7 +126,7 @@ printf '%s\n' "$SRC_SHA" > "$WITNESS_STAMP"
 chmod 644 "$WITNESS_STAMP"; chown root:root "$WITNESS_STAMP"
 say "  installed $WITNESS_DST"
 
-# --- 5. sudoers: observing and closing, never approving -----------------------------
+# --- 5. sudoers: scoped minting and one-way closing ---------------------------------
 # Two commands, both harmless to grant passwordlessly: `exec` runs a root-listed test
 # command as the *caller's* uid and reports what really happened, and `spend-grant` can
 # only destroy a grant a human already minted. Writing `$RUN_AS` rather than `%wheel`
@@ -136,12 +137,14 @@ cat > "$SUDOERS.tmp" <<SUDOERS
 # (pin-topology) and break-glass (grant-bypass) are NOT in here: they need a human.
 $RUN_AS ALL=(root) NOPASSWD: $WITNESS_DST exec *
 $RUN_AS ALL=(root) NOPASSWD: $WITNESS_DST spend-grant *
+$RUN_AS ALL=(root) NOPASSWD: $WITNESS_DST mint-session-grant *
+$RUN_AS ALL=(root) NOPASSWD: $WITNESS_DST revoke-session-grant *
 SUDOERS
 chmod 440 "$SUDOERS.tmp"
 visudo -cf "$SUDOERS.tmp" >/dev/null 2>&1 || die "the sudoers fragment failed validation, not installing it"
 mv "$SUDOERS.tmp" "$SUDOERS"
 chown root:root "$SUDOERS"
-say "  wrote $SUDOERS (NOPASSWD for \`brain-witness exec\` and \`spend-grant\` only)"
+say "  wrote $SUDOERS (NOPASSWD for exec, spend-grant, mint-session-grant and revoke-session-grant)"
 
 # --- 6. make the evidence directories unwritable by agents --------------------------
 # Unlinking or replacing a receipt needs write permission on the *directory*, so this

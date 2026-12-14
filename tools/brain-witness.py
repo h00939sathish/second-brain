@@ -6,19 +6,21 @@ INSTALLED ROOT-OWNED AT /usr/local/bin/brain-witness AND NEVER IMPORTED FROM THE
 That is the whole point: an agent owns every file under the vault, so anything this
 process imports must live outside it, or "run the witness" becomes local root.
 
-It does exactly four things, all of which an agent at uid 1000 cannot do for itself:
+It provides the witness operations an agent cannot authoritatively do for itself:
   1. run an allow-listed test command as the *agent's own* uid and observe the real exit code
   2. hash the transcript it captured itself
   3. sign the result with a key the agent cannot read, into a directory the agent cannot write
-  4. consume a bypass grant, so single-use survives a root-owned grants directory
+  4. consume bypass grants and mint/revoke role-scoped session grants
 
 It is invoked as:  sudo -n brain-witness exec --task ID --session ID --cwd DIR -- argv...
                   sudo -n brain-witness spend-grant GRANT_ID
+                  sudo -n brain-witness mint-session-grant --seat S --role R ...
+                  sudo -n brain-witness revoke-session-grant session_<16-hex>
                   sudo -n brain-witness pin-topology --workspace SLUG
                   sudo -n brain-witness grant-bypass --reason TEXT --minutes N
-The first two are NOPASSWD — an agent can make real evidence and can only *close* its own
-way out. The last two require a password, so only a human can change policy or authorise
-a bypass.
+Evidence, spending and session-grant lifecycle commands are NOPASSWD. Unprivileged
+session-grant minting still requires the witness to prove task ownership and role binding;
+only pinning policy or authorising a bypass requires a password.
 """
 
 import base64
@@ -26,6 +28,7 @@ import getpass
 import hashlib
 import json
 import os
+import re
 import shlex
 import shutil
 import subprocess
@@ -33,6 +36,11 @@ import sys
 import tempfile
 import time
 from datetime import datetime, timedelta, timezone
+
+try:
+    import yaml as _yaml  # Optional system PyYAML; the witness has a stdlib fallback.
+except ImportError:  # pragma: no cover - exercised on minimal trusted installs
+    _yaml = None
 
 if os.name == "posix":
     # POSIX-only: the uid database. Behind the guard so nt can import the module at
@@ -211,6 +219,274 @@ def canonical(data: dict) -> bytes:
     body = {k: v for k, v in data.items() if k != "attestation"}
     return json.dumps(body, sort_keys=True, separators=(",", ":"),
                       ensure_ascii=False, default=str).encode("utf-8")
+
+
+_SESSION_GRANT_ID_RE = re.compile(r"^session_[0-9a-f]{16}$")
+_TASK_ID_RE = re.compile(r"^t-[0-9]{8}-[0-9a-f]{6}$")
+_SESSION_GRANT_MAX_TTL_SECONDS = 28800
+_SESSION_GRANT_MAX_LIVE_PER_SEAT = 2
+_AGENT_ALIASES = {
+    "claude-code": "claude", "qoder-cli": "qoder", "qodercli": "qoder",
+    "antigravity": "agy", "antigravity-cli": "agy",
+    "antigravity-ide": "agy", "open-code": "opencode",
+}
+_AGENT_ROLES = {
+    "codex": "planner", "opencode": "builder", "claude": "builder",
+    "claude-code": "builder", "qoder": "builder", "crush": "builder",
+    "antigravity": "reviewer", "agy": "reviewer", "gemini": "reviewer",
+    "hermes": "orchestrator", "freebuff": "builder", "operator": "operator",
+}
+_ROLES = ("orchestrator", "planner", "builder", "reviewer", "tester")
+_DEFAULT_SQUAD_ROLES = {
+    "orchestrator": "claude", "planner": "codex", "builder": "codex",
+    "reviewer": "agy", "tester": "opencode",
+}
+
+
+def _canonical_seat(value: str) -> str:
+    raw = str(value or "").strip().lower()
+    return _AGENT_ALIASES.get(raw, raw)
+
+
+def _minimal_yaml_mapping(text: str) -> dict:
+    """Read the simple mapping subset used by task frontmatter and squad.yaml."""
+    root = {}
+    current = None
+    for raw in text.splitlines():
+        if not raw.strip() or raw.lstrip().startswith("#"):
+            continue
+        indent = len(raw) - len(raw.lstrip())
+        line = raw.strip()
+        if ":" not in line:
+            continue
+        key, _, value = line.partition(":")
+        key, value = key.strip(), value.strip()
+        if indent == 0:
+            if not value:
+                root[key] = {}
+                current = key
+            else:
+                root[key] = _minimal_yaml_scalar(value)
+                current = None
+        elif current and isinstance(root.get(current), dict):
+            root[current][key] = _minimal_yaml_scalar(value)
+    return root
+
+
+def _minimal_yaml_scalar(value: str):
+    if value in ("null", "~", ""):
+        return ""
+    if value.lower() == "true":
+        return True
+    if value.lower() == "false":
+        return False
+    try:
+        return json.loads(value)
+    except (TypeError, ValueError):
+        return value.strip("\"'")
+
+
+def _yaml_mapping(text: str) -> dict:
+    try:
+        value = _yaml.safe_load(text) if _yaml else _minimal_yaml_mapping(text)
+    except Exception:
+        return {}
+    return value if isinstance(value, dict) else {}
+
+
+def _frontmatter(path: str) -> dict:
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            text = fh.read()
+    except OSError:
+        return {}
+    lines = text.splitlines()
+    if not lines or lines[0].strip() != "---":
+        return {}
+    try:
+        end = next(index for index, line in enumerate(lines[1:], start=1)
+                   if line.strip() == "---")
+    except StopIteration:
+        return {}
+    return _yaml_mapping("\n".join(lines[1:end]))
+
+
+def _workspace_squad_roles(path: str):
+    if not os.path.isfile(path):
+        return None
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            data = _yaml_mapping(fh.read())
+    except OSError:
+        return {}
+    roles = dict(_DEFAULT_SQUAD_ROLES)
+    raw_roles = data.get("roles") or {}
+    if not isinstance(raw_roles, dict):
+        return {}
+    aliases = {"lead": "orchestrator", "qa": "tester"}
+    for raw_role, agent in raw_roles.items():
+        role_name = aliases.get(str(raw_role), str(raw_role))
+        if role_name in _ROLES and agent:
+            roles[role_name] = _canonical_seat(agent)
+    return roles
+
+
+def _witness_decision_verified(decision: dict) -> bool:
+    """Verify a signed decision with the pinned public key, without importing brain."""
+    if not isinstance(decision, dict):
+        return False
+    attestation = decision.get("attestation")
+    if not isinstance(attestation, dict) or attestation.get("alg") != "ed25519":
+        return False
+    try:
+        signature = base64.b64decode(str(attestation.get("sig") or ""), validate=True)
+    except (ValueError, TypeError):
+        return False
+    public_key = os.path.join(TRUST_DIR, "attest.pub")
+    if not os.path.isfile(public_key) or not signature:
+        return False
+    openssl = shutil.which("openssl", path=FIXED_PATH)
+    if not openssl:
+        return False
+    try:
+        with tempfile.TemporaryDirectory(prefix="brain-witness-decision-") as tmp:
+            msg = os.path.join(tmp, "decision.json")
+            sig = os.path.join(tmp, "decision.sig")
+            with open(msg, "wb") as fh:
+                fh.write(canonical(decision))
+            with open(sig, "wb") as fh:
+                fh.write(signature)
+            result = subprocess.run(
+                [openssl, "pkeyutl", "-verify", "-pubin", "-inkey", public_key,
+                 "-rawin", "-in", msg, "-sigfile", sig],
+                capture_output=True, text=True, timeout=10,
+                env={"PATH": FIXED_PATH, "LANG": "C.UTF-8", "LC_ALL": "C.UTF-8"})
+            return result.returncode == 0
+    except (OSError, subprocess.SubprocessError):
+        return False
+
+
+def _validate_session_grant_mint(seat: str, role: str, workspace: str,
+                                 token_hash: str, ttl_seconds: int) -> tuple[bool, str]:
+    if not str(seat or "").strip() or not str(workspace or "").strip():
+        return False, "seat and workspace are required"
+    if role not in _ROLES:
+        return False, f"unknown role {role!r}"
+    digest = str(token_hash or "")
+    if not re.fullmatch(r"[0-9a-f]{64}", digest):
+        return False, "token_hash must be a 64-character lowercase sha256 hex digest"
+    if not isinstance(ttl_seconds, int) or isinstance(ttl_seconds, bool) or ttl_seconds <= 0:
+        return False, "ttl_seconds must be a positive integer"
+    if ttl_seconds > _SESSION_GRANT_MAX_TTL_SECONDS:
+        return False, (f"ttl {ttl_seconds}s exceeds the session grant maximum "
+                       f"{_SESSION_GRANT_MAX_TTL_SECONDS}s")
+    return True, ""
+
+
+def _verify_session_grant_proof_standalone(vault_root_str: str, workspace: str,
+                                           seat: str, role: str,
+                                           task_id: str) -> tuple[bool, str]:
+    """Standalone counterpart of the Windows service's on-disk mint proof."""
+    workspace = str(workspace or "").strip()
+    seat = _canonical_seat(seat)
+    role = str(role or "").strip()
+    task_id = str(task_id or "").strip()
+    if role == "orchestrator":
+        return False, "orchestrator session grants require Administrator/root elevation"
+    if role not in _ROLES:
+        return False, f"unknown role {role!r}"
+    if (not workspace or not seat or any(c in workspace + seat for c in "/\\\0")
+            or workspace.startswith(".") or seat.startswith(".")
+            or not _TASK_ID_RE.fullmatch(task_id)):
+        return False, "workspace, canonical seat or task_id is invalid"
+
+    workspace_root = os.path.join(vault_root_str, "workspaces", workspace)
+    task_path = os.path.join(workspace_root, "tasks", task_id + ".md")
+    if not os.path.isfile(task_path):
+        return False, f"task {task_id} does not exist in workspace {workspace}"
+    task = _frontmatter(task_path)
+    task_status = str(task.get("status") or "")
+    assigned = _canonical_seat(task.get("agent")) == seat
+    sessions_dir = os.path.join(workspace_root, "sessions")
+    if not assigned and os.path.isdir(sessions_dir):
+        for name in os.listdir(sessions_dir):
+            if not name.endswith(".md"):
+                continue
+            session = _frontmatter(os.path.join(sessions_dir, name))
+            if (str(session.get("status") or "") == "active"
+                    and str(session.get("task_id") or "") == task_id
+                    and _canonical_seat(session.get("agent")) == seat):
+                assigned = True
+                break
+    if not assigned:
+        return False, f"seat {seat!r} is not assigned to task {task_id}"
+
+    council_elected = False
+    decision_path = os.path.join(workspace_root, "deliberation", task_id, "decision.json")
+    try:
+        with open(decision_path, "r", encoding="utf-8") as fh:
+            decision = json.load(fh)
+    except (OSError, json.JSONDecodeError):
+        decision = None
+    if (isinstance(decision, dict) and decision.get("status") == "AUTHORIZED"
+            and str(decision.get("task_id") or "") == task_id
+            and _witness_decision_verified(decision)):
+        elected_roles = decision.get("elected_roles")
+        if isinstance(elected_roles, dict):
+            elected_role = next((str(value) for agent, value in elected_roles.items()
+                                 if _canonical_seat(agent) == seat), "")
+            if elected_role:
+                if elected_role != role:
+                    return False, (f"AUTHORIZED council decision elects {seat} as "
+                                   f"{elected_role}, not {role}")
+                council_elected = True
+
+    if not council_elected:
+        squad_path = os.path.join(workspace_root, "meta", "squad.yaml")
+        squad_roles = _workspace_squad_roles(squad_path)
+        assigned_roles = ([str(name) for name, agent in squad_roles.items()
+                           if _canonical_seat(agent) == seat]
+                          if isinstance(squad_roles, dict) else [])
+        if assigned_roles:
+            if role not in assigned_roles:
+                return False, f"squad.yaml assigns {seat} to {assigned_roles[0]}, not {role}"
+        elif _AGENT_ROLES.get(seat) != role:
+            return False, f"role {role!r} is not authorized for seat {seat!r}"
+
+    if role == "reviewer" and not council_elected and task_status != "review":
+        return False, f"reviewer grants require task status 'review', got {task_status!r}"
+
+    live = 0
+    grants_dir = os.path.join(vault_root_str, "grants")
+    if os.path.isdir(grants_dir):
+        for name in os.listdir(grants_dir):
+            if not name.startswith("session_") or not name.endswith(".json"):
+                continue
+            try:
+                with open(os.path.join(grants_dir, name), "r", encoding="utf-8") as fh:
+                    record = json.load(fh)
+            except (OSError, json.JSONDecodeError):
+                continue
+            if (not isinstance(record, dict)
+                    or record.get("kind") != "session-grant"
+                    or str(record.get("workspace") or "") != workspace
+                    or str(record.get("task_id") or "") != task_id
+                    or _canonical_seat(record.get("seat")) != seat):
+                continue
+            try:
+                expires = datetime.strptime(str(record.get("expires") or ""),
+                                            "%Y-%m-%dT%H:%M:%SZ").replace(
+                                                tzinfo=timezone.utc)
+                expired = expires <= datetime.now(timezone.utc)
+            except ValueError:
+                expired = False
+            if not expired:
+                live += 1
+    if live >= _SESSION_GRANT_MAX_LIVE_PER_SEAT:
+        return False, (f"{live} live session grants already exist for "
+                       f"({workspace}, {task_id}, {seat}); the maximum is "
+                       f"{_SESSION_GRANT_MAX_LIVE_PER_SEAT}")
+    return True, ""
 
 
 def sign(data: dict) -> dict:
@@ -550,6 +826,87 @@ def cmd_spend_grant(argv: list) -> int:
     return 0
 
 
+def cmd_mint_session_grant(argv: list) -> int:
+    """Mint an immutable role/workspace/task grant from a one-way token hash."""
+    flags, _ = parse_flags(argv)
+    seat = _canonical_seat(flags.get("seat", ""))
+    role = (flags.get("role") or "").strip()
+    workspace = (flags.get("workspace") or "").strip()
+    task_id = (flags.get("task-id") or "").strip()
+    token_hash = (flags.get("token-hash") or "").strip()
+    try:
+        ttl_seconds = int(flags.get("ttl-seconds") or 0)
+    except (TypeError, ValueError):
+        die("--ttl-seconds must be an integer")
+    if not safe_token(workspace, "--workspace") or not safe_token(seat, "--seat"):
+        die("--seat and --workspace must be bare names")
+    if not _TASK_ID_RE.fullmatch(task_id):
+        die("--task-id must be a valid task id")
+    ok, why = _validate_session_grant_mint(seat, role, workspace,
+                                           token_hash, ttl_seconds)
+    if not ok:
+        die(why)
+
+    caller_uid = os.environ.get("SUDO_UID", "")
+    if caller_uid and caller_uid != "0":
+        ok, why = _verify_session_grant_proof_standalone(
+            vault_root(), workspace, seat, role, task_id)
+        if not ok:
+            die(why)
+
+    try:
+        pid = int(flags.get("pid") or 0)
+    except (TypeError, ValueError):
+        die("--pid must be an integer")
+    issued = datetime.now(timezone.utc)
+    grant_id = f"session_{os.urandom(8).hex()}"
+    record = {
+        "kind": "session-grant",
+        "grant_id": grant_id,
+        "token_hash": token_hash,
+        "seat": seat,
+        "role": role,
+        "workspace": workspace,
+        "task_id": task_id,
+        "pid": pid,
+        "session_id": (flags.get("session-id") or "").strip(),
+        "issued": issued.strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "expires": (issued + timedelta(seconds=ttl_seconds)).strftime(
+            "%Y-%m-%dT%H:%M:%SZ"),
+        "minted_by": "witness",
+    }
+    signed = sign(record)
+    if not _SESSION_GRANT_ID_RE.fullmatch(str(signed.get("grant_id") or "")):
+        die("signed session grant has an invalid grant id")
+    path = os.path.join(vault_root(), "grants", f"{grant_id}.json")
+    write_private(path, json.dumps(signed, indent=2, default=str) + "\n")
+    print(json.dumps({"status": "ok", "grant": signed}, indent=2, default=str))
+    return 0
+
+
+def cmd_revoke_session_grant(argv: list) -> int:
+    """Move only a session grant to the sealed used directory; repeated calls succeed."""
+    flags, rest = parse_flags(argv)
+    grant_id = (rest[0] if rest else flags.get("grant-id") or "").strip()
+    if not _SESSION_GRANT_ID_RE.fullmatch(grant_id):
+        die("grant id must be a session_<16-hex> id")
+    grants_dir = os.path.join(vault_root(), "grants")
+    live = os.path.join(grants_dir, f"{grant_id}.json")
+    used_dir = os.path.join(grants_dir, "used")
+    used = os.path.join(used_dir, f"{grant_id}.json")
+    if not os.path.isfile(live):
+        print(json.dumps({"status": "ok", "result": {
+            "grant_id": grant_id, "already_revoked": True}}, indent=2))
+        return 0
+    os.makedirs(used_dir, exist_ok=True)
+    _seal(used_dir, 0o700)
+    os.replace(live, used)
+    _seal(used, 0o600)
+    print(json.dumps({"status": "ok", "result": {
+        "grant_id": grant_id, "already_revoked": False}}, indent=2))
+    return 0
+
+
 def can_sign_directly() -> bool:
     """True if this process can open the private key read-write (the DACL check)."""
     if os.name == "posix":
@@ -594,6 +951,25 @@ def client_dispatch(command: str, argv: list) -> int:
             "minutes": flags.get("minutes", ""),
             "vault": _VAULT,
         }
+    elif command == "mint-session-grant":
+        req = {
+            "action": "mint-session-grant",
+            "seat": flags.get("seat", ""),
+            "role": flags.get("role", ""),
+            "workspace": flags.get("workspace", ""),
+            "task_id": flags.get("task-id", ""),
+            "token_hash": flags.get("token-hash", ""),
+            "ttl_seconds": flags.get("ttl-seconds", ""),
+            "pid": flags.get("pid", ""),
+            "session_id": flags.get("session-id", ""),
+            "vault": _VAULT,
+        }
+    elif command == "revoke-session-grant":
+        req = {
+            "action": "revoke-session-grant",
+            "grant_id": rest[0] if rest else flags.get("grant-id", ""),
+            "vault": _VAULT,
+        }
     elif command == "status":
         req = {"action": "ping"}
     else:
@@ -622,6 +998,14 @@ def client_dispatch(command: str, argv: list) -> int:
     elif command == "grant-bypass":
         print(resp.get("token", ""))
         return 0
+    elif command == "mint-session-grant":
+        print(json.dumps({"status": "ok", "grant": resp.get("grant", {})},
+                         indent=2, default=str))
+        return 0
+    elif command == "revoke-session-grant":
+        print(json.dumps({"status": "ok", "result": resp.get("result", {})},
+                         indent=2, default=str))
+        return 0
     elif command == "status":
         print(json.dumps({"service": "running", "pipe": pipe_name}, indent=2))
         return 0
@@ -630,11 +1014,13 @@ def client_dispatch(command: str, argv: list) -> int:
 
 def cmd_service(argv: list) -> int:
     """Run the Windows witness named-pipe service daemon."""
+    if os.name != "nt":
+        die("witness service is only supported on Windows (os.name == 'nt')")
     flags, rest = parse_flags(argv)
     sub = rest[0] if rest else (argv[0] if argv else "run")
     if sub in ("check", "probe"):
         try:
-            from brain import service as svc_mod
+            from brain import service as svc_mod  # noqa: F401
             print("witness service module loaded successfully")
             return 0
         except ImportError as exc:
@@ -653,7 +1039,8 @@ def cmd_service(argv: list) -> int:
 def main(argv: list) -> int:
     global _VAULT
     if len(argv) < 2:
-        die("usage: brain-witness {exec|spend-grant|pin-topology|grant-bypass|service|status} [...]")
+        die("usage: brain-witness {exec|spend-grant|mint-session-grant|revoke-session-grant|"
+            "pin-topology|grant-bypass|service|status} [...]")
     _VAULT = (parse_flags(argv[2:])[0].get("vault") or "").strip()
     command = argv[1]
 
@@ -672,6 +1059,10 @@ def main(argv: list) -> int:
         return cmd_pin_topology(argv[2:])
     if command == "grant-bypass":
         return cmd_grant_bypass(argv[2:])
+    if command == "mint-session-grant":
+        return cmd_mint_session_grant(argv[2:])
+    if command == "revoke-session-grant":
+        return cmd_revoke_session_grant(argv[2:])
     if command == "status":
         print(json.dumps({"key": os.path.isfile(KEY_FILE),
                           "vaults": open(VAULTS_FILE).read().split()

@@ -15,6 +15,7 @@ import json
 import logging
 import logging.handlers
 import os
+import re
 import shlex
 import subprocess
 import sys
@@ -535,6 +536,18 @@ def _dispatch_client(h_pipe, vault: Path, logger: logging.Logger):
         _handle_exec(h_pipe, req, vault, logger, kernel32)
         return
 
+    if action == "mint-session-grant":
+        _handle_mint_session_grant(h_pipe, req, vault, logger, kernel32)
+        return
+
+    if action == "revoke-session-grant":
+        if not is_caller_token_valid(h_pipe):
+            _write_pipe_response(h_pipe, {"status": "error",
+                                          "error": "invalid caller process token"}, kernel32)
+            return
+        _handle_revoke_session_grant(h_pipe, req, vault, logger, kernel32)
+        return
+
     if action in ("attest-decision", "mint-council-mandate"):
         # Crypto-gated, never elevation-gated: the inputs must already be attested,
         # so any agent may ask — and the witness refuses unless the chain holds.
@@ -561,6 +574,270 @@ def _dispatch_client(h_pipe, vault: Path, logger: logging.Logger):
         return
 
     _write_pipe_response(h_pipe, {"status": "error", "error": f"unknown action: {action}"}, kernel32)
+
+
+_SESSION_GRANT_ID_RE = re.compile(r"^session_[0-9a-f]{16}$")
+_TASK_ID_RE = re.compile(r"^t-[0-9]{8}-[0-9a-f]{6}$")
+
+
+def _canonical_seat(value: str) -> str:
+    raw = str(value or "").strip().lower()
+    return const.AGENT_ALIASES.get(raw, raw)
+
+
+def _read_record_frontmatter(path: Path) -> dict:
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError:
+        return {}
+    lines = text.splitlines()
+    if not lines or lines[0].strip() != "---":
+        return {}
+    try:
+        end = next(index for index, line in enumerate(lines[1:], start=1)
+                   if line.strip() == "---")
+    except StopIteration:
+        return {}
+    try:
+        data = yaml.safe_load("\n".join(lines[1:end])) or {}
+    except yaml.YAMLError:
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _workspace_squad_roles(path: Path):
+    """Resolve configured squad roles, including the project's legacy role aliases."""
+    if not path.is_file():
+        return None
+    try:
+        data = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
+    except (OSError, yaml.YAMLError):
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    roles = dict(const.DEFAULT_SQUAD_ROLES)
+    raw_roles = data.get("roles") or {}
+    if not isinstance(raw_roles, dict):
+        return {}
+    aliases = {"lead": "orchestrator", "qa": "tester"}
+    for raw_role, agent in raw_roles.items():
+        role_name = aliases.get(str(raw_role), str(raw_role))
+        if role_name in const.SQUAD_ROLES and agent:
+            roles[role_name] = _canonical_seat(agent)
+    return roles
+
+
+def _verify_session_grant_proof(vault: Path, workspace: str, seat: str,
+                                role: str, task_id: str) -> tuple[bool, str]:
+    """Check on-disk assignment, role authority, review state and mint flood cap."""
+    from . import grants
+
+    workspace = str(workspace or "").strip()
+    seat = _canonical_seat(seat)
+    role = str(role or "").strip()
+    task_id = str(task_id or "").strip()
+    if role == "orchestrator":
+        return False, "orchestrator session grants require Administrator elevation"
+    if role not in const.ROLES:
+        return False, f"unknown role {role!r}"
+    if not (_safe_token(workspace) and _safe_token(seat)
+            and _TASK_ID_RE.fullmatch(task_id)):
+        return False, "workspace, canonical seat or task_id is invalid"
+
+    workspace_root = Path(vault) / "workspaces" / workspace
+    task_path = workspace_root / "tasks" / f"{task_id}.md"
+    if not task_path.is_file():
+        return False, f"task {task_id} does not exist in workspace {workspace}"
+    task = _read_record_frontmatter(task_path)
+    task_status = str(task.get("status") or "")
+
+    assigned = _canonical_seat(task.get("agent")) == seat
+    if not assigned:
+        sessions_dir = workspace_root / "sessions"
+        for path in sessions_dir.glob("*.md") if sessions_dir.is_dir() else ():
+            session = _read_record_frontmatter(path)
+            if (str(session.get("status") or "") == "active"
+                    and str(session.get("task_id") or "") == task_id
+                    and _canonical_seat(session.get("agent")) == seat):
+                assigned = True
+                break
+    if not assigned:
+        return False, f"seat {seat!r} is not assigned to task {task_id}"
+
+    council_elected = False
+    decision_path = workspace_root / "deliberation" / task_id / "decision.json"
+    try:
+        decision = json.loads(decision_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        decision = None
+    if (isinstance(decision, dict)
+            and decision.get("status") == "AUTHORIZED"
+            and str(decision.get("task_id") or "") == task_id
+            and attest.verify(decision) == attest.VERIFIED):
+        elected_roles = decision.get("elected_roles")
+        if isinstance(elected_roles, dict):
+            elected_role = next((str(value) for agent, value in elected_roles.items()
+                                 if _canonical_seat(agent) == seat), "")
+            if elected_role:
+                if elected_role != role:
+                    return False, (f"AUTHORIZED council decision elects {seat} as "
+                                   f"{elected_role}, not {role}")
+                council_elected = True
+
+    if not council_elected:
+        squad_roles = _workspace_squad_roles(
+            workspace_root / "meta" / const.SQUAD_FILE)
+        if isinstance(squad_roles, dict):
+            assigned_roles = [str(role_name) for role_name, agent in squad_roles.items()
+                              if _canonical_seat(agent) == seat]
+        else:
+            assigned_roles = []
+        if assigned_roles:
+            if role not in assigned_roles:
+                return False, f"squad.yaml assigns {seat} to {assigned_roles[0]}, not {role}"
+        elif const.AGENT_ROLES.get(seat) != role:
+            return False, f"role {role!r} is not authorized for seat {seat!r}"
+
+    if role == "reviewer" and not council_elected and task_status != "review":
+        return False, f"reviewer grants require task status 'review', got {task_status!r}"
+
+    live = 0
+    grants_dir = Path(vault) / "grants"
+    for path in grants_dir.glob("session_*.json") if grants_dir.is_dir() else ():
+        try:
+            record = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            continue
+        if (not isinstance(record, dict)
+                or str(record.get("kind") or "") != grants.SESSION_KIND
+                or str(record.get("workspace") or "") != workspace
+                or str(record.get("task_id") or "") != task_id
+                or _canonical_seat(record.get("seat")) != seat):
+            continue
+        expires = str(record.get("expires") or "")
+        try:
+            expired = datetime.strptime(expires, "%Y-%m-%dT%H:%M:%SZ").replace(
+                tzinfo=timezone.utc) <= datetime.now(timezone.utc)
+        except ValueError:
+            expired = False  # malformed live records count against the anti-flood cap
+        if not expired:
+            live += 1
+    if live >= grants.SESSION_MAX_LIVE_PER_SEAT:
+        return False, (f"{live} live session grants already exist for "
+                       f"({workspace}, {task_id}, {seat}); the maximum is "
+                       f"{grants.SESSION_MAX_LIVE_PER_SEAT}")
+    return True, ""
+
+
+def _handle_mint_session_grant(h_pipe, req: dict, vault: Path,
+                               logger: logging.Logger, kernel32):
+    from . import grants
+
+    seat = _canonical_seat(req.get("seat", ""))
+    role = str(req.get("role") or "").strip()
+    workspace = str(req.get("workspace") or "").strip()
+    task_id = str(req.get("task_id") or "").strip()
+    token_hash = str(req.get("token_hash") or "")
+    ttl_raw = req.get("ttl_seconds")
+    try:
+        if isinstance(ttl_raw, bool) or not isinstance(ttl_raw, (str, int)):
+            ttl_seconds = 0
+        else:
+            ttl_seconds = int(ttl_raw or 0)
+    except (TypeError, ValueError):
+        ttl_seconds = 0
+    if (not _safe_token(workspace) or not _safe_token(seat)
+            or not _TASK_ID_RE.fullmatch(task_id)):
+        _write_pipe_response(h_pipe, {"status": "error",
+                                      "error": "invalid workspace, seat or task_id"}, kernel32)
+        return
+    ok, why = grants.validate_session_grant_mint(
+        seat, role, workspace, token_hash, ttl_seconds)
+    if not ok:
+        _write_pipe_response(h_pipe, {"status": "error", "error": why}, kernel32)
+        return
+
+    if not is_caller_token_elevated(h_pipe):
+        if not is_caller_token_valid(h_pipe):
+            _write_pipe_response(h_pipe, {"status": "error",
+                                          "error": "invalid caller process token"}, kernel32)
+            return
+        ok, why = _verify_session_grant_proof(vault, workspace, seat, role, task_id)
+        if not ok:
+            _write_pipe_response(h_pipe, {"status": "error", "error": why}, kernel32)
+            return
+
+    now = datetime.now(timezone.utc)
+    try:
+        pid = int(req.get("pid") or 0)
+    except (TypeError, ValueError):
+        _write_pipe_response(h_pipe, {"status": "error", "error": "pid must be an integer"}, kernel32)
+        return
+    record = {
+        "kind": grants.SESSION_KIND,
+        "grant_id": f"session_{os.urandom(8).hex()}",
+        "token_hash": token_hash,
+        "seat": seat,
+        "role": role,
+        "workspace": workspace,
+        "task_id": task_id,
+        "pid": pid,
+        "session_id": str(req.get("session_id") or ""),
+        "issued": now.strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "expires": (now + timedelta(seconds=ttl_seconds)).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "minted_by": "witness",
+    }
+    try:
+        signed = attest.sign(record)
+        grants_dir = Path(vault) / "grants"
+        grants_dir.mkdir(parents=True, exist_ok=True)
+        seal_dacl(grants_dir, 0o755)
+        grant_file = grants_dir / f"{record['grant_id']}.json"
+        grant_file.write_text(json.dumps(signed, indent=2, default=str) + "\n",
+                              encoding="utf-8")
+        seal_dacl(grant_file, 0o644)
+    except Exception as exc:
+        try:
+            grant_file.unlink(missing_ok=True)
+        except (UnboundLocalError, OSError):
+            pass
+        logger.error("Failed to write session grant: %s", exc, exc_info=True)
+        _write_pipe_response(h_pipe, {"status": "error",
+                                      "error": f"could not seal session grant: {exc}"}, kernel32)
+        return
+    _write_pipe_response(h_pipe, {"status": "ok", "grant": signed}, kernel32)
+
+
+def _handle_revoke_session_grant(h_pipe, req: dict, vault: Path,
+                                 logger: logging.Logger, kernel32):
+    grant_id = str(req.get("grant_id") or "").strip()
+    if not _SESSION_GRANT_ID_RE.fullmatch(grant_id):
+        _write_pipe_response(h_pipe, {"status": "error",
+                                      "error": "grant_id must be a session_<16-hex> id"}, kernel32)
+        return
+    grants_dir = Path(vault) / "grants"
+    live = grants_dir / f"{grant_id}.json"
+    used_dir = grants_dir / "used"
+    used = used_dir / f"{grant_id}.json"
+    if not live.is_file():
+        _write_pipe_response(h_pipe, {"status": "ok",
+                                      "result": {"grant_id": grant_id,
+                                                 "already_revoked": True}}, kernel32)
+        return
+    try:
+        used_dir.mkdir(parents=True, exist_ok=True)
+        seal_dacl(used_dir, 0o700)
+        os.replace(live, used)
+        seal_dacl(used, 0o600)
+    except Exception as exc:
+        logger.error("Failed to revoke session grant %s: %s", grant_id, exc,
+                     exc_info=True)
+        _write_pipe_response(h_pipe, {"status": "error",
+                                      "error": f"could not revoke session grant: {exc}"}, kernel32)
+        return
+    _write_pipe_response(h_pipe, {"status": "ok",
+                                  "result": {"grant_id": grant_id,
+                                             "already_revoked": False}}, kernel32)
 
 
 def _create_process_as_user(h_token, argv: list, cwd: str, env: dict, sink_file):
