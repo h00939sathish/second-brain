@@ -1890,7 +1890,8 @@ def cmd_integration(args, out, cfg):
 
 
 def cmd_setup(args, out, cfg):
-    actions = agents.configure(targets=args.agent or None, dry_run=args.dry_run)
+    actions = agents.configure(targets=args.agent or None, dry_run=args.dry_run,
+                               stdio=getattr(args, "stdio", False))
     if not args.no_shim:
         actions += agents.install_shim(dry_run=args.dry_run)
     actions += agents.write_user_vault_pointer(dry_run=args.dry_run)
@@ -2014,6 +2015,7 @@ def api_checks():
     missing entry' is not actionable."""
     expected_vault = str(paths.vault_path())
     expected_server = str(paths.vault_path() / "mcp" / "brain_mcp.py")
+    expected_http_url = agents.mcp_http_url()
 
     def load_toml(path):
         import tomllib
@@ -2026,6 +2028,18 @@ def api_checks():
         for key in keys:
             data = (data or {}).get(key)
         return data
+
+    def is_http_mcp_entry(entry):
+        from urllib.parse import urlsplit
+        url = entry.get("url")
+        if not isinstance(url, str) or not url:
+            return False
+        parsed = urlsplit(url)
+        if parsed.scheme not in ("http", "https") or parsed.path.rstrip("/") != "/mcp":
+            return False
+        return (entry.get("type") in ("http", "remote")
+                or parsed.hostname in ("127.0.0.1", "localhost", "::1")
+                or url == expected_http_url)
 
     results = []
     for label, path, load, entry_path in (
@@ -2051,6 +2065,14 @@ def api_checks():
         if not isinstance(entry, dict):
             results.append((label, False, "no second-brain entry (run `brain setup`)"))
             continue
+        url = entry.get("url")
+        if isinstance(url, str) and url:
+            if is_http_mcp_entry(entry):
+                results.append((label, True, "Streamable HTTP"))
+            else:
+                results.append((label, False, f"unexpected MCP URL {url} "
+                                              f"(expected {expected_http_url})"))
+            continue
         env_vault = (entry.get("env") or {}).get("SECOND_BRAIN_VAULT")
         if env_vault is not None and env_vault != expected_vault:
             results.append((label, False, f"stale env SECOND_BRAIN_VAULT = {env_vault} "
@@ -2065,6 +2087,8 @@ def api_checks():
             continue
         results.append((label, True, "ok"))
     results.append(("claude guard hook", *agents.claude_hook_check()))
+    results.append(("claude session brief hook", *agents.claude_session_brief_hook_check()))
+    results.append(("codex session brief hook", *agents.codex_session_brief_hook_check()))
     return results
 
 
@@ -2466,6 +2490,8 @@ def build_parser() -> argparse.ArgumentParser:
     setup = add("setup", "wire every agent CLI and project on this machine")
     setup.add_argument("--agent", action="append", default=[])
     setup.add_argument("--dry-run", action="store_true")
+    setup.add_argument("--stdio", action="store_true",
+                       help="use the legacy stdio MCP transport instead of Streamable HTTP")
     setup.add_argument("--no-shim", action="store_true")
     setup.add_argument("--no-projects", action="store_true",
                        help="do not touch registered project directories")

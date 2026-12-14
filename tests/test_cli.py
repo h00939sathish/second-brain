@@ -87,6 +87,18 @@ class TestCliSurface(unittest.TestCase):
         self.assertEqual(set(), unread, "deliberate accepts flags cmd_deliberate never reads")
 
 
+class TestSetupTransport(unittest.TestCase):
+    def test_setup_exposes_stdio_fallback_and_passes_it_to_configure(self):
+        args = cli.build_parser().parse_args(["setup", "--stdio", "--no-shim", "--no-projects"])
+        self.assertTrue(args.stdio)
+        out = mock.Mock()
+        with mock.patch.object(cli.agents, "configure") as configure, \
+             mock.patch.object(cli.agents, "write_user_vault_pointer", return_value=[]), \
+             mock.patch.object(cli.agents, "configure_projects"):
+            cli.cmd_setup(args, out, {})
+        configure.assert_called_once_with(targets=None, dry_run=False, stdio=True)
+
+
 class TestDeliberationRoom(unittest.TestCase):
     maxDiff = None
 

@@ -42,6 +42,167 @@ class ConfigWriters(unittest.TestCase):
         self.assertEqual(json.loads(config.read_text()), first)
         self.assertTrue(any("already configured" in a for a in actions), actions)
 
+    def test_setup_defaults_claude_codex_opencode_and_repo_to_http(self):
+        claude = self.write(".claude.json", json.dumps({"mcpServers": {}}))
+        codex = self.write(".codex/config.toml", 'model = "gpt"\n')
+        opencode = self.write(".config/opencode/opencode.json", json.dumps({
+            "mcp": {"stitch": {"type": "local", "command": ["stitch"]}},
+        }))
+        with unittest.mock.patch.object(agents, "find_cli", return_value="/bin/codex"), \
+             unittest.mock.patch.dict(os.environ, {"BRAIN_SESSION_TOKEN": "test-secret-token"}):
+            agents.configure_claude([])
+            agents.configure_codex([])
+            agents.configure_opencode([])
+
+        claude_entry = json.loads(claude.read_text())["mcpServers"]["second-brain"]
+        self.assertEqual(claude_entry["type"], "http")
+        self.assertEqual(claude_entry["url"], "http://127.0.0.1:8000/mcp")
+        self.assertEqual(claude_entry["headers"], {
+            "Authorization": "Bearer ${BRAIN_SESSION_TOKEN}"})
+        self.assertNotIn("command", claude_entry)
+
+        import tomllib
+        codex_entry = tomllib.loads(codex.read_text())["mcp_servers"]["second-brain"]
+        self.assertEqual(codex_entry["url"], "http://127.0.0.1:8000/mcp")
+        self.assertEqual(codex_entry["bearer_token_env_var"], "BRAIN_SESSION_TOKEN")
+        self.assertEqual(codex_entry["startup_timeout_sec"], 10)
+        self.assertEqual(codex_entry["tool_timeout_sec"], 30)
+        self.assertNotIn("env", codex_entry)
+
+        opencode_data = json.loads(opencode.read_text())
+        self.assertEqual(opencode_data["mcp"]["stitch"], {
+            "type": "local", "command": ["stitch"]})
+        self.assertEqual(opencode_data["mcp"]["second-brain"], {
+            "type": "remote", "url": "http://127.0.0.1:8000/mcp",
+            "headers": {"Authorization": "Bearer {env:BRAIN_SESSION_TOKEN}"},
+            "enabled": True,
+        })
+
+        repo = self.home / "repo"
+        repo.mkdir()
+        repo_manifest = repo / ".mcp.json"
+        repo_manifest.write_text(json.dumps({"mcpServers": {"stitch": {"command": "npx"}}}),
+                                 encoding="utf-8")
+        with unittest.mock.patch.object(paths, "vault_path", return_value=repo):
+            agents.configure_repo([])
+        repo_data = json.loads(repo_manifest.read_text())
+        self.assertEqual(repo_data["mcpServers"]["stitch"], {"command": "npx"})
+        repo_entry = repo_data["mcpServers"]["second-brain"]
+        self.assertEqual(repo_entry["type"], "http")
+        self.assertEqual(repo_entry["url"], "http://127.0.0.1:8000/mcp")
+        self.assertEqual(repo_entry["headers"], {
+            "Authorization": "Bearer ${BRAIN_SESSION_TOKEN}"})
+        rendered_configs = json.dumps({
+            "claude": claude_entry, "codex": codex_entry,
+            "opencode": opencode_data["mcp"]["second-brain"],
+        })
+        self.assertNotIn("test-secret-token", rendered_configs)
+
+    def test_stdio_setup_keeps_legacy_entries(self):
+        claude = self.write(".claude.json", "{}")
+        codex = self.write(".codex/config.toml", 'model = "gpt"\n')
+        opencode = self.write(".config/opencode/opencode.json", "{}")
+        repo = self.home / "repo"
+        repo.mkdir()
+        repo_manifest = repo / ".mcp.json"
+        repo_manifest.write_text("{}", encoding="utf-8")
+        with unittest.mock.patch.object(agents, "find_cli", return_value="/bin/codex"), \
+             unittest.mock.patch.object(paths, "vault_path", return_value=repo):
+            agents.configure_claude([], stdio=True)
+            agents.configure_codex([], stdio=True)
+            agents.configure_opencode([], stdio=True)
+            agents.configure_repo([], stdio=True)
+
+        entry = json.loads(claude.read_text())["mcpServers"]["second-brain"]
+        self.assertIn("command", entry)
+        self.assertNotIn("url", entry)
+        import tomllib
+        codex_entry = tomllib.loads(codex.read_text())["mcp_servers"]["second-brain"]
+        self.assertIn("command", codex_entry)
+        self.assertIn("env", codex_entry)
+        opencode_entry = json.loads(opencode.read_text())["mcp"]["second-brain"]
+        self.assertEqual(opencode_entry["type"], "local")
+        self.assertIn("command", opencode_entry)
+        repo_entry = json.loads(repo_manifest.read_text())["mcpServers"]["second-brain"]
+        self.assertIn("command", repo_entry)
+        self.assertNotIn("url", repo_entry)
+
+    def test_http_port_comes_from_server_configuration(self):
+        from brain import http
+        with unittest.mock.patch.object(http, "PORT", 8765):
+            self.assertEqual(agents.mcp_http_url(), "http://127.0.0.1:8765/mcp")
+
+    def test_dry_run_reports_both_session_hooks_without_writing(self):
+        self.write(".claude.json", "{}")
+        self.write(".codex/config.toml", "")
+        actions = []
+        with unittest.mock.patch.object(agents, "find_cli", return_value="/bin/codex"):
+            agents.configure_claude(actions, dry_run=True)
+            agents.configure_codex(actions, dry_run=True)
+        self.assertFalse((self.home / ".claude" / "settings.json").exists())
+        self.assertFalse((self.home / ".codex" / "hooks.json").exists())
+        self.assertTrue(any("claude (SessionStart hook): would merge" in a for a in actions),
+                        actions)
+        self.assertTrue(any("codex (SessionStart hook): would merge" in a for a in actions),
+                        actions)
+
+    def test_session_start_hooks_merge_without_replacing_other_hooks(self):
+        self.write(".claude.json", "{}")
+        existing_claude = {
+            "matcher": "",
+            "hooks": [{"type": "command", "command": "herdr-agent-state.ps1"}],
+        }
+        guard = {"matcher": agents.CLAUDE_HOOK_MATCHER,
+                 "hooks": [{"type": "command",
+                            "command": agents.guard_command("claude")} ]}
+        settings = self.write(".claude/settings.json", json.dumps({
+            "hooks": {"SessionStart": [existing_claude], "PreToolUse": [guard]},
+            "keep": True,
+        }))
+        codex_existing = {"matcher": "", "hooks": [
+            {"type": "command", "command": "herdr-agent-state.ps1"}]}
+        codex_hooks = self.write(".codex/hooks.json", json.dumps({"hooks": {
+            "SessionStart": [codex_existing], "Interrupt": [{"command": "keep-int"}],
+            "Stop": [{"command": "keep-stop"}],
+            "UserPromptSubmit": [{"command": "keep-prompt"}],
+        }}))
+
+        with unittest.mock.patch.object(agents, "find_cli", return_value="/bin/codex"):
+            agents.configure_claude([])
+            agents.configure_codex([], stdio=True)
+            first_claude = json.loads(settings.read_text())
+            first_codex = json.loads(codex_hooks.read_text())
+            agents.configure_claude([])
+            agents.configure_codex([])
+
+        self.assertEqual(json.loads(settings.read_text()), first_claude)
+        self.assertEqual(json.loads(codex_hooks.read_text()), first_codex)
+        self.assertEqual(first_claude["hooks"]["SessionStart"][0], existing_claude)
+        self.assertEqual(first_claude["hooks"]["PreToolUse"], [guard])
+        claude_start = first_claude["hooks"]["SessionStart"]
+        self.assertEqual(sum("/api/session/brief" in json.dumps(item)
+                             for item in claude_start), 1)
+        self.assertIn("herdr-agent-state.ps1", json.dumps(first_codex))
+        self.assertEqual(first_codex["hooks"]["Interrupt"], [{"command": "keep-int"}])
+        self.assertEqual(first_codex["hooks"]["Stop"], [{"command": "keep-stop"}])
+        self.assertEqual(first_codex["hooks"]["UserPromptSubmit"],
+                         [{"command": "keep-prompt"}])
+        self.assertEqual(sum("/api/session/brief" in json.dumps(item)
+                             for item in first_codex["hooks"]["SessionStart"]), 1)
+
+    def test_opencode_plugin_loads_brief_with_fetch_and_keeps_guard(self):
+        self.write(".config/opencode/opencode.json", "{}")
+        agents.configure_opencode([])
+        plugin = self.home / ".config" / "opencode" / "plugin" / "brain-guard.js"
+        body = plugin.read_text(encoding="utf-8")
+        self.assertIn('fetch("http://127.0.0.1:8000/api/session/brief?format=plain"', body)
+        self.assertIn("AbortSignal.timeout(1000)", body)
+        self.assertIn('"chat.message"', body)
+        self.assertIn('"tool.execute.before"', body)
+        brief_loader = body.split("async function loadBrief", 1)[1].split("export default", 1)[0]
+        self.assertNotIn("spawnSync", brief_loader)
+        self.assertNotIn("execFile", brief_loader)
+
     def test_claude_hook_is_installed_and_preserves_env(self):
         self.write(".claude.json", "{}")
         settings = self.write(".claude/settings.json",
@@ -66,7 +227,7 @@ class ConfigWriters(unittest.TestCase):
                                         "\n[mcp_servers.second-brain.env]\n"
                                         'SECOND_BRAIN_VAULT = "/old/path"\n')
         with unittest.mock.patch.object(agents, "find_cli", return_value="/bin/codex"):
-            agents.configure_codex([])
+            agents.configure_codex([], stdio=True)
         config = (self.home / ".codex" / "config.toml").read_text()
         self.assertIn("[mcp_servers.other]", config)                 # untouched neighbour
         self.assertEqual(config.count("[mcp_servers.second-brain]"), 1)
@@ -93,7 +254,7 @@ class ConfigWriters(unittest.TestCase):
         with broken, unittest.mock.patch.object(agents, "find_cli",
                                                 return_value="/bin/codex"):
             with self.assertRaises(ValueError):
-                agents.configure_codex([])
+                agents.configure_codex([], stdio=True)
         self.assertEqual(config.read_bytes(), original)
 
     def test_codex_writer_roundtrips_hostile_windows_paths(self):
@@ -106,7 +267,7 @@ class ConfigWriters(unittest.TestCase):
                 with unittest.mock.patch.object(paths, "vault_path", return_value=Path(case)), \
                      unittest.mock.patch.object(agents, "find_cli",
                                                 return_value="/bin/codex"):
-                    agents.configure_codex([])
+                    agents.configure_codex([], stdio=True)
                 parsed = tomllib.loads(
                     (self.home / ".codex" / "config.toml").read_text(encoding="utf-8"))
                 entry = parsed["mcp_servers"]["second-brain"]
@@ -416,6 +577,25 @@ class DoctorConfigChecks(unittest.TestCase):
                    f'SECOND_BRAIN_VAULT = {json.dumps(str(h.VAULT))}\n')
         checks = self.checks()
         for label in ("claude MCP config", "codex MCP config"):
+            self.assertTrue(checks[label][0], (label, checks[label][1]))
+
+    def test_streamable_http_claude_codex_and_opencode_entries_pass(self):
+        self.write(".claude.json", json.dumps({"mcpServers": {"second-brain": {
+            "type": "http", "url": "http://127.0.0.1:8000/mcp",
+            "headers": {"Authorization": "Bearer ${BRAIN_SESSION_TOKEN}"},
+        }}}))
+        self.write(".codex/config.toml",
+                   "[mcp_servers.second-brain]\n"
+                   'enabled = true\nurl = "http://127.0.0.1:8000/mcp"\n'
+                   'bearer_token_env_var = "BRAIN_SESSION_TOKEN"\n'
+                   "startup_timeout_sec = 10\ntool_timeout_sec = 30\n")
+        self.write(".config/opencode/opencode.json", json.dumps({"mcp": {
+            "second-brain": {"type": "remote", "url": "http://127.0.0.1:8000/mcp",
+                              "headers": {"Authorization": "Bearer {env:BRAIN_SESSION_TOKEN}"},
+                              "enabled": True},
+        }}))
+        checks = self.checks()
+        for label in ("claude MCP config", "codex MCP config", "opencode MCP config"):
             self.assertTrue(checks[label][0], (label, checks[label][1]))
 
 

@@ -21,6 +21,7 @@ import re
 import shutil
 import stat
 import subprocess
+import sys
 import tomllib
 from pathlib import Path
 
@@ -85,6 +86,29 @@ def mcp_server_entry() -> dict:
         "env": {"SECOND_BRAIN_VAULT": str(paths.vault_path())},
         "description": "Second Brain — shared memory, task board and agent coordination.",
     }
+
+
+def mcp_http_url() -> str:
+    """Loopback Streamable HTTP endpoint used by the modern agent clients."""
+    # brain.http.PORT is derived from the same environment variable. Avoid importing
+    # the HTTP server here: `brain setup` should not load the server's full dependency
+    # tree just to render a URL.
+    server_module = sys.modules.get(f"{__package__}.http")
+    port = int(getattr(server_module, "PORT", os.environ.get("PORT", "8000")))
+    return f"http://127.0.0.1:{port}/mcp"
+
+
+def mcp_http_entry(agent: str = "claude") -> dict:
+    """Token-safe HTTP entry for the three harnesses with native remote MCP support."""
+    url = mcp_http_url()
+    if agent == "codex":
+        return {"url": url, "bearer_token_env_var": "BRAIN_SESSION_TOKEN"}
+    if agent == "opencode":
+        return {"type": "remote", "url": url,
+                "headers": {"Authorization": "Bearer {env:BRAIN_SESSION_TOKEN}"},
+                "enabled": True}
+    return {"type": "http", "url": url,
+            "headers": {"Authorization": "Bearer ${BRAIN_SESSION_TOKEN}"}}
 
 
 # ---- file helpers --------------------------------------------------------
@@ -182,13 +206,127 @@ def claude_hook_check() -> tuple[bool, str]:
     return (True, "ok")
 
 
-def configure_claude(actions: list, dry_run: bool = False) -> None:
+def _brief_url(agent: str) -> str:
+    return mcp_http_url().removesuffix("/mcp") + f"/api/session/brief?format={agent}"
+
+
+def session_brief_command(agent: str) -> str:
+    """Shell command used by Claude/Codex SessionStart hooks; always fail-open."""
+    curl = "curl.exe" if os.name == "nt" else "curl"
+    token = "%BRAIN_SESSION_TOKEN%" if os.name == "nt" else "${BRAIN_SESSION_TOKEN}"
+    return (f'{curl} -sS --max-time 1 -H "Authorization: Bearer {token}" '
+            f'"{_brief_url(agent)}"')
+
+
+def _is_brief_hook(hook) -> bool:
+    command = str(hook.get("command", "")) if isinstance(hook, dict) else ""
+    return "http://127.0.0.1:" in command and "/api/session/brief?format=" in command
+
+
+def _merge_session_start_hook(path: Path, agent: str, actions: list, *,
+                              dry_run: bool = False, create: bool = True) -> None:
+    """Merge just our SessionStart command, preserving all other event hooks."""
+    if not path.exists() and not create:
+        return
+    label = f"{agent} (SessionStart hook)"
+    command = session_brief_command(agent)
+    if dry_run:
+        actions.append(f"{label}: would merge the session brief hook into {path}")
+        return
+    try:
+        data = _load_json(path) if path.exists() else {}
+    except (OSError, ValueError) as exc:
+        actions.append(f"{label}: settings unreadable, skipped ({exc})")
+        return
+    hooks = data.get("hooks")
+    if hooks is None:
+        hooks = {}
+        data["hooks"] = hooks
+    elif not isinstance(hooks, dict):
+        actions.append(f"{label}: hooks is not an object, skipped")
+        return
+    entries = hooks.get("SessionStart", [])
+    if not isinstance(entries, list):
+        actions.append(f"{label}: hooks.SessionStart is not a list, skipped")
+        return
+
+    updated = []
+    current_found = False
+    for entry in entries:
+        if not isinstance(entry, dict) or not isinstance(entry.get("hooks"), list):
+            updated.append(entry)
+            continue
+        retained = []
+        had_ours = False
+        for hook in entry["hooks"]:
+            if not _is_brief_hook(hook):
+                retained.append(hook)
+                continue
+            had_ours = True
+            if not current_found and hook.get("command") == command:
+                retained.append(hook)
+                current_found = True
+        if had_ours and not retained:
+            continue
+        if had_ours:
+            merged_entry = dict(entry)
+            merged_entry["hooks"] = retained
+            updated.append(merged_entry)
+        else:
+            updated.append(entry)
+
+    if not current_found:
+        updated.append({"matcher": "", "hooks": [
+            {"type": "command", "command": command}]})
+    if updated == entries:
+        actions.append(f"{label}: already configured")
+        return
+    hooks["SessionStart"] = updated
+    _save_json_if_changed(path, data, actions, label)
+
+
+def claude_session_brief_hook_check() -> tuple[bool, str]:
+    return _session_brief_hook_check(HOME / ".claude" / "settings.json", "claude")
+
+
+def codex_session_brief_hook_check() -> tuple[bool, str]:
+    return _session_brief_hook_check(HOME / ".codex" / "hooks.json", "codex")
+
+
+def _session_brief_hook_check(path: Path, agent: str) -> tuple[bool, str]:
+    if not path.exists():
+        return (False, f"{path} not configured (run `brain setup`)")
+    try:
+        data = _load_json(path)
+    except (OSError, ValueError) as exc:
+        return (False, f"parse error: {exc}")
+    hooks = data.get("hooks")
+    if not isinstance(hooks, dict) or not isinstance(hooks.get("SessionStart"), list):
+        return (False, "hooks.SessionStart missing (run `brain setup`)")
+    expected = session_brief_command(agent)
+    found = []
+    for entry in hooks["SessionStart"]:
+        if not isinstance(entry, dict) or not isinstance(entry.get("hooks"), list):
+            continue
+        found.extend(hook.get("command") for hook in entry["hooks"]
+                     if isinstance(hook, dict) and _is_brief_hook(hook))
+    if found == [expected]:
+        return (True, "ok")
+    if not found:
+        return (False, "no current Second Brain session brief hook (run `brain setup`)")
+    return (False, f"expected one current session brief hook, found {found}")
+
+
+def configure_claude(actions: list, dry_run: bool = False, stdio: bool = False) -> None:
     config = HOME / ".claude.json"
     data = _load_json(config)
     servers = data.setdefault("mcpServers", {})
-    entry = mcp_server_entry()
-    wanted = {"command": entry["command"], "args": entry["args"], "env": entry["env"],
-              "description": entry["description"]}
+    if stdio:
+        entry = mcp_server_entry()
+        wanted = {"command": entry["command"], "args": entry["args"],
+                  "env": entry["env"], "description": entry["description"]}
+    else:
+        wanted = mcp_http_entry("claude")
     if servers.get("second-brain") == wanted:
         actions.append("claude (MCP): already configured")
     elif dry_run:
@@ -198,104 +336,132 @@ def configure_claude(actions: list, dry_run: bool = False) -> None:
         _save_json_if_changed(config, data, actions, "claude (MCP)")
 
     settings = HOME / ".claude" / "settings.json"
-    if settings.exists():
-        try:
-            hooks_data = _load_json(settings)
-        except ValueError:
-            actions.append("claude (hook): settings.json unreadable, skipped")
-            return
-        command = guard_command("claude")
-        pre = hooks_data.setdefault("hooks", {}).setdefault("PreToolUse", [])
-        matcher = CLAUDE_HOOK_MATCHER
+    try:
+        hooks_data = _load_json(settings)
+    except (OSError, ValueError):
+        actions.append("claude (hook): settings.json unreadable, skipped")
+        return
+    hooks_root = hooks_data.get("hooks")
+    if hooks_root is None:
+        hooks_root = {}
+        hooks_data["hooks"] = hooks_root
+    elif not isinstance(hooks_root, dict):
+        actions.append("claude (hook): hooks is not an object, skipped")
+        return
+    pre = hooks_root.get("PreToolUse", [])
+    if not isinstance(pre, list):
+        actions.append("claude (hook): hooks.PreToolUse is not a list, skipped")
+        return
+    command = guard_command("claude")
+    matcher = CLAUDE_HOOK_MATCHER
 
-        def is_ours(entry) -> bool:
-            """Recognise hooks we wrote earlier, including the previous command format.
+    def is_ours(entry) -> bool:
+        """Recognise hooks we wrote earlier, including the previous command format.
 
-            Matching on the shim path rather than the exact string means an upgrade that
-            changes the arguments replaces the old hook instead of stacking a second one
-            on the same matcher (which would run the guard twice).
-            """
-            return entry.get("matcher") == matcher and any(
-                "guard" in str(h.get("command", "")) and "brain" in str(h.get("command", ""))
-                for h in entry.get("hooks", [])
-            )
+        Matching on the shim path rather than the exact string means an upgrade that
+        changes the arguments replaces the old hook instead of stacking a second one
+        on the same matcher (which would run the guard twice).
+        """
+        return isinstance(entry, dict) and entry.get("matcher") == matcher and any(
+            "guard" in str(h.get("command", "")) and "brain" in str(h.get("command", ""))
+            for h in entry.get("hooks", []) if isinstance(h, dict)
+        )
 
-        if any(is_ours(e) and all(h.get("command") == command for h in e.get("hooks", []))
-               for e in pre):
-            actions.append("claude (hook): already configured")
-        elif dry_run:
-            actions.append("claude (hook): would add a PreToolUse guard")
-        else:
-            hooks_data["hooks"]["PreToolUse"] = [e for e in pre if not is_ours(e)]
-            hooks_data["hooks"]["PreToolUse"].append(
-                {"matcher": matcher,
-                 "hooks": [{"type": "command", "command": command}]})
-            _save_json_if_changed(settings, hooks_data, actions, "claude (hook)")
+    if any(is_ours(e) and all(h.get("command") == command for h in e.get("hooks", [])
+                               if isinstance(h, dict))
+           for e in pre):
+        actions.append("claude (hook): already configured")
+    elif dry_run:
+        actions.append("claude (hook): would add a PreToolUse guard")
+    else:
+        hooks_root["PreToolUse"] = [e for e in pre if not is_ours(e)]
+        hooks_root["PreToolUse"].append(
+            {"matcher": matcher,
+             "hooks": [{"type": "command", "command": command}]})
+        _save_json_if_changed(settings, hooks_data, actions, "claude (hook)")
+    _merge_session_start_hook(settings, "claude", actions, dry_run=dry_run)
 
 
-def configure_codex(actions: list, dry_run: bool = False) -> None:
+def configure_codex(actions: list, dry_run: bool = False, stdio: bool = False) -> None:
     config = HOME / ".codex" / "config.toml"
     node = find_cli("codex")
     entry = mcp_server_entry()
     # json.dumps renders a valid TOML basic string, including the `\\` a Windows
     # path needs — an unescaped `C:\Users\...` is a broken TOML file.
-    block = (
-        "\n[mcp_servers.second-brain]\n"
-        "enabled = true\n"
-        f"command = {json.dumps(entry['command'])}\n"
-        f"args = [ {json.dumps(entry['args'][0])} ]\n"
-        f"cwd = {json.dumps(str(paths.vault_path()))}\n"
-        "\n[mcp_servers.second-brain.env]\n"
-        f"SECOND_BRAIN_VAULT = {json.dumps(str(paths.vault_path()))}\n"
-    )
     if node is None:
         actions.append("codex (MCP): CLI not installed, skipped")
-        return
-    if dry_run:
-        actions.append(f"codex (MCP): would write [mcp_servers.second-brain] into {config}")
-        return
-    existing = read_text(config) if config.exists() else ""
-    # Section-level surgery, line by line. A regex that stops at the next `[` leaves
-    # `[mcp_servers.second-brain.env]` behind, which silently produces a duplicate table
-    # (and a TOML error) on the second run.
-    prefix = "[mcp_servers.second-brain"
-    kept, skipping = [], False
-    for line in existing.split("\n"):
-        if line.startswith(prefix):
-            skipping = True
-            continue
-        if skipping and line.startswith("["):
-            skipping = False
-        if not skipping:
-            kept.append(line)
-    stripped = "\n".join(kept).rstrip("\n")
-    updated = (stripped + "\n" + block) if stripped else block.lstrip("\n")
-    if updated.strip() == existing.strip():
-        actions.append("codex (MCP): already configured")
-        return
-    # Pre-flight, learned the hard way on 2026-11-05: an invalid config.toml bricks
-    # the Codex CLI, so nothing is written until the *whole* finished file parses.
-    try:
-        tomllib.loads(updated)
-    except tomllib.TOMLDecodeError as exc:
-        raise ValueError(f"refusing to write {config}: rendered content is not valid "
-                         f"TOML ({exc}); existing file left untouched") from exc
-    backup = _backup(config)
-    _write_preserving_mode(config, updated)
-    actions.append("codex (MCP): updated" + (f" (backup {Path(backup).name})" if backup else ""))
+    else:
+        if stdio:
+            block = (
+                "\n[mcp_servers.second-brain]\n"
+                "enabled = true\n"
+                f"command = {json.dumps(entry['command'])}\n"
+                f"args = [ {json.dumps(entry['args'][0])} ]\n"
+                f"cwd = {json.dumps(str(paths.vault_path()))}\n"
+                "\n[mcp_servers.second-brain.env]\n"
+                f"SECOND_BRAIN_VAULT = {json.dumps(str(paths.vault_path()))}\n"
+            )
+        else:
+            http_entry = mcp_http_entry("codex")
+            block = (
+                "\n[mcp_servers.second-brain]\n"
+                "enabled = true\n"
+                f"url = {json.dumps(http_entry['url'])}\n"
+                f"bearer_token_env_var = {json.dumps(http_entry['bearer_token_env_var'])}\n"
+                "startup_timeout_sec = 10\n"
+                "tool_timeout_sec = 30\n"
+            )
+        if dry_run:
+            actions.append(f"codex (MCP): would write [mcp_servers.second-brain] into {config}")
+        else:
+            existing = read_text(config) if config.exists() else ""
+            # Section-level surgery also removes the old nested env table when moving
+            # from stdio to HTTP, preventing TOML duplicates on the next run.
+            prefix = "[mcp_servers.second-brain"
+            kept, skipping = [], False
+            for line in existing.split("\n"):
+                if line.startswith(prefix):
+                    skipping = True
+                    continue
+                if skipping and line.startswith("["):
+                    skipping = False
+                if not skipping:
+                    kept.append(line)
+            stripped = "\n".join(kept).rstrip("\n")
+            updated = (stripped + "\n" + block) if stripped else block.lstrip("\n")
+            if updated.strip() == existing.strip():
+                actions.append("codex (MCP): already configured")
+            else:
+                # A malformed config bricks Codex, so validate the complete result.
+                try:
+                    tomllib.loads(updated)
+                except tomllib.TOMLDecodeError as exc:
+                    raise ValueError(f"refusing to write {config}: rendered content is not valid "
+                                     f"TOML ({exc}); existing file left untouched") from exc
+                backup = _backup(config)
+                _write_preserving_mode(config, updated)
+                actions.append("codex (MCP): updated" +
+                               (f" (backup {Path(backup).name})" if backup else ""))
+
+    hooks_path = HOME / ".codex" / "hooks.json"
+    _merge_session_start_hook(hooks_path, "codex", actions, dry_run=dry_run,
+                              create=node is not None)
 
 
-def configure_opencode(actions: list, dry_run: bool = False) -> None:
+def configure_opencode(actions: list, dry_run: bool = False, stdio: bool = False) -> None:
     config = HOME / ".config" / "opencode" / "opencode.json"
     if not config.exists() and not (HOME / ".config" / "opencode").is_dir():
         actions.append("opencode (MCP): not installed, skipped")
         return
     data = _load_json(config) if config.exists() else {"$schema": "https://opencode.ai/config.json"}
-    data.setdefault("mcp", {})["second-brain"] = {
-        "type": "local",
-        "command": [mcp_server_entry()["command"], mcp_server_entry()["args"][0]],
-        "enabled": True,
-    }
+    if stdio:
+        entry = mcp_server_entry()
+        data.setdefault("mcp", {})["second-brain"] = {
+            "type": "local", "command": [entry["command"], entry["args"][0]],
+            "enabled": True,
+        }
+    else:
+        data.setdefault("mcp", {})["second-brain"] = mcp_http_entry("opencode")
     # Rewrite any stale pointer to this vault's own instruction files, so a move of the
     # vault (or a Windows-era path) heals on the next `brain setup` instead of lingering.
     owned = {("AGENTS.md",): str(paths.vault_path() / "AGENTS.md"),
@@ -332,7 +498,8 @@ def install_plugin(actions: list, dry_run: bool = False) -> None:
         actions.append("guard plugin: opencode not installed, skipped")
         return
     target = plugin_dir / "brain-guard.js"
-    body = OPENCODE_PLUGIN
+    body = OPENCODE_PLUGIN.replace(
+        "http://127.0.0.1:8000", mcp_http_url().removesuffix("/mcp"))
     if target.exists() and read_text(target) == body:
         actions.append("guard plugin: up to date")
         return
@@ -401,15 +568,17 @@ def configure_crush(actions: list, dry_run: bool = False) -> None:
     _save_json_if_changed(config, data, actions, "crush (MCP)")
 
 
-def configure_repo(actions: list, dry_run: bool = False) -> None:
+def configure_repo(actions: list, dry_run: bool = False, stdio: bool = False) -> None:
     """Vault-local pointers plus the global skill, read by every agent."""
     install_skill(actions, dry_run=dry_run)
     mcp_json = paths.vault_path() / ".mcp.json"
     data = _load_json(mcp_json)
-    entry = mcp_server_entry()
-    data.setdefault("mcpServers", {})["second-brain"] = {
-        "command": entry["command"], "args": entry["args"], "env": entry["env"],
-    }
+    if stdio:
+        entry = mcp_server_entry()
+        wanted = {"command": entry["command"], "args": entry["args"], "env": entry["env"]}
+    else:
+        wanted = mcp_http_entry("claude")
+    data.setdefault("mcpServers", {})["second-brain"] = wanted
     if dry_run:
         actions.append(f"repo .mcp.json: would register second-brain in {mcp_json}")
     else:
@@ -464,8 +633,13 @@ CONFIGURERS = {
 }
 
 
-def configure(targets=None, dry_run: bool = False) -> list:
+def configure(targets=None, dry_run: bool = False, stdio: bool = False,
+              transport: str | None = None) -> list:
     """Configure every detected agent (or an explicit list). Returns action lines."""
+    if transport is not None:
+        if transport not in ("http", "stdio"):
+            raise ValueError("transport must be 'http' or 'stdio'")
+        stdio = transport == "stdio"
     actions = []
     names = list(targets) if targets else [n for n in CONFIGURERS if installed(n)]
     if not names:
@@ -488,11 +662,14 @@ def configure(targets=None, dry_run: bool = False) -> list:
             continue
         done_writers.add(writer)
         try:
-            writer(actions, dry_run=dry_run)
+            if writer in (configure_claude, configure_codex, configure_opencode):
+                writer(actions, dry_run=dry_run, stdio=stdio)
+            else:
+                writer(actions, dry_run=dry_run)
         except (OSError, ValueError) as exc:
             actions.append(f"{name}: FAILED ({exc})")
     try:
-        configure_repo(actions, dry_run=dry_run)
+        configure_repo(actions, dry_run=dry_run, stdio=stdio)
     except (OSError, ValueError) as exc:
         actions.append(f"repo config: FAILED ({exc})")
     return actions
@@ -624,7 +801,35 @@ const READONLY_GIT = /^\s*git(\s+-C\s+\S+)*\s+(fetch|log|diff|status|rev-parse|s
 // runners can open/close sessions. Interactive work does not need a session.
 const BRAIN_PASS = /^second-brain_brain_(start|end|update|reserve|check_files|whoami|brief|status|recall|read|tasks|sessions|runs|specs|next|route|verify|related|workspaces|doctor)\b/
 
-export default async () => ({
+async function loadBrief() {
+  const token = process.env.BRAIN_SESSION_TOKEN
+  const response = await fetch("http://127.0.0.1:8000/api/session/brief?format=plain", {
+    headers: token ? { Authorization: "Bearer " + token } : {},
+    signal: AbortSignal.timeout(1000),
+  })
+  if (!response.ok) return ""
+  return (await response.text()).trim()
+}
+
+export default async () => {
+  let brief = ""
+  try {
+    brief = await loadBrief()
+  } catch {
+    // A stopped server or an expired token must never prevent OpenCode from starting.
+  }
+  const briefInjectedSessions = new Set()
+  return {
+  "chat.message": async (input, output) => {
+    const sessionID = input && input.sessionID || "__plugin__"
+    if (briefInjectedSessions.has(sessionID) || !brief || !Array.isArray(output && output.parts)) return
+    output.parts.unshift({
+      type: "text",
+      text: `[Second Brain brief]\n${brief}\n\n`,
+      synthetic: true,
+    })
+    briefInjectedSessions.add(sessionID)
+  },
   "tool.execute.before": async (input, output) => {
     if (READONLY.has(input.tool)) return
     if (BRAIN_PASS.test(input.tool)) return
@@ -656,7 +861,8 @@ export default async () => ({
       throw new Error((res.stderr || "").trim() || "[brain-guard] blocked")
     }
   },
-})
+  }
+}
 '''
 
 
